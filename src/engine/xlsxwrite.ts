@@ -17,9 +17,12 @@ export interface XSheet {
   header?: number;
   /** 0-based columns to hide */
   hidden?: number[];
+  /** cells made one: "A1:C1" */
+  merges?: string[];
 }
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+// (0.24.0, C3-3: Excel reads "_x0041_" in a text as the character: a text that really holds it is written "_x005F_x0041_")
+const esc = (s: string) => s.replace(/_(?=x[0-9a-fA-F]{4}_)/g, '_x005F_').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
 const col = (i: number) => { let s = ''; i++; while (i) { const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); } return s; };
 // style index in cellXfs below
 const STYLE: Record<XStyle, number> = { h: 1, b: 2, n2: 3, n3: 4, n0: 5, b2: 6, i: 7, pct: 8, n1: 9, n4: 10, n5: 11, n6: 12 };
@@ -99,6 +102,7 @@ export function writeXlsx(sheets: XSheet[]): Uint8Array {
       const w = Math.max(...sh.rows.map((r) => r.length));
       out.push(`<autoFilter ref="A${sh.header}:${col(w - 1)}${sh.rows.length}"/>`);
     }
+    if (sh.merges?.length) out.push(`<mergeCells count="${sh.merges.length}">` + sh.merges.map((m) => `<mergeCell ref="${esc(m)}"/>`).join('') + `</mergeCells>`);
     out.push('</worksheet>');
     files[`xl/worksheets/sheet${si + 1}.xml`] = strToU8(out.join(''));
   });

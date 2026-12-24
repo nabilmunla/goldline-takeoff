@@ -18,12 +18,16 @@
 // The changes (ops builders) are in roomops.ts.
 import type { Value } from '../types';
 import type { Store } from '../store';
-import { nearestSeg, openingSize, segLensAt, shapeQtyAt, scaleAt, type QtoModel, type Shape, type TItem, type Opening } from './model';
+import { countsAs, nearestSeg, openingSize, segLensAt, shapeQtyAt, scaleAt, type ItemQty, type QtoModel, type Shape, type TItem, type Opening } from './model';
 import { arcCircle, arcPoints, pointInPoly, polyInside, polysOverlap, segDist } from './geometry';
 import type { Pt } from './geometry';
+import { nearlyWhole, placeOf, toOutline, type Place, type PlaceModel } from './crosssheet';
+import type { PartNo } from './finishes';
 import polygonClipping, { type Polygon as PcPolygon, type MultiPolygon as PcMulti } from 'polygon-clipping';
 
 const ringArea = (r: [number, number][] | Pt[]) => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; } return Math.abs(a) / 2; };
+const geomOf = (s: Shape): PcPolygon => [s.flat.map((p) => [p[0], p[1]] as [number, number]), ...s.holes.map((h) => h.map((p) => [p[0], p[1]] as [number, number]))];
+const rawArea = (s: Shape) => ringArea(s.flat) - s.holes.reduce((t, h) => t + ringArea(h), 0);
 const multiArea = (mp: PcMulti) => mp.reduce((t, poly) => t + poly.reduce((u, ring, i) => u + (i ? -1 : 1) * ringArea(ring), 0), 0);
 /**
  * v0.18.1 the area false ceilings drawn over each other cover, counted once (m²): their union, sheet by sheet; at
@@ -37,11 +41,9 @@ export function planUnionArea(shapes: Shape[], areaOf: (s: Shape) => number): nu
   for (const g of by.values()) {
     const sum = g.reduce((t, s) => t + areaOf(s), 0);
     if (g.length === 1 || g.some((s) => s.m !== 1)) { tot += sum; continue; }
-    const raw = (s: Shape) => ringArea(s.flat) - s.holes.reduce((t, h) => t + ringArea(h), 0);
-    const ks = g.map((s) => { const r = raw(s); return r > 1e-9 ? areaOf(s) / r : NaN; });
+    const ks = g.map((s) => { const r = rawArea(s); return r > 1e-9 ? areaOf(s) / r : NaN; });
     if (ks.some((k) => !Number.isFinite(k) || Math.abs(k - ks[0]) > Math.abs(ks[0]) * 1e-6)) { tot += sum; continue; }
-    const geom = (s: Shape): PcPolygon => [s.flat.map((p) => [p[0], p[1]] as [number, number]), ...s.holes.map((h) => h.map((p) => [p[0], p[1]] as [number, number]))];
-    try { tot += multiArea(polygonClipping.union(geom(g[0]), ...g.slice(1).map(geom))) * ks[0]; } catch { tot += sum; }
+    try { tot += multiArea(polygonClipping.union(geomOf(g[0]), ...g.slice(1).map(geomOf))) * ks[0]; } catch { tot += sum; }
   }
   return tot;
 }
@@ -129,6 +131,8 @@ export interface RoomPart {
   bp: string;
   /** v0.16.5 an additional wall finish drawn as an area (cladding of an odd shape on an elevation): its own m² */
   wa: boolean;
+  /** 0.24.0 one of several ceilings of the room with one name: its number (finishes.ts) */
+  no?: PartNo;
   /** v0.18 an area drawn on an elevation that stands for a stretch of the plan (its lengths drawn along the
    *  outline): the wall finish is not taken there (P × height, with its openings) - the area drawn is */
   wr: boolean;
@@ -212,7 +216,9 @@ export interface RoomQty {
    *  bulkhead's drop not known: its height or its ceiling's missing, not below that ceiling, or its ceiling removed),
    *  v0.18.3 'fcAbove' (a false ceiling set above the room height: not measured)
    *  v0.18.1 'soffitCode' (soffit with m², no code), 'noRoomHeight' (a soffit room without its height), 'twoFull'
-   *  (two full-room false ceilings) */
+   *  (two full-room false ceilings)
+   *  v0.24 'ceilElsewhere' (a ceiling on another sheet, not put in place: what it is over is not known), 'placeScale'
+   *  (put in place, but its size there and here do not agree: one of the two sheets' scales, or the placing, is wrong) */
   flags: string[];
 }
 
@@ -268,24 +274,35 @@ export function readPart(store: Store, it: TItem): RoomPart | null {
 /** the main ceiling's height: as typed - the soffit's, when not typed, is the room height (v0.18) */
 export const mainLevel = (room: Pick<Room, 'ch' | 'cs' | 'rmh'>): number | null => room.ch ?? (room.cs ? room.rmh : null);
 
-export function bulkheadUnderside(m: Pick<QtoModel, 'shapesByItem'>, room: Room, parts: RoomPart[], p: RoomPart): { h: number; name: string; code: string; mixed: boolean } | null {
+export function bulkheadUnderside(m: PlaceModel & Pick<QtoModel, 'regions'>, room: Room, parts: RoomPart[], p: RoomPart): { h: number; name: string; code: string; mixed: boolean } | null {
   // (hung from the room's own ceiling / the soffit: its ceiling areas are that ceiling, not under it)
   const cands = parts.filter((x) => x.id !== p.bp && ((x.rk === 'ceil' && !!p.bp && !room.cs) || (x.rk === 'add' && x.cat === 'ceiling' && !x.ak)))
     .map((x) => ({ x, h: x.rk === 'ceil' ? x.lv ?? mainLevel(room) : x.lv }))
     .filter((c): c is { x: RoomPart; h: number } => c.h !== null);
   if (!cands.length) return null;
   const TOL = 3; // sheet points (picked edges are exact copies; drawn ones snap to them)
-  const onRing = (q: Pt, ring: Pt[]) => ring.some((a, i) => segDist(q, a, ring[(i + 1) % ring.length]).d <= TOL);
+  const onRing = (q: Pt, ring: Pt[], tol = TOL) => ring.some((a, i) => segDist(q, a, ring[(i + 1) % ring.length]).d <= tol);
+  const nodes = (l: Shape) => [...l.pts, ...l.pts.slice(1).map((b, i) => [(l.pts[i][0] + b[0]) / 2, (l.pts[i][1] + b[1]) / 2] as Pt)];
   const heights = new Set<number>();
   let best: { h: number; name: string; code: string } | null = null;
   for (const ln of m.shapesByItem.get(p.id) ?? []) {
     if (ln.k !== 'line' || ln.pts.length < 2) continue;
-    const q = [...ln.pts, ...ln.pts.slice(1).map((b, i) => [(ln.pts[i][0] + b[0]) / 2, (ln.pts[i][1] + b[1]) / 2] as Pt)];
+    const q = nodes(ln);
     let here: { h: number; name: string; code: string } | null = null;
     for (const c of cands) {
       for (const s of m.shapesByItem.get(c.x.id) ?? []) {
-        if (s.k !== 'poly' || s.dwg !== ln.dwg || s.pg !== ln.pg) continue;
-        if (q.every((pt) => onRing(pt, s.flat))) { if (!here || c.h < here.h) here = { h: c.h, name: c.x.rk === 'ceil' ? 'the ceiling' : c.x.it.name, code: c.x.rk === 'ceil' ? room.cc : c.x.code }; }
+        if (s.k !== 'poly') continue;
+        let along: boolean;
+        if (s.dwg === ln.dwg && s.pg === ln.pg) along = q.every((pt) => onRing(pt, s.flat));
+        else {
+          // (v0.24 one on the plan, the other on the ceiling plan: both looked at in the outline's page, as near as two
+          // clicks put a sheet in place)
+          const a = toOutline(m, ln)?.on ?? ln, c = toOutline(m, s)?.on ?? s;
+          if ((a === ln && c === s) || a.dwg !== c.dwg || a.pg !== c.pg) continue;
+          const sc = scaleAt(m, a.dwg, a.pg, a.pts[0]).sc;
+          along = nodes(a).every((pt) => onRing(pt, c.flat, sc ? Math.max(TOL, 0.15 / sc) : TOL));
+        }
+        if (along) { if (!here || c.h < here.h) here = { h: c.h, name: c.x.rk === 'ceil' ? 'the ceiling' : c.x.it.name, code: c.x.rk === 'ceil' ? room.cc : c.x.code }; }
       }
     }
     if (!here) continue;
@@ -570,9 +587,84 @@ export function wpCode(code: string, side: 'horizontal' | 'vertical' | 'SFT'): s
 const codeTxt = (c: string) => (c ? ' ' + c : '');
 
 export interface RoomCtx {
-  m: Pick<QtoModel, 'pages' | 'regions' | 'doorById' | 'openingsByShape' | 'shapesByItem' | 'qty' | 'itemById'>;
+  m: Pick<QtoModel, 'pages' | 'regions' | 'doorById' | 'openingsByShape' | 'shapesByItem' | 'qty' | 'itemById' | 'overAligns'>;
   room: Room;
   parts: RoomPart[];
+}
+
+/** two edges along each other: both ends of the shorter within `tol` of the longer's line, and more than `tol` of it side by side */
+function alongside(a: Pt, b: Pt, c: Pt, d: Pt, tol: number): boolean {
+  if (Math.hypot(b[0] - a[0], b[1] - a[1]) < Math.hypot(d[0] - c[0], d[1] - c[1])) [a, b, c, d] = [c, d, a, b];
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (!L) return false;
+  const u: Pt = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+  const along = (p: Pt) => (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1], off = (p: Pt) => Math.abs((p[0] - a[0]) * u[1] - (p[1] - a[1]) * u[0]);
+  const x = along(c), y = along(d);
+  return off(c) < tol && off(d) < tol && Math.min(L, Math.max(x, y)) - Math.max(0, Math.min(x, y)) > tol;
+}
+/** how near an edge of a ceiling is to the outline's to be the same one, in points of the outline's sheet: a ceiling drawn a little
+ *  short of the wall is still at it (COVER_INSET); on a long wall 2 %, no more than 30 cm */
+function sameEdgeTol(m: Pick<QtoModel, 'pages' | 'regions'>, at: { dwg: string; pg: number }, a: Pt, b: Pt): number {
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]), sc = scaleAt(m as QtoModel, at.dwg, at.pg, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]).sc ?? 0;
+  return Math.max(3, sc > 0 ? Math.max(COVER_INSET / sc, Math.min(L * 0.02, COVER_GAP / sc)) : L * 0.02);
+}
+type GapModel = PlaceModel & Pick<QtoModel, 'regions'>;
+/** the shapes whose picked shadow gap edges a room counts besides its outline's: its ceilings */
+const gapCeiling = (p: Pick<RoomPart, 'rk' | 'cat' | 'ak'>) => p.rk === 'ceil' || (p.rk === 'add' && p.cat === 'ceiling' && !p.ak);
+/**
+ * Where the shadow gap of this edge is marked already on the other side: an outline's edge on a ceiling along it, a ceiling's
+ * edge on the outline. The same gap: it counts once (0.24.0, review A9). A ceiling on another sheet as it lies over its outline;
+ * one not put in place: not known, null.
+ */
+export function gapOnOther(m: GapModel, room: { id: string; parts: RoomPart[] }, s: Shape, a: Pt, b: Pt): Shape | null {
+  const outline = s.ti === room.id;
+  const others = (outline ? room.parts.filter(gapCeiling).map((p) => p.id) : [room.id]).flatMap((id) => m.shapesByItem.get(id) ?? []);
+  const samePage = (x: { dwg: string; pg: number }, y: { dwg: string; pg: number }) => x.dwg === y.dwg && x.pg === y.pg;
+  /** the points of an edge as they lie on the outline's sheet */
+  const seen = (x: Shape) => (x.ti === room.id ? x : toOutline(m, x)?.on ?? x);
+  for (const o of others) {
+    if (o.k !== 'poly' || !o.sg.some((t) => edgeFlags(t).gap)) continue;
+    let [p, q, x] = [a, b, o];
+    let at: { dwg: string; pg: number } = s;
+    if (!samePage(s, o)) {
+      if (outline) x = seen(o);
+      else { const me = seen(s), i = s.pts.findIndex((c) => c[0] === a[0] && c[1] === a[1]); if (i < 0 || me.pts.length !== s.pts.length) continue; [p, q] = [me.pts[i], me.pts[(i + 1) % me.pts.length]]; at = me; }
+      if (!samePage(at, x)) continue;
+    }
+    const tol = sameEdgeTol(m, at, p, q);
+    if (x.pts.some((c, i) => edgeFlags(x.sg[i]).gap && alongside(p, q, c, x.pts[(i + 1) % x.pts.length], tol))) return o;
+  }
+  return null;
+}
+
+/** what a linked take-off brings to its room, at face value (its own Times, deductions and waste), read from its quantity `q`.
+ *  The one rule: each person's share of it goes by the same (peoplesplit.ts, `q` and `m` of his shapes alone) */
+export function linkedQty(m: Pick<QtoModel, 'shapesByItem' | 'openingsByShape' | 'doorById'>, p: RoomPart, q: ItemQty | undefined): { v: number; note?: string } {
+  const it = p.it;
+  if (!q) return { v: 0 };
+  const isLine = it.kind === 'line' || it.kind === 'wall';
+  // (v0.24 a shaft with a height on a room's wall: what it counts as; on a floor or ceiling always its plan area)
+  if (it.kind === 'area' && p.cat !== 'skirting') return { v: p.cat === 'wall' && countsAs(it) === 'warea' ? q.warea ?? 0 : q.area };
+  if (isLine && p.cat === 'skirting') return { v: q.len };
+  if (isLine && p.cat === 'wall') {
+    if (p.rh) {
+      // (v0.18 doors / openings on the length: off the linked height by their own height, not the whole of it)
+      let v = q.len * p.rh;
+      const k = (it.x || 1) * (1 + (it.waste || 0) / 100);
+      for (const s of m.shapesByItem.get(it.id) ?? []) for (const o of m.openingsByShape.get(s.id) ?? []) {
+        if (!o.ln) continue;
+        const z = openingSize(m, o);
+        if (!z.w) continue;
+        const oh = z.h ? Math.min(z.h, p.rh) : p.rh;
+        // (a length with no height had the door's width off its length: back on above the door; one with a height had nothing off its length)
+        v += (it.h ? -z.w * oh : z.w * (p.rh - oh)) * s.m * k;
+      }
+      return { v: Math.max(0, v) };
+    }
+    if (it.h) return { v: q.area };
+    return { v: 0, note: 'A length linked to Wall needs a height.' };
+  }
+  return { v: 0, note: 'This take-off cannot be linked to ' + CAT_NAME[p.cat] + '.' };
 }
 
 /**
@@ -634,6 +726,28 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
   const mk = (key: string, type: FinishType, cat: FinCat | null, role: RoomFinish['role'], name: string, code: string, unit: 'm²' | 'm' | 'nr', raw: number, src: string[], extra: Partial<RoomFinish> = {}): RoomFinish =>
     ({ key, type, cat, role, name, code, unit, qty: Math.max(0, raw), raw, over: false, src, ...extra });
 
+  // --- v0.24 a part drawn on another sheet (the ceiling plan) for this room: compared with the room as it lies over the
+  // outline (crosssheet.ts), measured where it was drawn. Everything else: as it is, `seen(s) === s`
+  const looks = new Map<string, { place: Place; on: Shape; outline: string }>();
+  const look = (s: Shape) => {
+    let v = looks.get(s.id);
+    if (!v) { const o = toOutline(m, s); looks.set(s.id, (v = { place: placeOf(m, s), on: o?.on ?? s, outline: o?.outline.id ?? '' })); }
+    return v;
+  };
+  const seen = (s: Shape) => look(s).on;
+  /** drawn for this room on another sheet since 0.24 (one drawn before counts as it did) */
+  const crossed = (s: Shape) => !!s.xo && look(s).place !== 'here';
+  const polysOf = (p: RoomPart) => (m.shapesByItem.get(p.id) ?? []).filter((s) => s.k === 'poly');
+  // (not put in place: its area counts, what it is over is not known)
+  for (const p of parts) if (p.rk !== 'link') for (const s of polysOf(p)) if (crossed(s) && look(s).place !== 'placed') flags.add('ceilElsewhere');
+  /** the wall edges of an outline a ceiling is over */
+  const coverOf = (g: Outline, s: Shape): Iv[] => {
+    const v = look(s);
+    // (one that is the whole room is over all of its walls, drawn a little short or not)
+    if (v.place === 'placed' && v.outline === g.s.id && s.k === 'poly' && nearlyWhole(shapeQtyAt(m, s, null).area, g.A)) return g.W;
+    return coverOn(m, g, v.on);
+  };
+
   // --- v0.18 what is over each stretch of the walls: the false ceiling drawn over it (the lowest, where several
   // are), else the room's own ceiling when it is not the soffit and has a height, else none (the soffit)
   interface FcZone { iv: Iv[]; fc: number | null }
@@ -651,7 +765,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
     for (const c of drawn) {
       const polys = (m.shapesByItem.get(c.p.id) ?? []).filter((x) => x.k === 'poly');
       if (c.lv === null && (c.p.full || polys.length)) flags.add('ceilLevel');
-      if (!c.p.full && polys.length && !polys.some((x) => gs.some((g) => g.s.dwg === x.dwg && g.s.pg === x.pg))) flags.add('ceilElsewhere');
+      if (!c.p.full && polys.length && !polys.some((x) => gs.some((g) => g.s.dwg === seen(x).dwg && g.s.pg === seen(x).pg))) flags.add('ceilElsewhere');
     }
     for (const g of gs) {
       let rest = g.W;
@@ -660,7 +774,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
         if (!rest.length) break;
         let cov: Iv[] = [];
         if (c.p.full) cov = g.W;
-        else { for (const x of m.shapesByItem.get(c.p.id) ?? []) cov.push(...coverOn(m, g, x)); cov = merge(cov); }
+        else { for (const x of m.shapesByItem.get(c.p.id) ?? []) cov.push(...coverOf(g, x)); cov = merge(cov); }
         const z = ivAnd(rest, cov);
         if (!z.length) continue;
         rest = ivSub(rest, cov);
@@ -708,9 +822,9 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
     let freeLen = 0;
     for (const ln of m.shapesByItem.get(p.id) ?? []) {
       if (ln.k !== 'line') continue;
-      const g = outlineFor(gs, ln);
+      const g = outlineFor(gs, seen(ln));
       if (!g) { flags.add('offOutline'); freeLen += shapeQtyAt(m, ln, null).len; continue; }
-      const st = stretchOn(m, g, ln);
+      const st = stretchOn(m, g, seen(ln));
       if (st.off > 0.15) flags.add('offOutline');
       byG.set(g, merge([...(byG.get(g) ?? []), ...st.iv]));
     }
@@ -725,8 +839,44 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
   const areaOf = (s: Shape): number => {
     const q = shapeQtyAt(m, s, null);
     if (!q.scaled) flags.add('unscaled');
-    if (gs.length && !inside(s)) flags.add('outsideRoom');
+    const v = look(s);
+    if (!gs.length || (crossed(s) && v.place !== 'placed')) return q.area * s.m;
+    if (v.place !== 'placed') { if (!inside(s)) flags.add('outsideRoom'); return q.area * s.m; }
+    // (v0.24 from another sheet: a little over the walls is how two drawings differ; its size there and here must agree)
+    const over = gs.filter((g) => g.s.dwg === v.on.dwg && g.s.pg === v.on.pg);
+    const raw = rawArea(v.on);
+    if (q.area > EPS && raw > EPS && over.length) {
+      if (!inside(v.on)) {
+        let out = Infinity;
+        try { out = (multiArea(polygonClipping.difference(geomOf(v.on), ...over.map((g) => geomOf({ ...g.s, holes: [] })))) / raw) * q.area; } catch { /* said: outside */ }
+        if (out > Math.max(0.1, 0.02 * Math.max(...over.map((g) => g.A)))) flags.add('outsideRoom');
+      }
+      const at = scaleAt(m, v.on.dwg, v.on.pg, v.on.flat[0]);
+      if (at.sc && Math.abs((raw * at.sc * at.sc * at.ry) / q.area - 1) > 0.1) flags.add('placeScale');
+    }
     return q.area * s.m;
+  };
+  /** what the ceilings drawn cover, over each other once (planUnionArea; those from another sheet as they lie over the plan) */
+  const coverArea = (shapes: Shape[]): number => {
+    if (!shapes.some((s) => look(s).place === 'placed')) return planUnionArea(shapes, areaOf);
+    const by = new Map<string, Shape[]>();
+    for (const s of shapes) { const k = seen(s).dwg + '#' + seen(s).pg; (by.get(k) ?? by.set(k, []).get(k)!).push(s); }
+    let tot = 0;
+    for (const l of by.values()) {
+      if (!l.some((s) => look(s).place === 'placed')) { tot += planUnionArea(l, areaOf); continue; }
+      const all = l.reduce((t, s) => t + areaOf(s), 0), raw = l.reduce((t, s) => t + rawArea(seen(s)), 0);
+      if (l.length === 1 || l.some((s) => s.m !== 1) || !(raw > EPS)) { tot += all; continue; }
+      try { tot += (all * multiArea(polygonClipping.union(geomOf(seen(l[0])), ...l.slice(1).map((s) => geomOf(seen(s)))))) / raw; } catch { tot += all; }
+    }
+    return tot;
+  };
+  /** two areas over each other: on one sheet as drawn; one from another sheet: by more than two drawings of one edge differ */
+  const overEachOther = (a: Shape, b: Shape): boolean => {
+    if (a.dwg === b.dwg && a.pg === b.pg) return polysOverlap(a.flat, b.flat);
+    const x = seen(a), y = seen(b);
+    if ((x === a && y === b) || x.dwg !== y.dwg || x.pg !== y.pg || !polysOverlap(x.flat, y.flat)) return false;
+    const at = scaleAt(m, x.dwg, x.pg, x.flat[0]), k = (at.sc ?? 0) ** 2 * at.ry;
+    try { return multiArea(polygonClipping.intersection(geomOf(x), geomOf(y))) * k > Math.max(0.1, 0.02 * k * Math.min(rawArea(x), rawArea(y))); } catch { return true; }
   };
   const addArea = (p: RoomPart): number => {
     if (p.full) return A;
@@ -734,33 +884,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
     for (const s of m.shapesByItem.get(p.id) ?? []) if (s.k === 'poly') a += areaOf(s);
     return a;
   };
-  /** what a linked take-off brings, at face value (its own Times, deductions and waste) */
-  const linkQty = (p: RoomPart): { v: number; note?: string } => {
-    const it = p.it, q = m.qty.get(it.id);
-    if (!q) return { v: 0 };
-    const isLine = it.kind === 'line' || it.kind === 'wall';
-    if (it.kind === 'area' && p.cat !== 'skirting') return { v: q.area };
-    if (isLine && p.cat === 'skirting') return { v: q.len };
-    if (isLine && p.cat === 'wall') {
-      if (p.rh) {
-        // (v0.18 doors / openings on the length: off the linked height by their own height, not the whole of it)
-        let v = q.len * p.rh;
-        const k = (it.x || 1) * (1 + (it.waste || 0) / 100);
-        for (const s of m.shapesByItem.get(it.id) ?? []) for (const o of m.openingsByShape.get(s.id) ?? []) {
-          if (!o.ln) continue;
-          const z = openingSize(m, o);
-          if (!z.w) continue;
-          const oh = z.h ? Math.min(z.h, p.rh) : p.rh;
-          // (a length with no height had the door's width off its length: back on above the door; one with a height had nothing off its length)
-          v += (it.h ? -z.w * oh : z.w * (p.rh - oh)) * s.m * k;
-        }
-        return { v: Math.max(0, v) };
-      }
-      if (it.h) return { v: q.area };
-      return { v: 0, note: 'A length linked to Wall needs a height.' };
-    }
-    return { v: 0, note: 'This take-off cannot be linked to ' + CAT_NAME[p.cat] + '.' };
-  };
+  const linkQty = (p: RoomPart) => linkedQty(m, p, m.qty.get(p.id));
   // its own code only: one without is kept out of the summary (fin.uncoded), never filed under the main's code
   const partCode = (p: RoomPart) => p.code;
   const timesDiffer: string[] = [];
@@ -776,7 +900,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
       // (v0.18.1 under a soffit a full-room false ceiling is what the drawn ones leave: no overlap with them)
       if (room.cs && cat === 'ceiling' && p.full) return false;
       const me = { full: p.full, s: p.full ? [] : (m.shapesByItem.get(p.id) ?? []).filter((x) => x.k === 'poly') };
-      const hit = dedAreas.some((o) => (o.full && (me.full || me.s.length)) || (me.full && o.s.length) || o.s.some((a) => me.s.some((b) => a.dwg === b.dwg && a.pg === b.pg && polysOverlap(a.flat, b.flat))));
+      const hit = dedAreas.some((o) => (o.full && (me.full || me.s.length)) || (me.full && o.s.length) || o.s.some((a) => me.s.some((b) => overEachOther(a, b))));
       dedAreas.push(me);
       return hit;
     };
@@ -1083,7 +1207,10 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
       if (underC.length < addC.length) flags.add('fcAbove');
       const fulls = underC.filter((p) => p.full), drawnFc = underC.filter((p) => !p.full);
       const drawnShapes = drawnFc.flatMap((p) => (m.shapesByItem.get(p.id) ?? []).filter((x) => x.k === 'poly'));
-      const drawnCov = Math.min(A, planUnionArea(drawnShapes, areaOf));
+      const cover = coverArea(drawnShapes);
+      // (v0.24 drawn on the ceiling plan, a little larger or smaller than the plan's room: the whole room)
+      const taken = drawnShapes.some(crossed) && nearlyWhole(cover, A);
+      const drawnCov = taken ? A : Math.min(A, cover);
       if (fulls.length > 1) flags.add('twoFull');
       // (a take-off linked to the ceiling, deducted: a ceiling of its own there - off the full-room false ceiling when
       // there is one, else off the soffit; at face value, for one room: ÷ its Times)
@@ -1100,7 +1227,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
       if (!room.cc) f.note = f.qty > EPS ? 'The soffit needs its code (it has m² no false ceiling covers).' : 'All under false ceilings: no soffit finish.';
       if (!room.cc && f.qty > EPS) flags.add('soffitCode');
       if (!((room.rmh ?? 0) > 0) && gs.length) flags.add('noRoomHeight');
-      if (work) W(`Soffit${codeTxt(wpCode(room.cc, 'SFT'))} = A ${f2(A)}${covered > EPS ? ` − the false ceilings under it ${fulls.length ? '(full room) ' : ''}${f2(covered)}` : ''} = ${f2(base)}${nTxt}${linkDed > EPS ? ` − linked ceilings ${f2(linkDed)}` : ''} = ${f2(f.qty)} m²${f.over ? ' (the ceilings under it are larger than the room: 0)' : ''}`);
+      if (work) W(`Soffit${codeTxt(wpCode(room.cc, 'SFT'))} = A ${f2(A)}${covered > EPS ? ` − the false ceilings under it ${fulls.length ? '(full room) ' : ''}${f2(covered)}${taken ? ` (drawn ${f2(cover)} on another sheet: taken as the whole room, difference ${f2(Math.abs(cover - A))})` : ''}` : ''} = ${f2(base)}${nTxt}${linkDed > EPS ? ` − linked ceilings ${f2(linkDed)}` : ''} = ${f2(f.qty)} m²${f.over ? ' (the ceilings under it are larger than the room: 0)' : ''}`);
       writeExtras(ex.list.map((x) => (x.role === 'add' ? { ...x, ded: false } : x)), (x) => (parts.find((p) => p.id === x.key)?.full ? `full room area ${f2(A)}${drawnCov > EPS ? ` − the false ceilings drawn ${f2(drawnCov)}` : ''}${linkDed0 > EPS ? ` − linked ceilings ${f2(linkDed0 / (N || 1))}` : ''}` : 'area drawn') + `${x.role === 'add' && N !== 1 ? nTxt : ''} = ${f2(x.qty)} m²`,
         (x) => (x.role === 'add' ? 'false ceiling under the soffit' : null));
       ex.list.forEach(push);
@@ -1118,6 +1245,12 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
         if (!ceils.some((p) => (m.shapesByItem.get(p.id) ?? []).length)) flags.add('notDrawn');
       }
       ex = extras('ceiling', addArea);
+      // (v0.24 the same when the other ceilings come off the room's own: no sliver of it left, no deduction larger than it)
+      const off = addC.filter((p) => p.ded && !p.full);
+      if (room.cm === 'auto' && off.some((p) => polysOf(p).some(crossed))) {
+        const a = off.reduce((t, p) => t + addArea(p), 0);
+        if (nearlyWhole(a, A)) { ex.dedSum += (A - a) * N; if (work) ex.dedTxt.push(`(drawn on another sheet: taken as the whole room, difference ${f2(Math.abs(a - A))})`); }
+      }
       raw = base * N - ex.dedSum;
       f = push(mk('ceiling', 'Ceiling', 'ceiling', 'main', 'Ceiling finish', room.cc, 'm²', raw, [room.id, ...ceils.map((p) => p.id)]));
       if (work) W(`Ceiling finish${codeTxt(room.cc)} (${room.cm === 'manual' ? 'manual: areas drawn' : 'auto: = A'}) ${f2(base)}${nTxt}${ex.dedTxt.length ? ' ' + ex.dedTxt.join(' ') : ''} = ${f2(f.qty)} m²${f.over ? ' (deductions larger than the finish: 0)' : ''}`);
@@ -1135,7 +1268,9 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
         }
         const key = `${f2(tot)}|${f2(A)}`;
         ceilCheck.covered = tot;
-        if (Math.abs(tot - A) > Math.max(0.01, A * 0.001)) {
+        const whole = [...ceils, ...addC].some((p) => polysOf(p).some(crossed)) && nearlyWhole(tot, A);
+        if (work && whole && Math.abs(tot - A) >= 0.005) W(`  Ceilings ${f2(tot)} m² (on another sheet): taken as the whole room, difference ${f2(Math.abs(tot - A))} m²`);
+        if (!whole && Math.abs(tot - A) > Math.max(0.01, A * 0.001)) {
           ceilCheck.equal = false;
           if (room.cnn && room.cnv === key) { ceilCheck.noted = room.cnn; flags.add('ceilNoted'); } else flags.add('ceilFloor');
           if (work) W(`  Ceilings ${f2(tot)} m² ≠ floor ${f2(A)} m²${ceilCheck.noted ? ' — noted: ' + ceilCheck.noted : ''}`);
@@ -1154,7 +1289,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
           let cov: Iv[] = [];
           for (const p of drawnC) {
             if (p.full) { cov = g.W; break; }
-            for (const sh of m.shapesByItem.get(p.id) ?? []) cov.push(...coverOn(m, g, sh));
+            for (const sh of m.shapesByItem.get(p.id) ?? []) cov.push(...coverOf(g, sh));
           }
           L += ivLen(ivAnd(merge(cov), g.W)) * g.rep;
         }
@@ -1167,7 +1302,9 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
           sl.lens.forEach((l, i) => { if (l !== null && edgeFlags(s.sg[i]).gap) L += l * s.m; });
         }
       }
-      push(mk('gap', 'Shadow gap', null, 'main', 'Shadow gap', room.gc, 'm', L * N, [room.id], { under: 'ceiling' }));
+      // (marked on both before 0.24.0, or drawn along each other since: the figure stays as it is, and is said)
+      const both = room.gm === 'pick' && gs.some((g) => g.gap.some((x, i) => x && gapOnOther(m, { id: room.id, parts }, g.s, g.s.pts[i], g.s.pts[(i + 1) % g.s.pts.length])));
+      push(mk('gap', 'Shadow gap', null, 'main', 'Shadow gap', room.gc, 'm', L * N, [room.id], { under: 'ceiling', note: both ? 'Marked on the room’s edge and on a ceiling along the same edge: that length is counted twice. Take one of them off.' : undefined }));
       if (work) W(`Shadow gap${codeTxt(room.gc)} (${room.gm === 'all' ? (!room.cs && room.cm === 'auto' ? 'entire perimeter = P' : 'all round, where the ceilings drawn meet the walls') : 'edges picked'}) = ${f2(L)}${nTxt} = ${f2(L * N)} m`);
     }
 

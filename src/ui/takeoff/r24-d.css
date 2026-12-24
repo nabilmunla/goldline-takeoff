@@ -1,0 +1,20 @@
+/* 0.24.0 lane D: the schedule-from-Excel panel (item 13) and the BOQ preview without money */
+.spanel { font-size: 12.5px; }
+.spanel-from { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: var(--text-2); margin: -8px 0 10px; }
+.modal .spanel-from label { display: inline-flex; align-items: center; gap: 6px; }
+.spanel-from select.input.sm { width: auto; max-width: 220px; }
+.spanel-from input.input.sm { width: 56px; text-align: right; }
+.spanel-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-bottom: 8px; font-weight: 600; }
+.modal .spanel-ask label { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text); cursor: pointer; }
+.spanel-ask input { accent-color: var(--accent); }
+.modal label.spick { display: grid; grid-template-columns: 130px minmax(0, 250px) minmax(0, 1fr); align-items: center; gap: 10px; margin-bottom: 4px; font-size: 12.5px; color: var(--text); }
+.spick .input.sm { width: 100%; }
+.spick-need { color: var(--accent-strong); }
+.spick-s { color: var(--text-2); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spanel-more { margin-top: 4px; }
+.spanel-more .linkish { border: 0; background: none; padding: 2px 0; margin-bottom: 4px; cursor: pointer; color: var(--text-2); font: inherit; }
+.spanel-more .linkish:hover { color: var(--text); }
+.spanel .hint { margin: 4px 0 8px; }
+.spanel-why { align-self: center; font-size: 12.5px; color: var(--text-2); }
+.spanel ~ .dsched-wrap { max-height: max(120px, calc(100vh - 560px)); }
+.imp-table-head.nomoney, .imp-row.nomoney { grid-template-columns: 136px 56px minmax(240px, 1fr) 90px 60px 116px 140px; }

@@ -1,7 +1,7 @@
 // The daily backups of the take-off projects in one list, for administrators:
 // any day of any project - one that is still there, or one that was deleted - comes back as a
 // NEW project next to the others. Nothing is ever put back over a project.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { gt, type AppInfo } from './api';
 import type { Auth, OpenProject } from './App';
 import { listBackups, mergeBackupSets, type BackupSet } from '../engine/backups';
@@ -12,6 +12,8 @@ import { backupFs } from './backup';
 import { ago } from './format';
 import type { Op } from '../engine/types';
 import { useEscClose } from './escape';
+import { isGone } from './startlist';
+import { isBinned, shownName } from '../engine/projbin';
 
 const dayLabel = (d: string) => {
   const t = new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
@@ -56,12 +58,14 @@ export function BackupsDialog(p: {
     return () => { alive = false; };
   }, [root, kind, base, JSON.stringify(auth.roots.bak.prev)]);
 
-  const live = useMemo(() => new Set((p.projects ?? []).map((x) => x.meta.id)), [p.projects]);
-  const shown = (sets ?? []).filter((s) => !q.trim() || (s.about?.projectName ?? s.dir).toLowerCase().includes(q.trim().toLowerCase()));
+  const accounts = auth.accounts.store;
+  // (as the list calls it now, whatever it was called on the day of the backup)
+  const titleOf = (s: BackupSet) => (s.about ? shownName(accounts, { id: s.about.projectId, name: s.about.projectName }) : s.dir.split(/[\\/]/).pop() ?? s.dir);
+  const shown = (sets ?? []).filter((s) => !q.trim() || titleOf(s).toLowerCase().includes(q.trim().toLowerCase()));
 
   const choose = (set: BackupSet, day: string) => {
     setPick({ set, day });
-    setName(`${set.about?.projectName ?? 'Project'} (restored ${day})`);
+    setName(`${set.about ? titleOf(set) : 'Project'} (restored ${day})`);
     setErr(null);
   };
 
@@ -96,12 +100,13 @@ export function BackupsDialog(p: {
           {!sets && !err && <div className="faint" style={{ padding: 16 }}><span className="dot busy" /> Reading the backups…</div>}
           {sets && sets.length === 0 && <div className="faint" style={{ padding: 16 }}>No backups yet. The first ones are written as people open their projects with this version.</div>}
           {shown.map((s) => {
-            const gone = s.about && !live.has(s.about.projectId);
+            const gone = isGone(p.projects, s.about?.projectId);
             return (
               <div key={s.dir} className={'bk-set' + (pick?.set === s ? ' on' : '')}>
                 <div className="bk-name">
-                  <b>{s.about?.projectName ?? s.dir.split(/[\\/]/).pop()}</b>
+                  <b>{titleOf(s)}</b>
                   {gone && <span className="bk-gone" title="This project is no longer in the list (its folder was deleted or moved)">not in the list any more</span>}
+                  {!gone && s.about && isBinned(accounts, s.about.projectId) && <span className="bk-gone" title="It is under Deleted projects at the foot of the list: Restore there brings the project itself back">deleted</span>}
                   <span className="faint"> · last {s.about ? ago(s.about.lastAt) + ' by ' + s.about.lastBy : s.days[0].day} · {s.days.length} day{s.days.length > 1 ? 's' : ''} kept</span>
                 </div>
                 <div className="bk-days">
@@ -115,7 +120,7 @@ export function BackupsDialog(p: {
         </div>
         {pick && (
           <div className="bk-restore">
-            <label>Restore <b>{pick.set.about?.projectName}</b> as it was at the end of {dayLabel(pick.day)}, as a new project called</label>
+            <label>Restore <b>{titleOf(pick.set)}</b> as it was at the end of {dayLabel(pick.day)}, as a new project called</label>
             <div className="bk-row">
               <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && restore()} />
               <button className="btn primary" disabled={busy || !name.trim()} onClick={restore}>{busy ? 'Restoring…' : 'Restore as a new project'}</button>

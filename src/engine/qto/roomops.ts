@@ -6,7 +6,8 @@ import { randomId } from '../ids';
 import type { Op } from '../types';
 import { nearestSeg, type QtoModel, type Shape, type TItem } from './model';
 import { copyShapesOps, newItemOps, geomTagsOps, tagsOf, nextColor, openingOps, shapeOps } from './ops';
-import { ROOM_SETTING_FIELDS, CODE_FIELDS, LEN_FIELDS, FIN_CATS, EDGE_OPEN, EDGE_GAP, edgeFlags, withEdgeFlag, type FinCat, type Room, type RoomSettings } from './rooms';
+import { outlinesOfRoom, repeatsWithRoom } from './elsewhere';
+import { ROOM_SETTING_FIELDS, CODE_FIELDS, LEN_FIELDS, FIN_CATS, EDGE_OPEN, EDGE_GAP, edgeFlags, withEdgeFlag, type FinCat, type RoomPart, type Room, type RoomSettings } from './rooms';
 
 const lenVal = (v: unknown): number | null => {
   if (v === null || v === undefined || v === '') return null;
@@ -319,7 +320,8 @@ export function pickEdgeLineOps(m: QtoModel, partId: string, s: Shape, seg: numb
   const have = (m.shapesByItem.get(partId) ?? []).find((x) => x.k === 'line' && x.dwg === s.dwg && x.pg === s.pg && x.pts.length === 2 && ((same(x.pts[0], a) && same(x.pts[1], b)) || (same(x.pts[0], b) && same(x.pts[1], a))));
   if (have) return { ops: [[have.id, 'del', true]], on: false };
   const r = shapeOps(partId, s.dwg, s.pg, 'line', [a, b], by, s.m, s.rv ?? '', [bulge], [null]);
-  return { ops: r.ops, on: true };
+  // (v0.24 an edge of a ceiling drawn on the ceiling plan: for the same outline)
+  return { ops: s.xo ? [...r.ops, [r.id, 'xo', s.xo]] : r.ops, on: true };
 }
 
 /** change an additional finish (or a linked take-off's room settings): name, code, height, bottom level, deduct, full area */
@@ -452,6 +454,65 @@ export function attachedShapes(m: QtoModel, outline: Shape): Shape[] {
   return out;
 }
 
+/** what is drawn in one outline of a room and repeats with it: its ceilings, bulkheads and floor areas, on whatever sheet */
+function repeatedIn(m: QtoModel, room: string, o: Shape): { p: RoomPart; s: Shape }[] {
+  const alone = outlinesOfRoom(m, room).length === 1;
+  const near = alone ? null : new Set(attachedShapes(m, o).map((s) => s.id));
+  return (m.fin.partsByRoom.get(room) ?? []).filter((p) => repeatsWithRoom(m, p.id))
+    .flatMap((p) => (m.shapesByItem.get(p.id) ?? []).filter((s) => alone || (s.xo ? s.xo === o.id : near!.has(s.id))).map((s) => ({ p, s })));
+}
+
+/**
+ * "Repeat ×N" of shapes. A room's outline takes its ceilings, bulkheads and floor areas along, on whatever sheet, that counted as
+ * often as it did: a repeated room repeats whole (0.24.0, review A11). One that had another repeat was set so by somebody: it stays.
+ * `said`: what went along, for the message ('' = nothing). `may`: somebody else's shape, view only, is left as it is, and said.
+ */
+export function repeatOps(m: QtoModel, ids: string[], n: number, may: (s: Shape) => boolean = () => true): { ops: Op[]; said: string } {
+  const set = new Set(ids), said: string[] = [];
+  const to = (id: string): Op => [id, 'm', n === 1 ? null : n];
+  const ops = ids.map(to);
+  for (const o of m.shapes) {
+    const room = m.fin.roomById.get(o.ti);
+    if (!set.has(o.id) || !room || o.k !== 'poly' || o.m === n) continue;
+    const took = { ceil: new Set<string>(), bh: new Set<string>(), floor: new Set<string>() };
+    let left = 0;
+    for (const { p, s } of repeatedIn(m, room.id, o)) {
+      if (s.m !== o.m || set.has(s.id)) continue;
+      if (!may(s)) { left++; continue; }
+      ops.push(to(s.id));
+      took[p.ak === 'bh' ? 'bh' : p.cat === 'floor' ? 'floor' : 'ceil'].add(p.id);
+    }
+    const some = (k: number, what: string) => (k ? [k === 1 ? what : `${k} ${what}s`] : []);
+    const its = [...some(took.ceil.size, 'ceiling'), ...some(took.bh.size, 'bulkhead'), ...some(took.floor.size, 'floor area')].join(', ').replace(/, (?=[^,]*$)/, ' and ');
+    if (its || left) said.push(`${room.name} × ${n}${its ? `, its ${its} too` : ''}${left ? ` (${left} drawn by somebody else stay${left === 1 ? 's' : ''} × ${o.m})` : ''}`);
+  }
+  return { ops, said: said.slice(0, 3).join('; ') + (said.length > 3 ? ` and ${said.length - 3} more rooms` : '') };
+}
+
+/**
+ * What of a repeated room is counted less often than its outline, in words, and the step that repeats it too (0.24.0, review A11:
+ * a project stored before keeps its figures until somebody does that). A note, no warning: it may be meant so.
+ */
+export function repeatLess(m: QtoModel, room: string): { notes: string[]; ops: Op[] } {
+  const ops: Op[] = [], by = new Map<string, Set<string>>();
+  const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times');
+  for (const o of m.fin.roomById.has(room) ? outlinesOfRoom(m, room) : []) {
+    if (!(o.m > 1)) continue;
+    const its = repeatedIn(m, room, o).filter((x) => !x.p.full);
+    for (const { p, s } of its) {
+      if (s.m >= o.m) continue;
+      ops.push([s.id, 'm', o.m]);
+      const k = `counted ${times(s.m)}, the room ${times(o.m)}`, part = its.some((x) => x.p === p && x.s.m !== s.m);
+      by.set(k, (by.get(k) ?? new Set()).add((part ? 'Part of ' : '') + p.it.name));
+    }
+  }
+  const notes = [...by].map(([k, set]) => {
+    const n = [...set], shown = n.length > 4 ? [...n.slice(0, 3), n.length - 3 + ' more'] : n;
+    return `${shown.join(', ').replace(/, (?=[^,]*$)/, ' and ')} ${n.length > 1 ? 'are' : 'is'} ${k}`;
+  });
+  return { notes, ops };
+}
+
 /** delete a room: its outline, doors / openings, additional finishes and ceiling areas (linked take-offs stay, unlinked) */
 export function deleteRoomOps(m: QtoModel, roomId: string): Op[] {
   const ops: Op[] = [[roomId, 'del', true]];
@@ -484,7 +545,9 @@ export function duplicateRoomOps(m: QtoModel, roomId: string, owner: string, opt
   for (const f of ROOM_SETTING_FIELDS) (set as Record<string, unknown>)[f] = room[f];
   ops.push(...settingOps(m, id, set).filter((x) => x[2] !== null));
   // (the outline with its edges' flags, doors and openings - sills too)
-  if (opts.shapes) for (const s of m.shapesByItem.get(roomId) ?? []) ops.push(...copyShapesOps([s], { dwg: s.dwg, pg: s.pg, rv: s.rv }, s.by, 0, 0, id, m.openingsByShape).ops);
+  // (v0.24 a ceiling on the ceiling plan is for an outline: the copy's for the copy of that outline)
+  const made = new Map<string, string>();
+  if (opts.shapes) for (const s of m.shapesByItem.get(roomId) ?? []) ops.push(...copyShapesOps([s], { dwg: s.dwg, pg: s.pg, rv: s.rv }, s.by, 0, 0, id, m.openingsByShape, made).ops);
   const newIds = new Map<string, string>();
   const own = (m.fin.partsByRoom.get(roomId) ?? []).filter((p) => p.rk !== 'link');
   // (a bulkhead hangs from a ceiling of the copy: the ceilings first)
@@ -494,7 +557,7 @@ export function duplicateRoomOps(m: QtoModel, roomId: string, owner: string, opt
     const np = partOps(m, owner, { ...room, id }, p.rk, p.cat, p.it.name, { code: p.code, h: p.h, bl: p.bl, deduct: p.ded, full: p.full, ak: p.ak, lv: p.lv, fa: p.fa, fac: p.fac, bh: p.bh, bp: p.bp ? newIds.get(p.bp) ?? p.bp : '', wa: p.wa, wr: p.wr, mu: p.mu, mq: p.mq, mf: p.mf });
     newIds.set(p.id, np.id);
     ops.push(...np.ops.map((o) => (o[1] === 'color' ? [o[0], 'color', p.it.color] as Op : o)));
-    if (opts.shapes) for (const s of m.shapesByItem.get(p.id) ?? []) ops.push(...copyShapesOps([s], { dwg: s.dwg, pg: s.pg, rv: s.rv }, s.by, 0, 0, np.id).ops);
+    if (opts.shapes) for (const s of m.shapesByItem.get(p.id) ?? []) ops.push(...copyShapesOps([s], { dwg: s.dwg, pg: s.pg, rv: s.rv }, s.by, 0, 0, np.id, undefined, made).ops);
   }
   return { id, ops };
 }

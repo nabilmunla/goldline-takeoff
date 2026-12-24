@@ -11,6 +11,7 @@ import {
   accessFor, getAcl, setEveryoneOps, setOwnerOps, setPersonAccessOps, activityLog,
   ACCESS_LABEL, type Access, type ActivityEvent,
 } from '../engine/access';
+import { shownName, sortBinned } from '../engine/projbin';
 import type { ProjectEntry } from '../engine/projects';
 import { setRootsOps, setBackupFolderOps, trustedGet, CFG } from '../engine/accounts';
 import { backupDirOf, type BackupKind } from '../engine/backups';
@@ -145,7 +146,8 @@ export function PeopleTab({ auth, projects }: { auth: Auth; projects: ProjectEnt
     if (live.length !== issued.length) { issuedCodes = issuedCodes.filter((c) => live.includes(c)); issuedChanged(); }
   });
 
-  const projCount = (a: Account) => projects.filter((p) => accessFor(store, auth.admins, a, p.meta, accounts) !== 'none').length;
+  const kept = sortBinned(store, projects, (p) => p.meta.id).live;
+  const projCount = (a: Account) => kept.filter((p) => accessFor(store, auth.admins, a, p.meta, accounts) !== 'none').length;
   const shown = accounts.filter((a) => !q.trim() || (a.name + ' ' + a.username).toLowerCase().includes(q.trim().toLowerCase()));
 
   return (
@@ -222,7 +224,7 @@ export function PeopleTab({ auth, projects }: { auth: Auth; projects: ProjectEnt
                   <td className="muted">{a.lastLogin ? <>{ago(a.lastLogin)}{a.lastHost ? <span className="faint"> on {a.lastHost}</span> : null}</> : 'never'}</td>
                   <td>
                     <button className="linkbtn" onClick={() => setProjFor(a)} title={isAdm ? 'Administrators see every project' : 'Choose which projects they can see or edit'}>
-                      {isAdm ? 'all' : `${projCount(a)} of ${projects.length}`}
+                      {isAdm ? 'all' : `${projCount(a)} of ${kept.length}`}
                     </button>
                   </td>
                   <td className="r acts">
@@ -593,11 +595,13 @@ function ClearOldCopyDialog({ auth, old, onClose }: { auth: Auth; old: string; o
 const ACCESS_OPTS: Access[] = ['none', 'view', 'edit'];
 const LOCKED_ACCESS = 'The accounts are view only on this PC (or a newer version of the app wrote them): access can’t be changed here until the app is updated.';
 
-function AccessSeg({ value, onChange, max = 'edit', disabled }: { value: Access; onChange: (a: Access) => void; max?: Access; disabled?: boolean }) {
+/** `value` is what counts for them; `floor` is what everyone has: less than that can't be chosen for one person (it would change nothing) */
+function AccessSeg({ value, onChange, max = 'edit', floor = 'none', disabled }: { value: Access; onChange: (a: Access) => void; max?: Access; floor?: Access; disabled?: boolean }) {
+  const under = (a: Access) => a !== value && ACCESS_OPTS.indexOf(a) < ACCESS_OPTS.indexOf(floor);
   return (
     <div className="seg">
       {ACCESS_OPTS.map((a) => (
-        <button key={a} className={value === a ? 'on' : ''} disabled={disabled || (max === 'view' && a === 'edit')} onClick={() => value !== a && onChange(a)}>
+        <button key={a} className={value === a ? 'on' : ''} disabled={disabled || (max === 'view' && a === 'edit') || under(a)} title={under(a) ? 'Everyone has more than this: change “Everyone else” first' : undefined} onClick={() => value !== a && onChange(a)}>
           {a === 'none' ? 'None' : ACCESS_LABEL[a]}
         </button>
       ))}
@@ -614,7 +618,7 @@ export function AccessDialog({ auth, project, onClose }: { auth: Auth; project: 
   const p = project.meta;
   const acl = getAcl(store, p, accounts);
   const nameOf = (u: string) => accounts.find((a) => a.username === u)?.name ?? u;
-  const pname = p.name;
+  const pname = shownName(store, p);
   const commit = (ops: Parameters<typeof auth.accounts.commit>[0], label: string) => auth.accounts.commit(ops, label);
   // the accounts can't be changed from this PC: nothing is offered that would only look done (BH-039)
   const locked = auth.accounts.readOnly || !!auth.accounts.newerApp;
@@ -649,7 +653,6 @@ export function AccessDialog({ auth, project, onClose }: { auth: Auth; project: 
         <div className="acc-list">
           {others.length === 0 && <div className="muted" style={{ padding: 14 }}>No quantity surveyors yet.</div>}
           {others.map((a) => {
-            const own = acl.people.get(a.username) ?? 'none';
             const eff = accessFor(store, auth.admins, a, p, accounts);
             return (
               <div className="acc-row" key={a.username} data-user={a.username}>
@@ -657,7 +660,7 @@ export function AccessDialog({ auth, project, onClose }: { auth: Auth; project: 
                   <span className="avatar" style={{ background: colorFor(a.name) }}>{initials(a.name)}</span>
                   <span><span className="n">{a.name}</span><span className="u">{ROLE_LABEL[effRole(a, auth.admins)]}</span></span>
                 </span>
-                <AccessSeg value={own} max={a.role === 'viewer' ? 'view' : 'edit'} onChange={(x) => setPerson(a.username, x)} disabled={locked} />
+                <AccessSeg value={eff} floor={acl.everyone} max={a.role === 'viewer' ? 'view' : 'edit'} onChange={(x) => setPerson(a.username, x)} disabled={locked} />
                 <span className={'acc ' + eff}>{eff === 'none' ? 'can’t see it' : eff === 'view' ? 'can view' : 'can edit'}</span>
               </div>
             );
@@ -670,7 +673,7 @@ export function AccessDialog({ auth, project, onClose }: { auth: Auth; project: 
 }
 
 /** Which projects one person may see / edit. */
-function PersonAccessDialog({ auth, person, projects, onClose }: { auth: Auth; person: Account; projects: ProjectEntry[]; onClose: () => void }) {
+function PersonAccessDialog({ auth, person, projects: all, onClose }: { auth: Auth; person: Account; projects: ProjectEntry[]; onClose: () => void }) {
   useAccountsVersion(auth);
   const esc = useEscClose(onClose);
   const store = auth.accounts.store;
@@ -678,6 +681,7 @@ function PersonAccessDialog({ auth, person, projects, onClose }: { auth: Auth; p
   const a = accounts.find((x) => x.username === person.username) ?? person;
   const isAdm = auth.admins.has(a.username);
   const locked = auth.accounts.readOnly || !!auth.accounts.newerApp;
+  const projects = sortBinned(store, all, (p) => p.meta.id).live;
   const setPerson = (pid: string, pname: string, x: Access) =>
     auth.accounts.commit(setPersonAccessOps(pid, a.username, x), x === 'none' ? `Removed ${a.name}'s access to ${pname}` : `Gave ${a.name} ${x} access to ${pname}`);
   return (
@@ -696,11 +700,11 @@ function PersonAccessDialog({ auth, person, projects, onClose }: { auth: Auth; p
             const eff = accessFor(store, auth.admins, a, p.meta, accounts);
             return (
               <div className="acc-row" key={p.dir}>
-                <span className="pn">{p.meta.name}{formatOf(p.meta) === FORMAT.takeoff && <span className="tag main" style={{ marginLeft: 8 }}>take-off</span>}</span>
+                <span className="pn">{shownName(store, p.meta)}{formatOf(p.meta) === FORMAT.takeoff && <span className="tag main" style={{ marginLeft: 8 }}>take-off</span>}</span>
                 {isAdm || owner ? (
                   <span className="faint">{isAdm ? 'administrator' : 'owner'}</span>
                 ) : (
-                  <AccessSeg value={acl.people.get(a.username) ?? 'none'} max={a.role === 'viewer' ? 'view' : 'edit'} onChange={(x) => setPerson(p.meta.id, p.meta.name, x)} disabled={locked} />
+                  <AccessSeg value={eff} floor={acl.everyone} max={a.role === 'viewer' ? 'view' : 'edit'} onChange={(x) => setPerson(p.meta.id, shownName(store, p.meta), x)} disabled={locked} />
                 )}
                 <span className={'acc ' + eff}>{eff === 'none' ? 'can’t see it' : eff === 'view' ? 'can view' : 'can edit'}</span>
               </div>

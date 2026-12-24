@@ -1,0 +1,26 @@
+/* v0.24 Finalize on the one filter (FinishesSummary.tsx). The head is one line - title, tabs, What, People, Headings and "?" -
+   and the view and its levels share a bar, so the table has room for its rows on a 1366 × 768 screen. */
+.finsum .imp-head.fin-head { padding: 10px 22px 8px; align-items: center; }
+.finsum .fin-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; }
+.finsum .fin-top h2 { margin: 0 8px 0 0; }
+.finsum .fin-top .fin-tabs { margin: 0; }
+.finsum .fin-top .grow { flex: 1; }
+.finsum .fin-top .fin-help { min-width: 30px; font-weight: 700; }
+.pop24.fin-about { padding: 10px 14px; font-size: 13px; line-height: 1.5; }
+.pop24.fin-about p { margin: 0; }
+.finsum .fltsign { flex: none; }
+.finsum .fs-laybar .fs-grouplbl { margin-left: 14px; }
+.finsum .fs-of { color: var(--text-3); font-weight: 500; }
+
+/* Structure and Blockwork rows like the Finishes ones: the chevron on the line of its name (U31) */
+.finsum .sum-row .chev { display: inline-flex; width: 16px; height: 16px; vertical-align: -3px; margin-right: 4px; }
+.finsum .sum-row .fs-n { font-size: 11px; margin-left: 6px; }
+.finsum .fs-laybar .fs-q { width: 190px; }
+
+/* review 2 S3: the finish types are one button on the bar; chosen is gold, as everywhere; the chips of a line are of one height
+   ("+ Level" has the class "sub", which .modal .sub gave a margin under: it sat 9 px high) */
+.finsum .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+.finsum .fs-laybar .tplwrap { display: flex; }
+.finsum .fs-laybar .chip { height: 26px; margin: 0; white-space: nowrap; }
+.finsum .fs-laybar .fs-tybtn { max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+.fs-tymenu .fs-allnone { display: flex; gap: 14px; padding: 4px 8px 2px; }

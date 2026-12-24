@@ -1,0 +1,22 @@
+{
+  "0.24.0": [
+    "Update all PCs the same day. Until then 0.23 shows a project View only once it uses something new, and a BOQ is changed on 0.24 only.",
+    "False ceilings, bulkheads and shadow gaps can be drawn on another sheet, such as the ceiling plan, and still belong to the room.",
+    "Type the scale of a sheet (1:75). Areas can have a height: perimeter × height, for the walls of a shaft.",
+    "Show only floors, false ceilings, bulkheads, shadow gaps, one take-off or one person's work: on the drawing, in the lists, the BOQ tab and Finalize.",
+    "Export to the consultant's BOQ: one quantity column for each person who measured, and one with the total.",
+    "Doors: metres of subframe (none for metal doors, or switched off for a door). The schedule import reads widths and heights from two columns or one.",
+    "Administrators can rename, delete and restore a project, and delete, replace or put back a BOQ. Links stay where the lines match.",
+    "Find a word on all sheets. Copy part of a drawing as a picture, or a table on it to Excel.",
+    "Changed: a cut-out or shadow gap drawn twice in the same place counts once, so a total can differ from 0.23. A room repeated from now on takes its ceilings along; earlier ones keep their figures.",
+    "Check: a bulkhead drawn across a room in 0.23 was measured along the room's outline: draw it again. Importing a door schedule again can change door sizes and what follows from them.",
+    "Moved: the scale is on the button above the drawing, Export is a menu, the BOQ's actions are under BOQ ▾, decimals and labels under Display.",
+    "A quantity surveyor's lists open with their own take-offs only, as the drawing already did. The Export menu's files always have everyone's."
+  ],
+  "0.23.2": [
+    "50 fixes from an independent bug hunt: slow servers, backups, imports, the Structure summary and more."
+  ],
+  "0.23.1": [
+    "Bound sets: each sheet keeps its own title, not the project's name; progress while a big set is read."
+  ]
+}

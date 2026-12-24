@@ -87,6 +87,8 @@ export interface FilesApi {
   copy(src: string, dst: string): Promise<void>;
   /** an empty folder removed (one with anything in it stays) */
   rmdir(path: string): Promise<void>;
+  /** same folder or share only (used when the team folder is moved) */
+  rename?(from: string, to: string): Promise<void>;
 }
 
 /** a drawing as the PDF engines read it: a file, or a file plus changes after its first `size` bytes */
@@ -135,6 +137,8 @@ export interface PdfApi {
 }
 
 export interface GtBridge {
+  /** the picture may be gone (PC unlocked or woken, graphics process restarted): draw again. Returns "stop listening" */
+  onRedraw?(cb: (why: string) => void): () => void;
   fs: FsApi;
   files: FilesApi;
   pdf: PdfApi;

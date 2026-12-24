@@ -218,6 +218,15 @@ test('Split into separate sheets is one undo step: everything back as it was; re
   near(m1.qty.get('ti:a')!.area, m0.qty.get('ti:a')!.area);
   s.redo();
   assert.equal(buildQtoModel(s.store, null).drawings.length, 3);
+  // 0.24.0 (bug hunt S2-1): undone, and split again from the menu - the page sheets came back out of the bin
+  s.undo();
+  const m2 = buildQtoModel(s.store, null);
+  s.commit(splitBinderOps(s.store, m2, m2.dwgById.get('dwg:old')!, [], 'QS1').ops, 'Split into separate sheets');
+  const m3 = buildQtoModel(s.store, null);
+  assert.equal(m3.drawings.length, 3, 'the sheets are there');
+  assert.equal(m3.shapes.length, m0.shapes.length, 'with everything measured on them');
+  near(m3.qty.get('ti:a')!.area, m0.qty.get('ti:a')!.area);
+  for (const d of m3.drawings) for (const e of ['pg:' + d.id + '.0']) if (s.store.ents.has(e)) assert.notEqual(s.store.get(e, 'del'), true, 'its scale is not in the bin');
   await s.close();
 });
 

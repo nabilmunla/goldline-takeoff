@@ -29,6 +29,8 @@ import { accountsDir, appendOneOff, isGuarded, loadAccountStore } from './accoun
 import type { FsApi, Op, ProjectMeta, Value } from './types';
 import { entsToOps } from './codec';
 import { FORMAT, normFormat, formatFor } from './legacy';
+import { needsFormat24 } from './qto/v24';
+import { FORMAT_V24 } from './version';
 
 export type BackupKind = 'qto' | 'accounts';
 
@@ -118,14 +120,26 @@ const MANUAL_FILE = /^m-(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})\.json\.gz$/;
 export const MANUAL_KEEP = 40;
 type PurgeCheck = (username: string, stamp: string) => boolean;
 
+/** the highest data format mark a project ever got, and the version that made it (fmt 0: none) */
+function highestMark(s: Store): { fmt: number; by: string | null } {
+  const hi = { fmt: 0, stamp: '', by: null as string | null };
+  for (const h of s.hist.get('project') ?? []) if (h.f === 'fmt' && typeof h.v === 'number' && h.v > hi.fmt) { hi.fmt = h.v; hi.stamp = h.s; }
+  for (const h of s.hist.get('project') ?? []) if (h.f === 'fmtBy' && h.s === hi.stamp && typeof h.v === 'string') hi.by = h.v;
+  return { fmt: hi.fmt, by: hi.by };
+}
+
 /** the whole project as it stands (values only); a purge counts only if an administrator made it */
 /** `like`: the project's own project.json - a backup of a project the earlier version made (or made in a team folder
  *  of that version) carries that version's format id, so a PC gone back to it can still restore it (legacy.ts) */
 export function makeBackup(store: Store, info: Omit<BackupFile, 'format' | 'v' | 'ents' | 'top' | 'day'>, admins?: PurgeCheck, like?: { format?: unknown } | null): BackupFile {
   const ents: BackupFile['ents'] = [];
+  // the format mark: the highest ever made, as everywhere (ProjectSession.formatSeen). An older version's lower one written
+  // after it would tell that version that it can work on what comes back from this backup
+  const mark = highestMark(store);
   for (const [id, ent] of store.ents) {
     const fields: [string, Value][] = [];
-    for (const [f, c] of ent) {
+    for (const [f, c0] of ent) {
+      const c = id === 'project' && mark.fmt && (f === 'fmt' || f === 'fmtBy') ? { ...c0, v: f === 'fmt' ? mark.fmt : mark.by ?? c0.v } : c0;
       if (c.v === null || c.v === undefined) continue;
       // a purge counts only when an administrator did it (as on the screen)
       if (f === 'purged' && admins && !(c.a && admins(c.a, c.s))) continue;
@@ -359,7 +373,9 @@ export async function writeManualBackup(o: WriteBackupOpts & { note?: string }):
 }
 
 /** fields a roll back leaves as they are: the data format marks and the BOQ the take-off pulls from */
-const KEEP_ON_ROLLBACK = new Set(['project\u0000fmt', 'project\u0000fmtBy', 'project\u0000hub', 'project\u0000hubName', 'project\u0000brev', 'project\u0000rev', 'project\u0000creator']);
+const KEEP_ON_ROLLBACK = new Set(['project\u0000fmt', 'project\u0000fmtBy', 'project\u0000hub', 'project\u0000hubName', 'project\u0000brev', 'project\u0000rev', 'project\u0000creator', 'project\u0000boqSaw', 'project\u0000boqWhole']);
+/** (and what the administrators answered about crossed changes of the BOQ, boqcross.ts) */
+const stays = (id: string, f: string) => KEEP_ON_ROLLBACK.has(id + '\u0000' + f) || (id === 'project' && f.startsWith('boqKept:'));
 
 /**
  * A project taken back to a backup, as ONE change on top of what is there (nothing is rewritten or removed
@@ -374,11 +390,11 @@ export function rollbackOps(current: Store, b: BackupFile, o: { skip?: string[] 
   for (const [id, ent] of target.ents) {
     if (skipped(id)) continue;
     for (const [f, c] of ent) {
-      if (KEEP_ON_ROLLBACK.has(id + '\u0000' + f)) continue;
+      if (stays(id, f)) continue;
       if ((current.get(id, f) ?? null) !== (c.v ?? null)) ops.push([id, f, c.v]);
     }
     const cur = current.ents.get(id);
-    if (cur) for (const f of cur.keys()) if (!ent.has(f) && !KEEP_ON_ROLLBACK.has(id + '\u0000' + f) && (cur.get(f)?.v ?? null) !== null) ops.push([id, f, null]);
+    if (cur) for (const f of cur.keys()) if (!ent.has(f) && !stays(id, f) && (cur.get(f)?.v ?? null) !== null) ops.push([id, f, null]);
   }
   for (const [id, ent] of current.ents) {
     if (target.ents.has(id) || skipped(id) || id === 'project') continue;
@@ -440,9 +456,7 @@ export async function readBackup(fs: BackupFs, file: string): Promise<BackupFile
  */
 function copyOps(src: Store): Op[] {
   const ops: Op[] = [];
-  const hi = { fmt: 0, stamp: '', by: null as string | null };
-  for (const h of src.hist.get('project') ?? []) if (h.f === 'fmt' && typeof h.v === 'number' && h.v > hi.fmt) { hi.fmt = h.v; hi.stamp = h.s; }
-  for (const h of src.hist.get('project') ?? []) if (h.f === 'fmtBy' && h.s === hi.stamp && typeof h.v === 'string') hi.by = h.v;
+  const hi = highestMark(src);
   const gone = new Map<string, boolean>();
   const underPurged = (id: string, guard = 0): boolean => {
     const k = gone.get(id);
@@ -461,7 +475,7 @@ function copyOps(src: Store): Op[] {
       if (id === 'project' && (f === 'name' || f === 'est' || f === 'estName' || f === 'hub' || f === 'hubName' || f === 'brev')) continue;
       // the highest data-format mark the source ever had counts, not the cell's last value (a later,
       // lower mark from an offline PC must not open the copy to an older app)
-      if (id === 'project' && (f === 'fmt' || f === 'fmtBy') && hi.stamp) {
+      if (id === 'project' && (f === 'fmt' || f === 'fmtBy') && hi.fmt) {
         ops.push([id, f, f === 'fmt' ? hi.fmt : hi.by ?? c.v]);
         continue;
       }
@@ -474,7 +488,9 @@ function copyOps(src: Store): Op[] {
 /** Ops that start a new project from a backup: everything in it, not its take-off links or the link to an estimate. */
 export function restoreOps(b: BackupFile): Op[] {
   const store = storeFromBackup(b);
-  const ops = copyOps(store);
+  let ops = copyOps(store);
+  // (a backup 0.23.2 made can have a lower mark than what is in it needs: 0.23.2 would open the copy and count it wrong)
+  if (highestMark(store).fmt < FORMAT_V24 && needsFormat24(ops)) ops = [...ops.filter(([e, f]) => !(e === 'project' && (f === 'fmt' || f === 'fmtBy'))), ['project', 'fmt', FORMAT_V24], ['project', 'fmtBy', '0.24.0']];
   ops.push(['project', 'restoredFrom', `${b.projectName} · backup of ${b.day}`]);
   return ops;
 }

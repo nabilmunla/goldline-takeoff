@@ -8,13 +8,14 @@ import { createPortal } from 'react-dom';
 import { usePopouts, useOverlayHost, openPopout, closePopout, closeAllPopouts, popoutOf, onActiveWin, activeWin, qsAny } from '../popout';
 import { generateKeyBetween } from 'fractional-indexing';
 import { gt, type AppInfo } from '../api';
+import { writeExport } from './exported';
 import type { Auth } from '../App';
-import type { ProjectSession } from '../../engine/session';
+import { undoText, type ProjectSession } from '../../engine/session';
 import type { Op, PresenceInfo, Value } from '../../engine/types';
 import { buildQtoModel, pageKey, scaleAt, shapeQtyAt, needsFormat3, needsFormat16, needsFormat164, needsFormat165, needsFormat17, needsFormat18, needsFormat181, doorTagKey, openingSize, isLineKind, doorItem, filePage, isOldBinder, isPageSheet, sheetTitle, type QtoModel, type Shape, type TItem, type Kind, type Note, type Opening } from '../../engine/qto/model';
 import { scaleFromRatio, scaleText, scalesInText, selfCrosses, polyInside, polysOverlap, bbox, flatten as flattenPath, yRatio, arcCircle, type Box, type Pt } from '../../engine/qto/geometry';
 import { newItemOps, newStructOps, imageOps, shapeOps, moveShapesOps, copyShapesOps, addHoleOps, vertexOps, insertVertexOps, deleteVertexOps, replacePointsOps, noteOps, deleteItemOps, setBulgeOps, splitLineOps, splitLineAtOps, explodeLineOps, joinLinesOps, openingOps, doorRowsOps, duplicateItemOps, reassignOpeningsOps, newShapesIn } from '../../engine/qto/ops';
-import { issueFromPath, replacedInPlaceOps, markCheckedOps, makeCurrentOps, moveOffPageOps, revLabel, splitBinderOps, type FoundFile } from '../../engine/qto/revisions';
+import { issueFromPath, replacedInPlaceOps, markCheckedOps, makeCurrentOps, moveOffPageOps, splitBinderOps, type FoundFile } from '../../engine/qto/revisions';
 import { exportQto } from '../../engine/qto/export';
 import type { Template } from '../../engine/qto/templates';
 import { randomId } from '../../engine/ids';
@@ -26,10 +27,15 @@ import { ImportDialog, RegisterDialog } from './Register';
 import { leavesInOrder } from '../../engine/qto/headings';
 import { SheetPrep, type PrepState } from './prep';
 import { SheetCanvas, alignMat, applyMat, invMat, type Mat6, type OverSpec, type Tool, type OtherCursor, type CompareSpec, type VertexRef, type SegRef, type OpeningMark, type SheetApi } from './SheetCanvas';
-import { OverlayPicker } from './Overlay18';
+import { OverlayBar, OverlayPicker } from './Overlay18';
+import { BulkheadHere, leftElsewhere, notCopied, stepsElsewhere, useRoomElsewhere, whyNotHere } from './RoomElsewhere';
+import { alignBetween, alignOps, type PageRef } from '../../engine/qto/crosssheet';
+import { goesElsewhere } from '../../engine/qto/elsewhere';
 import { ImagesMenu, type ImagePlace } from './Images18';
 import { sheetLabel } from './Panels';
-import { KeysButton, ScaleChip, ClearScaleDialog, AID_ICON } from './Aids16';
+import { ScalePop } from './ScalePop';
+import { pageScaleOps, paperText, scaleTargetsOf, type ScaleScope } from '../../engine/qto/pagescale';
+import { KeysButton, ClearScaleDialog, AID_ICON } from './Aids16';
 import { aids, setAids, useAids } from './aids';
 import { bandWidthOf, clearScaleOps, shapesLosingScale } from '../../engine/qto/drawaids';
 import { beamTagOps, beamTagProposals, type BeamProp, type MemberCat } from '../../engine/qto/beamsched';
@@ -39,29 +45,42 @@ import { HScroll } from './Scroller';
 import { SK_KIND, SK_LABEL, IMAGE_FILE_RE, colTypeOf, tagBase, hasTagOwn, isCountedStruct, typesFor, shapeOverridden, type StructKind, type Measure } from '../../engine/qto/model';
 import { DuplicateDialog, DoorScheduleDialog, BeamTypesDialog, type SchedTab, OpeningPicker, AutoCountDialog, mmOf } from './Dialogs15';
 import { findTags, tagKey, type Found, type TagMode, type Word } from '../../engine/qto/autocount';
-import { ITEM_COLORS, overAlignId } from '../../engine/qto/model';
+import { useWordGo, wordSearchRunning } from './WordSearch';
+import { countsAs, ITEM_COLORS, overAlignId } from '../../engine/qto/model';
+import { useCopyArea } from './CopyArea';
 import { DrawingsPanel, ItemsPanel, BoqPanel, NotesPanel } from './Panels';
 import { onRevealInBoq } from './boqnav';
 import type { EstEdit } from './BoqTab';
 import { unresolvedCount } from '../../engine/qto/additional';
 import { fitOnScreen } from './ItemTree';
-import { FORMAT_XY_SCALES, FORMAT_WALLS, FORMAT_V16, FORMAT_V164, FORMAT_V165, FORMAT_V17, FORMAT_V18, FORMAT_V181 } from '../../engine/version';
+import { FORMAT_XY_SCALES, FORMAT_WALLS, FORMAT_V16, FORMAT_V164, FORMAT_V165, FORMAT_V17, FORMAT_V18, FORMAT_V181, FORMAT_V24 } from '../../engine/version';
+import { needsFormat24 } from '../../engine/qto/v24';
 import { ScaleDialog, RegionDialog, CopyDialog, NoteDialog, LinkDialog, RepeatDialog, MoveToItemDialog, type ScaleDir } from './Dialogs';
 import { TIcon } from './ticons';
 import { m1, m2, qtoFmt, useQtoFmt } from './numfmt';
-import { NumFmtFace, NumFmtPop } from './NumFmtPop';
+import { NumFmtPop } from './NumFmtPop';
 import { usePanelWidth, PanelEdge } from '../PanelSize';
 import { descendants } from '../../engine/qto/headings';
-import { deleteNodesOps, deleteQuestion, duplicateHeadingOps, hiddenItemsOf, loadHidden, saveHidden, toggleHeadEye, toggleItemEye, type Hidden } from '../../engine/qto/listops';
+import { deleteNodesOps, deleteQuestion, duplicateHeadingOps, hiddenItemsOf, loadHidden, noneHidden, removeSheetQuestion, saveHidden, toggleHeadEye, toggleItemEye, type Hidden } from '../../engine/qto/listops';
 import { DeleteDialog } from './ListBits';
 import { MultiLinkDialog } from './MultiProps';
 import { catOfSk, typeSize } from './Panels15';
 import { SheetQtyTable, segBox } from './SheetQty';
-import { isMine, jointLabel, mayEdit, ownerOf, ownership, ownerText, peopleWithShapes, shownFor, shownPeople } from '../../engine/qto/owners';
+import { RevMenu, revName, revThat } from './RevMenu';
+import { ExportMenu } from './ExportMenu';
+import { NoScaleLine, StartStrip, useStartStrip } from './StartStrip';
+import type { StartStep } from './startsteps';
+import { askCombined } from './boqask';
+import { isMine, jointLabel, mayEdit, notMineIn, ownerOf, ownership, ownerText, peopleWithShapes, shownFor } from '../../engine/qto/owners';
 import { listAccounts } from '../../engine/accounts';
 import { EditOthersChip, InUseBy, OwnerBits, PeopleButton } from './People16';
+import { FilterSign, WhatButton, useFilter } from './FilterBar';
+import { openingsHidden, shapesShown, roomsLacking, useCanvasFilter, useMeasuredSeen } from './filterview';
+import { isOn, NO_FILTER, shapeShown } from '../../engine/qto/showfilter';
+import { rectOps } from '../../engine/qto/rectedit';
+import { useFollowRevision } from './sheetload';
 // v0.16 rooms on the drawing (group g1)
-import { duplicateRoomOps, newRoomOps, roomOpeningOps, setOpeningSillOps, pickEdgeLineOps } from '../../engine/qto/roomops';
+import { duplicateRoomOps, newRoomOps, roomOpeningOps, setOpeningSillOps, pickEdgeLineOps, repeatOps } from '../../engine/qto/roomops';
 import { alongOutline, copyWithRoomsOps, deleteShapesOps, edgeFlagFits, edgeToggleOps, hiddenWithRooms, isRoomOutline, nearestOutline, outlineFollowOps, roomDoorRefusal, roomOutlines, tagText, withAttached } from '../../engine/qto/roomdraw';
 import { edgeFlags } from '../../engine/qto/rooms';
 import { onRoomMode, roomModeDone, type RoomMode } from './roommode';
@@ -118,13 +137,15 @@ export function TakeoffView(props: {
   auth: Auth;
   projectDir: string;
   readOnly: boolean;
-  toast: (t: ReactNode, opts?: { action?: { label: string; fn: () => void }; color?: string }) => void;
+  toast: (t: ReactNode, opts?: { action?: { label: string; fn: () => void }; color?: string; about?: string }) => void;
   /** shown inside an estimation project */
   embedded?: boolean;
   others: PresenceInfo[];
   onModel?: (m: QtoModel) => void;
   /** the take-off on its own: linking it to an estimate, at the top of the BOQ panel (nothing when linked) */
   linkBox?: ReactNode;
+  /** v0.24 take-offs on this BOQ, this one included (Export ▾: "all take-offs on this BOQ") */
+  sharing?: number;
   /** v0.16: inside the estimate - additional items' lines are changed in the estimate */
   estEdit?: EstEdit | null;
 }) {
@@ -225,7 +246,7 @@ export function TakeoffView(props: {
     | { k: 'scale'; a: Pt; b: Pt; next?: ScaleDir | null; nextScope?: 'page' | 'group' | 'all' }
     | { k: 'region'; box: Box }
     | { k: 'copy'; ids: string[] }
-    | { k: 'note'; on: string; at?: Pt }
+    | { k: 'note'; on: string; at?: Pt; dwg?: string; pg?: number }
     | { k: 'link'; ti: string; measure?: Measure }
     | { k: 'repeat'; ids: string[] }
     | { k: 'moveto'; ids: string[] }
@@ -237,6 +258,7 @@ export function TakeoffView(props: {
     | { k: 'linkdoor'; id: string }
     | { k: 'auto' }
     | { k: 'del'; ids: string[] }
+    | { k: 'delsheet'; dwg: string }
     | { k: 'linkmany'; ids: string[]; measure?: Measure }
   >(null);
   /** auto-count: what was found on a sheet, each kept (on) or left out, waiting to be counted */
@@ -284,7 +306,7 @@ export function TakeoffView(props: {
   // a sheet's preview is tens of MB: free the one replaced (or left behind) straight away
   useEffect(() => () => { prev?.bmp.close(); }, [prev]);
   useEffect(() => () => { cmpLoaded?.bmp?.close(); }, [cmpLoaded]);
-  const [revMenu, setRevMenu] = useState(false);
+  const imgBtn = useRef<HTMLButtonElement>(null), ovrBtn = useRef<HTMLButtonElement>(null);
   const [uncMap, setUncMap] = useState<Record<string, string>>({});
   useEffect(() => { drives().then(setUncMap); }, []);
   const [detectedScales, setDetectedScales] = useState<number[]>([]);
@@ -298,35 +320,31 @@ export function TakeoffView(props: {
   useEffect(() => onRevealInBoq(session.meta.id, () => setRight('boq')), [session]);
 
   // Undo / Redo say what they could not do (someone else worked on it since)
-  const doUndo = () => {
-    const r = session.undo();
-    if (r?.refused) toast('Not undone: someone else has worked on what it made since (a part of the split, the joined length). Nothing was changed. Ctrl+Z again goes to the step before.');
-    else if (r?.skipped) toast(`Undone. ${r.skipped} value${r.skipped > 1 ? 's were' : ' was'} left alone because someone changed ${r.skipped > 1 ? 'them' : 'it'} since.`);
-  };
-  const doRedo = () => {
-    const r = session.redo();
-    if (r?.skipped) toast(`Redone, except ${r.skipped} value${r.skipped > 1 ? 's' : ''} someone changed since.`);
-  };
+  const doUndo = () => { const t = undoText(session.undo(), 'undo'); if (t) toast(t); };
+  const doRedo = () => { const t = undoText(session.redo(), 'redo'); if (t) toast(t); };
   // ---------- v0.16 (e): each person's shapes ----------
   /** a QS sees his own shapes (others' to look at, switched on); estimators and administrators everyone's */
   const isQs = me.role === 'qs' && !auth.isAdmin;
-  const peopleKey = 'qto.people.' + session.meta.id;
-  const [showOthers, setShowOthers] = useState<boolean>(() => { try { return localStorage.getItem(peopleKey) === '1'; } catch { return false; } });
-  useEffect(() => { try { localStorage.setItem(peopleKey, showOthers ? '1' : '0'); } catch { /* */ } }, [showOthers]);
-  /** estimators: whose shapes are shown (null = everyone's) - this session */
-  const [pickPeople, setPickPeople] = useState<Set<string> | null>(null);
   /** estimators / administrators: other people's shapes can be changed (this session, off at the start) */
   const [editOthers, setEditOthersRaw] = useState(false);
   const mayEditOthers = !isQs && !readOnly && editOthers;
   const editOthersRef = useRef(mayEditOthers);
   editOthersRef.current = mayEditOthers;
-  const people = useMemo(() => shownPeople({ qs: isQs, me: me.username, showOthers, pick: pickPeople }), [isQs, me.username, showOthers, pickPeople]);
   const names = useMemo(() => { const n = new Map<string, string>(); try { for (const a of listAccounts(auth.accounts.store)) n.set(a.username, a.name); } catch { /* */ } return n; }, [auth.accounts, ver]);
   const nameOf = useCallback((u: string) => names.get(u) || u, [names]);
+  // v0.24 the one filter: People ▾, What ▾, "Show only this", headings (FilterBar.tsx); screen only
+  const peopleList = useMemo(() => peopleWithShapes(model), [model]);
+  const start = useStartStrip(model, me.username, session.meta.id);
+  const flt = useFilter({ model, projectId: session.meta.id, qs: isQs, me: me.username, nameOf, people: peopleList });
+  const people = flt.f.people;
+  const filterProps = { filter: flt.f, filterCtl: flt };
   const nameOfRef = useRef(nameOf);
   nameOfRef.current = nameOf;
   /** someone else's shape that this person may not change: whose it is, said on the drawing / in a message */
   const lockedWhy = (s: Shape) => `${nameOf(ownerOf(model, s))}'s shape — view only.${isQs || readOnly ? '' : ' People ▾ › Edit other people\'s shapes to change it.'}`;
+  /** v0.24 why these take-offs / door marks can't be linked to the BOQ by this person ('' = they can): said on the link buttons */
+  const notMine = useMemo(() => (isQs && !readOnly ? notMineIn(model, me.username) : null), [model, isQs, readOnly, me.username]);
+  const noLink = (ids: string[]) => { const s = notMine && ids.map((id) => notMine.get(id)).find(Boolean); return s ? `${nameOf(ownerOf(model, s))}'s shapes are counted here — view only. An estimator can link them.` : ''; };
   const lockedMsg = (list: Shape[]) => {
     const who = [...new Set(list.map((s) => nameOfRef.current(ownerOf(modelRef.current, s))))];
     return <span>Not changed: {list.length === 1 ? 'that is' : 'those are'} <b>{who.join(', ')}</b>'s shape{list.length === 1 ? '' : 's'} — view only.{isQs ? '' : <> To change {list.length === 1 ? 'it' : 'them'}: <b>People ▾ › Edit other people's shapes</b>.</>}</span>;
@@ -359,11 +377,14 @@ export function TakeoffView(props: {
     if (needsFormat17(ops as [string, string, unknown][])) session.needFormat(FORMAT_V17);
     if (needsFormat18(ops as [string, string, unknown][])) session.needFormat(FORMAT_V18);
     if (needsFormat181(ops as [string, string, unknown][])) session.needFormat(FORMAT_V181);
+    if (needsFormat24(ops)) session.needFormat(FORMAT_V24);
     const r = session.commit(ops, label, opts);
     // (what the drawing commits during a room step - not the panel's changes meanwhile - for its Cancel)
     if (r && stepRef.current && stepRec.current && opts?.recordUndo !== false) { const mk = session.undoMark(); if (mk) stepMarks.current.push(mk); }
     return r;
   }, [session, readOnly, toast]);
+  /** v0.24 for the windows and panels: false = refused, and said why (commit); they then say no "Linked", stay open and keep what was typed */
+  const save = useCallback((ops: Op[], label: string) => !ops.length || !!commit(ops, label), [commit]);
 
   // ---------- PDF engine ----------
   useEffect(() => {
@@ -415,7 +436,7 @@ export function TakeoffView(props: {
       localDir: info.localDir,
       projectDir,
       commit: readOnly ? null : (ops) => session.commit(ops, 'Drawing fingerprint', { recordUndo: false }),
-      busy: () => loadingRef.current,
+      busy: () => loadingRef.current || wordSearchRunning(),
       onState: setPrep,
       onPrepared: () => setThumbVer((v) => v + 1),
     });
@@ -495,6 +516,16 @@ export function TakeoffView(props: {
     })().catch((e) => alive && setLoad({ state: 'error', text: String(e?.message ?? e) }));
     return () => { alive = false; dropOpened(openedAll.current, d.id, 'live'); };
   }, [engine, cur?.dwg, cur?.pg, curPath, curFp, loadTry]);
+
+  // a new version taken, here or on another PC (sheetload.ts): the question on screen goes, or the sheet is opened again
+  useFollowRevision((cur && model.dwgById.get(cur.dwg)?.hash) || '', load.state === 'ready' && cur && load.dwg === cur.dwg && load.pg === cur.pg && openedRef.current?.dwg === cur.dwg ? { key: load.key, changed: load.changed, loadedFor: openedRef.current.hash } : null,
+    () => pointsInProgress() > 0,
+    () => {
+      const o = openedRef.current;
+      if (o && load.state === 'ready') { openedRef.current = { ...o, hash: load.key, r: { ...o.r, changed: false } }; openedAll.current.delete(o.dwg); holdOpened(openedAll.current, { id: o.dwg, path: o.path, hash: load.key }, openedRef.current.r, 'live'); }
+      setLoad((l) => (l.state === 'ready' && load.state === 'ready' && l.key === load.key ? { ...l, changed: false } : l));
+    },
+    () => { setLoadTry((x) => x + 1); toast('A new version of this drawing was taken by someone: the sheet is opened again.'); });
 
   // a sheet that ran the drawing engine out of memory twice: its line work simplified on request
   const heavyRef = useRef<{ key: string; file: string; size: number } | null>(null);
@@ -594,13 +625,17 @@ export function TakeoffView(props: {
   const readyRef = useRef(!!ready);
   readyRef.current = !!ready;
   useEffect(() => { applyPending(); }, [ready?.key, pk, load.state]);
+  // 0.24.0 a word found in the Drawings search: its sheet with the word in view, marked for a moment
+  const wordGo = useWordGo((dwg, pg, box) => openSheet(dwg, pg, { box }), pk, !!ready);
   const pickTab = (id: string) => {
     const t = tabsRef.current.find((x) => x.id === id);
     // (another tab while a shape is half drawn: it was thrown away for good - 0.23.2, DeepSeek #18)
     if (t && id !== curTabRef.current && pointsInProgress() > 0) { toast('Finish or cancel the shape you are drawing first (Enter / Esc).'); return; }
     if (t) applyTabs({ tabs: tabsRef.current, used: [...tabUsed.current.filter((x) => x !== id), id], cur: id });
   };
-  const closeTabId = (id: string) => applyTabs(closeTab(tabsRef.current, tabUsed.current, id, curTabRef.current));
+  /** the sheet worked on is about to go from the screen: not with a shape half drawn on it */
+  const drawingStays = (id = curTabRef.current) => { if (!id || !drawingNow(id)) return false; toast('Finish or cancel the shape you are drawing first (Enter / Esc).'); return true; };
+  const closeTabId = (id: string) => { if (!drawingStays(id)) applyTabs(closeTab(tabsRef.current, tabUsed.current, id, curTabRef.current)); };
 
   // ---------- v0.16.4 sheet tabs in their own windows ----------
   /** a tab from a sheet window is dragged over the main window's tabs */
@@ -773,19 +808,19 @@ export function TakeoffView(props: {
     const k = new Set([...selected].filter((x) => !gone.has(tiOf.get(x) ?? '')));
     if (k.size !== selected.size) { selectedRef.current = k; setSelectedRaw(k); }
   };
-  /** the shapes drawn: not those hidden (by their eye or their heading's), nor (v0.16 e) other people's when they are
-   *  not shown (People ▾) - not drawn, not hit, not boxed, not snapped to */
-  const shownShapes = useMemo(() => {
-    const l = hiddenItems.size || people ? pageShapes.filter((x) => !hiddenItems.has(x.ti) && shownFor(model, x, people)) : pageShapes;
-    // v0.16 rooms' outlines first: drawn under, picked after what is drawn in them (their own finishes)
-    const room = (x: Shape) => isRoomOutline(model, x);
-    return l.some(room) ? [...l.filter(room), ...l.filter((x) => !room(x))] : l;
-  }, [pageShapes, hiddenItems, people, model]);
+  /** what the drawing area gets: all that no closed eye hides. The filter it applies itself (canvasFilter): a room not drawn is painted, hatched and picked */
+  const eyeShapes = useMemo(() => shapesShown(model, pageShapes, hiddenItems, NO_FILTER), [pageShapes, hiddenItems, model]);
+  /** those of them the filter shows: what can be selected */
+  const shownShapes = useMemo(() => (isOn(flt.f) ? eyeShapes.filter((x) => shapeShown(model, x, flt.f)) : eyeShapes), [eyeShapes, flt.f, model]);
   shownRef.current = shownShapes;
   /** v0.16 (e) other people's shapes on this sheet not shown (they still count) */
   const ownerHidden = useMemo(() => (people ? new Set(pageShapes.filter((x) => !shownFor(model, x, people)).map((x) => x.id)) : new Set<string>()), [pageShapes, people, model]);
+  const doorsHidden = useMemo(() => openingsHidden(model, pageShapes, flt.f), [pageShapes, flt.f, model]);
+  const canvasFilter = useCanvasFilter(model, flt.f, hiddenItems);
+  // 0.24.0 "Copy from the drawing": Annotate ▾, then a box on the sheet
+  const copy = useCopyArea({ engine, dkey: ready?.key ?? null, pg: fpg, page, rot: rotOf(pk), at: pk, tool, shapes: shownShapes, items: model.itemById, name: curDrawing ? [curDrawing.sheet, sheetTitle(curDrawing)].filter(Boolean).join(' - ') : '', toast });
   /** v0.16 (e) shown, but this person may not change them: drawn lighter, can be selected and looked at */
-  const viewOnly = useMemo(() => new Set(shownShapes.filter((x) => !mayEdit(model, x, me.username, mayEditOthers)).map((x) => x.id)), [shownShapes, model, me.username, mayEditOthers]);
+  const viewOnly = useMemo(() => new Set(eyeShapes.filter((x) => !mayEdit(model, x, me.username, mayEditOthers)).map((x) => x.id)), [eyeShapes, model, me.username, mayEditOthers]);
   const viewOnlyRef = useRef(viewOnly);
   viewOnlyRef.current = viewOnly;
   /** may this person change it (a shape anywhere in the take-off) */
@@ -798,15 +833,13 @@ export function TakeoffView(props: {
     if (bad.length) toast(lockedMsg(bad));
     return bad.length > 0;
   };
-  // what is no longer shown (People ▾) is not selected on the drawing any more
+  // what is no longer shown (People, What, "Show only this") is not selected on the drawing any more
   useEffect(() => {
-    if (!ownerHidden.size) return;
-    const k = new Set([...selectedRef.current].filter((x) => !ownerHidden.has(x)));
+    if (!isOn(flt.f)) return;
+    const on = new Set(shownRef.current.map((x) => x.id)), k = new Set([...selectedRef.current].filter((x) => on.has(x)));
     if (k.size !== selectedRef.current.size) { selectedRef.current = k; setSelectedRaw(k); }
-  }, [ownerHidden]);
+  }, [flt.f]);
   const shapeShownFn = useMemo(() => (people ? (s: Shape) => shownFor(model, s, people) : undefined), [model, people]);
-  /** the people with shapes in this take-off (People ▾) */
-  const peopleList = useMemo(() => peopleWithShapes(model), [model]);
   const setEditOthers = (v: boolean) => {
     setEditOthersRaw(v);
     toast(v ? <span>Other people's shapes can be changed now. What you change stays <b>theirs</b>, with you as a joint owner in its history.</span> : 'Other people\'s shapes are view only again.');
@@ -830,8 +863,8 @@ export function TakeoffView(props: {
       if (!alive) return;
       if ('missing' in l) {
         toast(l.replaced
-          ? <span>Can't show <b>{revLabel(r)}</b>: its file <code>{r.path}</code> has been replaced by a newer one, and this PC has no copy of the earlier file.</span>
-          : <span>Can't open <b>{revLabel(r)}</b>: <code>{r.path}</code> is not there any more, and this PC has no copy of it.</span>, { color: '#b45309' });
+          ? <span>Can't show <b>{revName(r)}</b>: its file <code>{r.path}</code> has been replaced by a newer one, and this PC has no copy of the earlier file.</span>
+          : <span>Can't open <b>{revName(r)}</b>: <code>{r.path}</code> is not there any more, and this PC has no copy of it.</span>, { color: '#b45309' });
         setCmp(null);
         return;
       }
@@ -844,7 +877,7 @@ export function TakeoffView(props: {
     return () => { alive = false; };
   }, [cmp?.rv, cmp?.pg, engine, ready?.key]);
   const compareSpec: CompareSpec | null = cmp && cmpLoaded && cmpLoaded.rv === cmp.rv
-    ? { key: cmpLoaded.key, preview: cmpLoaded.bmp, previewScale: cmpLoaded.scale, page: cmpLoaded.page, pg: cmpLoaded.pg, mode: cmp.mode, label: revLabel(revisions.find((r) => r.id === cmp.rv) ?? { rev: '', issue: '' }) }
+    ? { key: cmpLoaded.key, preview: cmpLoaded.bmp, previewScale: cmpLoaded.scale, page: cmpLoaded.page, pg: cmpLoaded.pg, mode: cmp.mode, label: revName(revisions.find((r) => r.id === cmp.rv) ?? { rev: '', issue: '' }) }
     : null;
   // ---------- v0.18 (Feedback 3, D) another sheet over this one, put in place by two matching points ----------
   // (a ceiling plan or an elevation over the floor plan: drawn over, measured into this sheet's take-offs; how it
@@ -853,7 +886,9 @@ export function TakeoffView(props: {
   const [aligns, setAligns] = useState<Record<string, Mat6>>(() => { try { return JSON.parse(localStorage.getItem(ovrKey) ?? '{}') ?? {}; } catch { return {}; } });
   const saveAlignLocal = (k: string, m: Mat6 | null) => setAligns((a) => { const n = { ...a }; if (m) n[k] = m; else delete n[k]; try { localStorage.setItem(ovrKey, JSON.stringify(n)); } catch { /* */ } return n; });
   // v0.18.1 (Feedback 3, D) kept in the project for the team (this PC's from 0.18.0 still read; view only: this PC)
-  const alignOf = (pair: string): Mat6 | null => (model.overAligns.get(pair)?.m as Mat6 | undefined) ?? aligns[pair] ?? null;
+  // (v0.24 also the other way round: the plan over the ceiling plan, when the ceiling plan was put over the plan)
+  const pageOf = (k: string): PageRef => { const i = k.lastIndexOf('.'); return { dwg: k.slice(0, i), pg: Number(k.slice(i + 1)) }; };
+  const alignOf = (pair: string): Mat6 | null => { const [a, b] = pair.split('|').map(pageOf); return alignBetween(model, a, b) ?? aligns[pair] ?? null; };
   const ovrInfo = (pair: string) => model.overAligns.get(pair) ?? null;
   const putAlign = (pair: string, patch: { m?: Mat6; lk?: boolean; cr?: Box | null; tn?: string }, label: string) => {
     const m = patch.m ?? alignOf(pair);
@@ -866,7 +901,8 @@ export function TakeoffView(props: {
     if (patch.tn !== undefined) ops.push([id, 'tn', patch.tn || null]);
     commit(ops, label);
   };
-  const saveAlign = (k: string, m: Mat6) => putAlign(k, { m }, 'Overlay put in place');
+  /** (a pair the other way round stored too: kept in step - its rooms' ceilings are laid by it) */
+  const saveAlign = (k: string, m: Mat6) => { if (readOnly || !cur || !ovr || k === pk + '|' + pk) putAlign(k, { m }, 'Overlay put in place'); else commit(alignOps(model, cur, ovr, m), 'Overlay put in place'); };
   const [ovr, setOvr] = useState<{ on: string; dwg: string; pg: number; alpha: number; show: boolean } | null>(null);
   const [ovrLoaded, setOvrLoaded] = useState<{ dwg: string; pg: number; key: string; fpg: number; bmp: ImageBitmap | null; page: { w: number; h: number } } | null>(null);
   // (the overlay's picture freed when replaced or let go, as the other two are - 0.23.2, DeepSeek #38)
@@ -991,14 +1027,11 @@ export function TakeoffView(props: {
     const r = imageOps({ id: pl.k === 'again' || pl.k === 'move' ? pl.id : undefined, dwg: cur.dwg, pg: cur.pg, box, file: pl.file, name: pl.name, by: me.username, pub: pl.k === 'again' || pl.k === 'move' ? src?.pub : false });
     commit(r.ops, pl.k === 'new' ? 'Image on the sheet' : pl.k === 'copy' ? 'Image copied here' : pl.k === 'move' ? 'Image moved here' : 'Image moved / resized');
   };
-  const OVR_TINTS = ['#e8590c', '#1971c2', '#2f9e44', '#c2255c', '#495057'];
-  const CHECK_TEXT = ['Check 1 of 2 · On THIS sheet: click a third point you can find on both, away from the first two', 'Check 2 of 2 · On the overlaid sheet: click the same point'];
-  const ALIGN_TEXT = ['1 of 4 · On THIS sheet: click a point you can find on both (a wall corner)', '2 of 4 · On the ORANGE sheet: click the same point', '3 of 4 · On THIS sheet: a second point, far from the first', '4 of 4 · On the ORANGE sheet: that second point'];
   const staleHere = cur ? model.staleByDwg.get(cur.dwg) ?? 0 : 0;
   // looking at a page of an earlier revision that the current one no longer has: the shapes left
   // on that page are shown there (to see; nothing can be drawn there)
   const offView = cur && compareSpec && compareSpec.mode === 'previous' && ready && cmpLoaded && cmpLoaded.spg >= Math.max(1, curDrawing?.pages || ready.pages.length)
-    ? (model.offPageShapes.get(cur.dwg) ?? []).filter((s) => s.pg === cmpLoaded.spg && shownFor(model, s, people))
+    ? (model.offPageShapes.get(cur.dwg) ?? []).filter((s) => s.pg === cmpLoaded.spg && shapeShown(model, s, flt.f))
     : null;
 
   // ---------- presence ----------
@@ -1011,7 +1044,7 @@ export function TakeoffView(props: {
   /** an "Undo" button for a message: undoes that step only, not whatever was done after it */
   const undoAction = () => {
     const mark = session.undoMark();
-    return { label: 'Undo', fn: () => { if (session.undoIfTop(mark) === 'moved') toast('Other changes were made since. Use Ctrl+Z to step back through them in order.'); } };
+    return { label: 'Undo', fn: () => { const r = session.undoIfTop(mark), t = r === 'moved' ? 'Other changes were made since. Use Ctrl+Z to step back through them in order.' : undoText(r, 'undo'); if (t) toast(t); } };
   };
 
   // ---------- tools ----------
@@ -1032,6 +1065,8 @@ export function TakeoffView(props: {
     // rule: the rectangle picked for rooms must not turn the next length into a rectangle)
     if (t !== tool && MODE_TOOLS.includes(t)) setMode('path');
     setTool(t);
+    // (S: the popover to type it, with the two-point tool ready behind it)
+    if (t === 'scale') setScaleOpen(pk);
   };
   /** v0.17 the Structure button: beams, columns, slabs, drop panels, shear walls */
   const pickStruct = (st: StructTool) => {
@@ -1092,11 +1127,13 @@ export function TakeoffView(props: {
       }
     }
   };
-  /** ■ (on its row, or the take-off chip in the tool bar): stop measuring into it - back to Select */
+  /** ■ (on its row, or the take-off chip beside the sheet tabs): stop measuring into it - back to Select */
   const stopMeasuring = () => {
     activate(null);
     if (KIND_OF_TOOL[tool]) setTool('select');
   };
+
+  useMeasuredSeen({ model, ctl: flt, active, stop: () => { keepShape(); stopMeasuring(); }, say: (x) => toast(x) });
 
   // ---------- v0.16 room steps on the drawing (group g1): asked for by the room panel (roommode.ts) ----------
   const [step, setStepS] = useState<RoomMode | null>(null);
@@ -1162,7 +1199,7 @@ export function TakeoffView(props: {
     // (switched to an area a moment ago: in the project already, the model on screen a moment later)
     // (v0.18 a miscellaneous item too: a mirror on its elevation, cabinets on the kitchen's own sheet)
     const elev = m.k === 'misc' || (m.k === 'addArea' && !!m.part && (!!mm.fin.partById.get(m.part)?.wa || session.store.get(m.part, 'wa') === true));
-    if (m.k !== 'outline' && !elev && !outl.length) return no(`${room.name} has no outline on this sheet: draw its outline first (or open the sheet it is on).`);
+    if (m.k !== 'outline' && !elev && !outl.length && !stepsElsewhere(mm, m)) return no(whyNotHere(mm, m));
     if (m.k === 'gap' || m.k === 'edge' || m.k === 'door' || m.k === 'open' || m.k === 'pickLine') {
       if (hiddenRef.current.has(room.id)) return no(`${room.name} is hidden on the drawing: show it first (its eye).`);
     }
@@ -1186,6 +1223,12 @@ export function TakeoffView(props: {
   const startStepRef = useRef(startStep);
   startStepRef.current = startStep;
   useEffect(() => onRoomMode(session.meta.id, (m) => startStepRef.current(m)), [session]);
+  // v0.24 a room's ceiling, bulkheads and shadow gaps on another sheet than its outline (RoomElsewhere.tsx)
+  const far = useRoomElsewhere({
+    model, modelRef, me: me.username, cur, page: page ?? null, off: readOnly || !!offView, active, step, picked: selItems, roomTool: tool === 'room', f: flt.f, hidden: hiddenItems, api: sheetApi, over: overSpec,
+    showOver: (x) => { setAlign(null); setOvr(x && { on: pk, ...x, alpha: 0.6, show: true }); }, fit: () => setFitToken((x) => ({ n: (x?.n ?? 0) + 1, pk })), commit, toast, openSheet,
+    pickRoom: (id) => { setRight('items'); pickRows(new Set([id])); }, startStep: (m) => startStepRef.current(m), toggleGap: (id, seg) => toggleEdge(id, seg, 'gap'),
+  });
   // a door / an opening step: done when it was placed (its picker closed) or placing stopped (Esc)
   useEffect(() => {
     const m = stepRef.current;
@@ -1206,7 +1249,7 @@ export function TakeoffView(props: {
   // (v0.16.5 not an additional wall drawn as an area: it is drawn on an elevation - any sheet)
   useEffect(() => {
     const m = stepRef.current;
-    if (m && m.k !== 'outline' && m.k !== 'misc' && !(m.k === 'addArea' && m.part && modelRef.current.fin.partById.get(m.part)?.wa)) endStep({ restore: true });
+    if (m && m.k !== 'outline' && m.k !== 'misc' && !stepsElsewhere(modelRef.current, m) && !(m.k === 'addArea' && m.part && modelRef.current.fin.partById.get(m.part)?.wa)) endStep({ restore: true });
   }, [pk]);
   // (9 Nov: the finish a step draws into / picks edges for removed meanwhile - the step stops with it)
   useEffect(() => {
@@ -1236,16 +1279,16 @@ export function TakeoffView(props: {
     const ids = new Set<string>();
     // (a bulkhead: along the room's edges or a ceiling's; an upturn: the room's edges)
     const ceilToo = step.k === 'gap' || (step.k === 'pickLine' && model.fin.partById.get(step.part ?? '')?.ak === 'bh');
-    for (const s of shownShapes) {
+    for (const s of [...far.edgeShapes, ...eyeShapes]) {
       if (s.ti === step.room && s.k === 'poly') ids.add(s.id);
       else if (ceilToo && edgeFlagFits(model, s, 'gap') && model.itemById.get(s.ti)?.rm === step.room) ids.add(s.id);
     }
     return { flag: step.k === 'gap' ? 'gap' as const : step.k === 'pickLine' ? 'line' as const : 'open' as const, shapes: ids };
-  }, [step, shownShapes, model, cur?.dwg, cur?.pg]);
+  }, [step, eyeShapes, far.edgeShapes, model, cur?.dwg, cur?.pg]);
   /** v0.16.4 an edge picked for a bulkhead / an upturn: a length along it goes in (or, picked again, out) */
   const pickLine = (shapeId: string, seg: number) => {
     const m = stepRef.current;
-    const s = modelRef.current.shapes.find((x) => x.id === shapeId);
+    const s = far.edgeShapes.find((x) => x.id === shapeId) ?? modelRef.current.shapes.find((x) => x.id === shapeId);
     if (!m?.part || !s) return;
     const r = pickEdgeLineOps(modelRef.current, m.part, s, seg, me.username);
     if ('error' in r) return toast(r.error, { color: '#b45309' });
@@ -1294,11 +1337,14 @@ export function TakeoffView(props: {
     return shapes.length ? { shapes, always: active.kind === 'line' } : null;
   }, [active, model, cur?.dwg, cur?.pg, hiddenItems]);
   // ---------- auto-count by tag (v0.15) ----------
-  const findOnSheet = async (q: string, mode: TagMode): Promise<Found[]> => {
+  /** null: another sheet was opened while this one was read - what was found is not that one's (said here, once) */
+  const findOnSheet = async (q: string, mode: TagMode): Promise<Found[] | null> => {
     if (!engine || !ready || !cur) return [];
+    const at = pkRef.current;
     const k = ready.key + '#' + fpg;
     let w = wordsCache.current.get(k);
     if (!w) { w = await engine.words(ready.key, fpg); wordsCache.current.set(k, w); }
+    if (pkRef.current !== at) { toast('Another sheet was opened while the marks of the last one were being read: nothing was marked.'); return null; }
     return findTags(w, q, mode);
   };
   /** v0.16.6 the beam types' marks on this sheet -> the beam segments they sit by (shown; kept when said) */
@@ -1313,12 +1359,16 @@ export function TakeoffView(props: {
     const beams = shownShapes.filter((s) => markable(s, cat) && mayEdit(model, s, me.username, mayEditOthers));
     if (!beams.length) return toast(`No ${noun}s of yours measured on this sheet: draw them first, then their marks tag them.`);
     const marks: { bt: string; f: Found }[] = [];
-    for (const t of cat === 'beam' ? model.beamTypes : cat === 'rwall' ? model.rwTypes : model.wallTypes) for (const f of await findOnSheet(t.name, 'exact')) marks.push({ bt: t.id, f });
+    for (const t of cat === 'beam' ? model.beamTypes : cat === 'rwall' ? model.rwTypes : model.wallTypes) {
+      const l = await findOnSheet(t.name, 'exact');
+      if (!l) return;
+      for (const f of l) marks.push({ bt: t.id, f });
+    }
     const list = beamTagProposals(beams, marks);
     if (!list.length) return toast(marks.length ? `${marks.length} ${noun} mark${marks.length > 1 ? 's' : ''} found, none by a ${noun} drawn on this sheet.` : `None of the ${noun} schedule’s marks is written on this sheet (as text: a scanned drawing has none).`);
     setAuto(null); setColAuto(null);
     setBeamAuto({ dwg: cur.dwg, pg: cur.pg, list, cat });
-    setDialog(null);
+    setDialog((d) => (d === dialog ? null : d));
     setTool('select');
   };
   /** v0.17 the column types' marks on this sheet: a column at each (where none is counted yet), kept when said */
@@ -1327,7 +1377,9 @@ export function TakeoffView(props: {
     const found: { p: Pt; bt: string; text: string; on: boolean; dup: boolean }[] = [];
     const counted = (model.shapesByPage.get(pageKey(cur.dwg, cur.pg)) ?? []).filter((s) => s.k === 'pt' && model.itemById.get(s.ti)?.sk === ck);
     for (const t of typesFor(model, ck)) {
-      for (const f of await findOnSheet(t.name, 'exact')) {
+      const l = await findOnSheet(t.name, 'exact');
+      if (!l) return;
+      for (const f of l) {
         const h = Math.max(4, Math.min(f.x1 - f.x0, f.y1 - f.y0) * 3);
         const dup = counted.some((s) => Math.hypot(s.pts[0][0] - f.p[0], s.pts[0][1] - f.p[1]) < h + 6);
         found.push({ p: f.p, bt: t.id, text: f.text, on: !dup, dup });
@@ -1336,7 +1388,7 @@ export function TakeoffView(props: {
     if (!found.length) return toast(`None of the ${SK_LABEL[ck].toLowerCase()} schedule’s marks is written on this sheet (as text: a scanned drawing has none).`);
     setAuto(null); setBeamAuto(null);
     setColAuto({ dwg: cur.dwg, pg: cur.pg, list: found, ck });
-    setDialog(null);
+    setDialog((d) => (d === dialog ? null : d));
     setTool('select');
   };
   const keepColMarks = () => {
@@ -1491,6 +1543,7 @@ export function TakeoffView(props: {
       // v0.18 putting an overlaid sheet in place: Esc stops it (Backspace: the last point again)
       if (imgPlaceRef.current && e.key === 'Escape') { e.preventDefault(); setImgPlace(null); return; }
       if (ovrCropRef.current && e.key === 'Escape') { e.preventDefault(); setOvrCrop(false); return; }
+      if (far.key(e)) return;
       if (alignRef.current) {
         if (e.key === 'Escape') { e.preventDefault(); setAlign(null); return; }
         if (e.key === 'Backspace') { e.preventDefault(); setAlign({ ...alignRef.current, pts: alignRef.current.pts.slice(0, -1) }); return; }
@@ -1604,18 +1657,20 @@ export function TakeoffView(props: {
     const part = active && (active.rk === 'add' || active.rk === 'ceil') && active.kind === kind && modelRef.current.fin.partById.get(active.id)?.ak !== 'misc' ? active : null;
     if (part) {
       const outl = roomOutlines(modelRef.current, part.rm ?? '', cur.dwg, cur.pg);
-      if (k === 'line' && outl.length) {
+      // (a bulkhead goes across the room, where it is drawn: it was laid onto the outline - 0.24.0)
+      if (k === 'line' && outl.length && modelRef.current.fin.partById.get(part.id)?.ak !== 'bh') {
         const o = nearestOutline(outl, pts);
         const on = o ? alongOutline(o, flattenPath(pts, b, false)) : null;
         if (!on) { toast('Draw it along the room’s outline: it comes to nothing there.'); return null; }
         pts = on;
         b = undefined;
-      } else if (!outl.length) toast(<span>The room has no outline on this sheet: <b>{part.name}</b> is kept, but it can’t be matched to the room’s edges here.</span>, { color: '#b45309' });
-      else if (k === 'poly' && !outl.some((o) => polyInside(flattenPath(pts, b, true), o.flat))) toast(<span>That area is not inside the room’s outline — it is kept and flagged in the room.</span>, { color: '#b45309' });
+      } else if (!outl.length && !(goesElsewhere(modelRef.current, part.id) && modelRef.current.shapesByItem.get(part.rm ?? '')?.length)) toast(<span>The room has no outline on this sheet: <b>{part.name}</b> is kept, but it can’t be matched to the room’s edges here.</span>, { color: '#b45309' });
+      else if (k === 'poly' && outl.length && !outl.some((o) => polyInside(flattenPath(pts, b, true), o.flat))) toast(<span>That area is not inside the room’s outline — it is kept and flagged in the room.</span>, { color: '#b45309' });
     }
     const ti = ensureItem(kind);
     if (!ti) return null;
     const { id, ops } = shapeOps(ti, cur.dwg, cur.pg, k, pts, me.username, 1, ready?.key ?? '', b);
+    if (part) ops.push(...far.drawnFor(part, id, pts));
     // v0.17 a column: the type picked in the bar (else the take-off's default type)
     if (k === 'pt' && isCountedStruct(sk as StructKind) && colType && typesFor(modelRef.current, sk as StructKind).some((t) => t.id === colType)) ops.push([id, 'mt', colType]);
     // v0.18 a stair's landing (the bar under the drawing says which is being drawn)
@@ -1625,7 +1680,7 @@ export function TakeoffView(props: {
     warnCrossing(k, pts, b);
     if (k !== 'pt') setSelected(new Set([id]));
     if (!pageInfo?.sc && k !== 'pt' && !model.regions.some((r) => r.dwg === cur.dwg && r.pg === cur.pg)) {
-      toast(<span>This sheet has <b>no scale yet</b> — the shape is kept, its quantity appears as soon as you set the scale.</span>, { action: { label: 'Set scale', fn: () => setTool('scale') }, color: '#b45309' });
+      toast(<span>This sheet has <b>no scale yet</b> — the shape is kept, its quantity appears as soon as you set the scale.</span>, { action: { label: 'Set scale', fn: () => pickTool('scale') }, color: '#b45309' });
     }
     return id;
   };
@@ -1782,7 +1837,7 @@ export function TakeoffView(props: {
     }
     return out;
   };
-  const pageOpenings: OpeningMark[] = useMemo(() => (cur ? openingsOn(pageShapes, cur, ownerHidden) : []), [model, pageShapes, cur?.dwg, cur?.pg, hiddenItems, ownerHidden]);
+  const pageOpenings: OpeningMark[] = useMemo(() => (cur ? openingsOn(pageShapes, cur, doorsHidden) : []), [model, pageShapes, cur?.dwg, cur?.pg, hiddenItems, doorsHidden]);
   /** a segment's tag on the drawing: a beam type's name and colour, else the text */
   const segTag = (s: Shape, i: number) => {
     // (v0.16 a room's edge flags - open edge, shadow gap - are not tags: drawn as the edge's look)
@@ -1829,7 +1884,7 @@ export function TakeoffView(props: {
     if (copy) {
       // (v0.16 a room's outline: with its doors / openings and the finishes drawn along / inside it)
       const r = copyWithRoomsOps(model, shapes, { ...cur, rv: ready?.key }, me.username, dx, dy);
-      commit(r.ops, 'Copied shapes');
+      if (!commit(r.ops, 'Copied shapes')) return;
       setSelected(new Set(r.ids.slice(0, shapes.length)));
     } else commit(moveShapesOps(withAttached(model, shapes), dx, dy, model.openingsByShape), 'Moved');
   };
@@ -1894,7 +1949,7 @@ export function TakeoffView(props: {
     // (v0.16 a room's outline goes with its doors / openings and the finishes drawn along / inside it)
     if (!commit(deleteShapesOps(model, ids), 'Deleted shapes')) return;
     setSelected(new Set(keep));
-    toast(`Deleted ${ids.length} shape${ids.length > 1 ? 's' : ''}.${keep.length ? ` ${keep.length} of other people's (view only) left as they are.` : ''}`, { action: undoAction() });
+    toast(`Deleted ${ids.length} shape${ids.length > 1 ? 's' : ''}.${keep.length ? ` ${keep.length} of other people's (view only) left as they are.` : ''}${leftElsewhere(model, ids)}`, { action: undoAction() });
   };
 
   // ---------- the take-off list (v0.16) ----------
@@ -1902,10 +1957,12 @@ export function TakeoffView(props: {
   const askDelete = (ids: string[]) => {
     if (readOnly) return toast('View only.');
     // someone else's take-offs: only they or an administrator delete them (as the button in its details)
-    const theirs = deleteNodesOps(model, ids).items.map((ti) => model.itemById.get(ti)!).filter((it) => it && it.owner && it.owner !== me.username && !auth.isAdmin);
+    const r = deleteNodesOps(model, ids);
+    const theirs = r.items.map((ti) => model.itemById.get(ti)!).filter((it) => it && it.owner && it.owner !== me.username && !auth.isAdmin);
     if (theirs.length) return toast(<span><b>{theirs[0].name}</b>{theirs.length > 1 ? ` and ${theirs.length - 1} more` : ''} {theirs.length > 1 ? 'are' : 'is'} someone else's: only they or an administrator can delete {theirs.length > 1 ? 'them' : 'it'}. Nothing was deleted.</span>);
     // v0.16 (e): nor with other people's shapes in it that this person may not change (view only)
-    const locked = deleteNodesOps(model, ids).items.flatMap((ti) => model.shapesByItem.get(ti) ?? []).filter((s) => !canEditShape(s));
+    // (a room's own ceilings and finishes go with it, wherever they are drawn and whoever drew them)
+    const locked = [...r.items, ...r.parts].flatMap((ti) => model.shapesByItem.get(ti) ?? []).filter((s) => !canEditShape(s));
     if (locked.length) {
       const who = [...new Set(locked.map((s) => nameOf(ownerOf(model, s))))];
       return toast(<span>Nothing was deleted: it has {locked.length} shape{locked.length === 1 ? '' : 's'} by <b>{who.join(', ')}</b> — view only.{isQs ? '' : <> To delete them too: <b>People ▾ › Edit other people's shapes</b>.</>}</span>);
@@ -1924,6 +1981,8 @@ export function TakeoffView(props: {
     // (v0.16: a room's quantities reach the BOQ only through the Finishes Summary)
     const ids = [...itemsOfRows(rows)].filter((x) => model.itemById.get(x)?.kind !== 'room');
     if (!ids.length) return;
+    const why = noLink(ids);
+    if (why) return toast(why, { color: '#b45309' });
     setDialog(ids.length === 1 ? { k: 'link', ti: ids[0] } : { k: 'linkmany', ids: leavesInOrder(model.itemTree).filter((x) => ids.includes(x)) });
   };
   /** a heading copied (with its measurements or without), right after it; BOQ links never */
@@ -1939,6 +1998,11 @@ export function TakeoffView(props: {
   };
 
   // ---------- drawings ----------
+  /** off the project (asked first when something is measured on it) */
+  const removeSheet = (id: string) => {
+    const n = model.shapes.filter((x) => x.dwg === id).length;
+    if (commit([[id, 'del', true]], 'Removed drawing')) toast(n ? `Drawing removed (the file itself is untouched). Its ${n} measured shape${n > 1 ? 's' : ''} no longer count — Undo brings them back.` : 'Drawing removed from the project (the file itself is untouched).', { action: undoAction() });
+  };
   const addFiles = async () => {
     const paths = await gt().pickPdfs({ title: 'Choose drawings (they stay where they are)' });
     if (!paths.length) return;
@@ -1967,7 +2031,7 @@ export function TakeoffView(props: {
     if (!st) return;
     // the share it is on, so PCs that map it to another letter find it too
     const unc = toUnc(paths[0], await drives());
-    commit([[curDrawing.id, 'path', paths[0]], [curDrawing.id, 'unc', unc || null], [curDrawing.id, 'size', st.size], [curDrawing.id, 'mtime', st.mtime]], 'Drawing moved');
+    if (!commit([[curDrawing.id, 'path', paths[0]], [curDrawing.id, 'unc', unc || null], [curDrawing.id, 'size', st.size], [curDrawing.id, 'mtime', st.mtime]], 'Drawing moved')) return;
     // the fingerprint stays: a file with other contents opens as "changed" (on every PC) until
     // someone takes it as the new version
     if (curDrawing.hash) {
@@ -2010,18 +2074,19 @@ export function TakeoffView(props: {
     if (!curDrawing || !ready || !ready.changed || accepting.current) return;
     accepting.current = true;
     setTimeout(() => (accepting.current = false), 1500);
-    const st = await gt().files.stat(ready.path);
+    const id = curDrawing.id, st = await gt().files.stat(ready.path).catch(() => null);
+    // (as the take-off is after that wait: taken on another PC meanwhile, or the drawing removed)
+    const d = modelRef.current.dwgById.get(id);
+    if (!d || d.hash === ready.key) return;
     const when = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-    if (!commit(replacedInPlaceOps(model, curDrawing, { hash: ready.key, size: st?.size ?? 0, mtime: st?.mtime ?? 0, pages: ready.pages.length }, { user: me.username, rev: '', issue: 'replaced ' + when }), 'New revision of drawing')) return;
-    // what is on screen is now the current revision: the question is answered
-    setLoad({ ...ready, changed: false });
+    if (!commit(replacedInPlaceOps(modelRef.current, d, { hash: ready.key, size: st?.size ?? 0, mtime: st?.mtime ?? 0, pages: ready.pages.length }, { user: me.username, rev: '', issue: 'replaced ' + when }), 'New revision of drawing')) return;
     toast('Now using the new version. Take-offs measured on the old one are flagged to check — use Compare to see what changed.');
   };
   const markChecked = (ids?: string[]) => {
     if (!curDrawing?.hash) return;
     const shapes = model.shapes.filter((s) => s.dwg === curDrawing.id && model.stale.has(s.id) && (!ids || ids.includes(s.id)));
-    commit(markCheckedOps(shapes, curDrawing.hash), 'Checked against the new revision');
-    toast(`${shapes.length} shape${shapes.length === 1 ? '' : 's'} marked as checked on ${revLabel(curDrawing)}.`);
+    if (!commit(markCheckedOps(shapes, curDrawing.hash), 'Checked against the new revision')) return;
+    toast(`${shapes.length} shape${shapes.length === 1 ? '' : 's'} marked as checked on ${revName(curDrawing)}.`);
   };
 
   // ---------- scale ----------
@@ -2029,60 +2094,25 @@ export function TakeoffView(props: {
   const scaleNext = useRef<ScaleDir | null>(null);
   /** the sheets the across (X) step was set on: the up-down (Y) step goes on the same ones (they all
    *  have a scale by then - "never overwrite" would leave all but this sheet without their Y) */
-  const scaleTargets = useRef<{ at: string; list: { dwg: string; pg: number }[]; scope: 'page' | 'group' | 'all' } | null>(null);
+  const scaleTargets = useRef<{ at: string; list: { dwg: string; pg: number }[]; scope: ScaleScope } | null>(null);
   // (only for that sheet, while the scale tool stays on)
   useEffect(() => { if (tool !== 'scale') { scaleNext.current = null; scaleTargets.current = null; } }, [tool]);
-  useEffect(() => { scaleNext.current = null; scaleTargets.current = null; }, [pk]);
-  const setPageScale = (sc: number, label: string, scope: 'page' | 'group' | 'all', dir: ScaleDir = 'both', more = false) => {
+  // (S3-3: the scale's popover and dialogs belong to the sheet they were opened on: another sheet, and they go)
+  useEffect(() => { scaleNext.current = null; scaleTargets.current = null; setScaleOpen(null); setDialog((d) => (d?.k === 'scale' || d?.k === 'region' ? null : d)); }, [pk]);
+  /** the scale's popover is open: on this sheet */
+  const [scaleOpen, setScaleOpen] = useState<string | null>(null);
+  const setPageScale = (sc: number, label: string, scope: ScaleScope, dir: ScaleDir = 'both', more = false, typed: { y: { sc: number; label: string } | null } | null = null) => {
     if (!cur) return;
-    let targets: { dwg: string; pg: number }[] = [cur];
+    // (the up-down step after a wide across step goes on the same sheets: they have a scale by then)
     const afterX = dir === 'y' && scope !== 'page' && scaleTargets.current?.at === pk ? scaleTargets.current.list : null;
-    if (afterX) targets = afterX;
-    else if (scope !== 'page') {
-      const grp = curDrawing?.grp ?? '';
-      for (const s of sheetsInOrder) {
-        if (s.dwg === cur.dwg && s.pg === cur.pg) continue;
-        const d = model.dwgById.get(s.dwg);
-        if (scope === 'group' && d?.grp !== grp) continue;
-        if (model.pages.get(pageKey(s.dwg, s.pg))?.sc) continue; // never overwrite a scale someone set
-        targets.push(s);
-      }
-    }
-    // the page size goes with the scale: a later revision on other paper is then flagged. Sheets
-    // given this page's scale ("every sheet…") get this page's size too: one on other paper is
-    // flagged when opened (its scale was not measured on it), and so is a later revision of it
-    const sizeOps = (t: { dwg: string; pg: number }): Op[] => (page ? [['pg:' + pageKey(t.dwg, t.pg), 'w', Math.round(page.w)], ['pg:' + pageKey(t.dwg, t.pg), 'h', Math.round(page.h)]] : []);
-    // across (X) or up-down (Y) only: the other direction stays as the sheet has it (a sheet without
-    // a scale yet gets it both ways: there is nothing to keep). The same both ways: one scale.
-    const ops: Op[] = [];
-    let text = label;
-    for (const t of targets) {
-      const k = 'pg:' + pageKey(t.dwg, t.pg);
-      const pi = model.pages.get(pageKey(t.dwg, t.pg));
-      const has = !!pi?.sc;
-      let x = sc, xl = label, y: number | null = null, yl: string | null = null;
-      if (dir === 'x' && has) { y = pi!.scy ?? pi!.sc!; yl = pi!.scy ? pi!.scyl : pi!.scl; }
-      else if (dir === 'y' && has) { x = pi!.sc!; xl = pi!.scl; y = sc; yl = label; }
-      if (y !== null && yRatio(x, y) === 1) { y = null; yl = null; }
-      // only what changes is written, so someone setting the other direction of the same sheet at the
-      // same time keeps theirs: across alone writes across - and on a sheet that had one scale, the
-      // up-down one as it was goes to scy0, which an up-down scale set meanwhile (scy) wins over
-      if (dir === 'x' && has) {
-        ops.push([k, 'sc', x], [k, 'scl', xl]);
-        if (pi!.scyOwn) { if (y === null) ops.push([k, 'scy', null], [k, 'scyl', null], [k, 'scy0', null], [k, 'scyl0', null]); }
-        else if ((pi!.scy ?? null) !== y) ops.push([k, 'scy0', y], [k, 'scyl0', yl]);
-      } else if (dir === 'y' && has) {
-        ops.push([k, 'scy', y], [k, 'scyl', yl]);
-        if (y === null) ops.push([k, 'scy0', null], [k, 'scyl0', null]); // the same both ways now: one scale
-      } else ops.push([k, 'sc', x], [k, 'scl', xl], [k, 'scy', y], [k, 'scyl', yl], [k, 'scy0', null], [k, 'scyl0', null]);
-      ops.push(...sizeOps(t));
-      if (t === targets[0]) text = scaleText(x, xl, y, yl ?? '');
-    }
+    const { targets, kept } = afterX ? { targets: afterX, kept: 0 } : scaleTargetsOf(model, cur, sheetsInOrder, scope);
+    const { ops, text, xy } = pageScaleOps(model, { targets, sc, label, dir, y: typed?.y, page });
     // an up-down scale of its own: older apps would count it at the across scale - they open this
     // take-off view only from now on (the project is marked with the format that has it)
-    if (ops.some((o) => (o[1] === 'scy' || o[1] === 'scy0') && o[2] !== null) && !readOnly && !session.readOnly) session.needFormat(FORMAT_XY_SCALES);
-    commit(ops, 'Scale ' + text);
-    toast(`Scale ${text} set on ${targets.length === 1 ? 'this sheet' : targets.length + ' sheets'}.`);
+    if (xy && !readOnly && !session.readOnly) session.needFormat(FORMAT_XY_SCALES);
+    if (!save(ops, 'Scale ' + text)) return;
+    const on = targets.length === 1 ? 'this sheet' : targets.length + ' sheets', left = kept ? ` ${kept} sheet${kept === 1 ? ' that has a scale keeps its own' : 's that have a scale keep their own'}.` : '';
+    toast(typed ? <span><b>{text}</b> set{targets.length === 1 ? '' : ' on ' + on}.{left} Check it on one dimension with the <b>Ruler</b> (Q).</span> : `Scale ${text} set on ${on}.${left}`);
     scaleTargets.current = dir === 'x' ? { at: pk, list: targets, scope } : null;
     if (more) return;
     if (dir === 'x') {
@@ -2093,7 +2123,7 @@ export function TakeoffView(props: {
       return;
     }
     scaleNext.current = null;
-    toolDone();
+    if (!typed || tool === 'scale') toolDone();
   };
 
   // ---------- v0.16 clearing the sheet's scale ----------
@@ -2123,9 +2153,7 @@ export function TakeoffView(props: {
     const p = await gt().saveFile({ title: 'Export quantities to Excel', name, filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }] });
     if (!p) return;
     const nf = qtoFmt();
-    const bytes = exportQto(model, { project: model.name || session.meta.name, by: me.name, dec: { len: nf.dm, area: nf.da, vol: nf.dv } });
-    await gt().files.writeBytes(p, bytes);
-    toast(<span>Exported to <b>{p.split(/[\\/]/).pop()}</b>.</span>, { action: { label: 'Open', fn: () => gt().openPath(p) } });
+    await writeExport(toast, p, () => exportQto(model, { project: model.name || session.meta.name, by: me.name, dec: { len: nf.dm, area: nf.da, vol: nf.dv } }), { action: { label: 'Open', fn: () => gt().openPath(p) } });
   };
 
   // ---------- labels ----------
@@ -2142,7 +2170,7 @@ export function TakeoffView(props: {
     if (!it) return '';
     const q = shapeQtyAt(model, s, it.dmin);
     const mixed = q.mixed ? ' (across viewports)' : '';
-    const t = s.k === 'pt' ? String(q.cnt) : !q.scaled ? 'no scale' : s.k === 'poly' ? m2(q.area) + mixed : m1(q.len) + (it.h ? ' · ' + m2(q.len * it.h) : '') + mixed;
+    const t = s.k === 'pt' ? String(q.cnt) : !q.scaled ? 'no scale' : s.k === 'poly' ? m2(it.ah && countsAs(it) === 'warea' ? q.perim * it.ah : q.area) + mixed : m1(q.len) + (it.h ? ' · ' + m2(q.len * it.h) : '') + mixed;
     labels.set(s, t);
     return t;
   };
@@ -2258,35 +2286,46 @@ export function TakeoffView(props: {
         hint: 'The marks of the schedule written on this sheet give the segments drawn by them their type - shown first, kept when you say' + (n ? '' : ' (fill its schedule first)'),
         run: () => { void beamMarks(cat); } })),
     ] },
-    { id: 'annot', label: TB_GROUP_LABEL.annot, items: [tool1('note', 'note'), tool1('measure', 'note'), tool1('scale', 'note'), tool1('region', 'note')] },
+    { id: 'annot', label: TB_GROUP_LABEL.annot, items: [tool1('note', 'note'), tool1('measure', 'note'), copy.item] },
     { id: 'view', label: TB_GROUP_LABEL.view, items: [
       { id: 'snap', label: 'Snap', icon: 'snap', key: 'G', aux: true, on: snapOn, attrs: { 'data-aid': 'snap' }, text: snapOn ? (snapState === 'preparing' ? 'Snap…' : snapState === 'failed' ? 'No snap here' : 'Snap') : 'Snap off',
-        hint: snapOn && snapState === 'failed' ? 'Snapping is not available on this sheet (its line work could not be read). Points go where you click.' : "Snap to the drawing's lines and nodes, and ⊥ onto them from the last node", run: () => setSnapOn((x) => !x) },
+        hint: snapOn && snapState === 'failed' ? 'Snapping is not available on this sheet (too much line work, or it could not be read). Points go where you click.' : "Snap to the drawing's lines and nodes, and ⊥ onto them from the last node", run: () => setSnapOn((x) => !x) },
       { id: 'ortho', label: 'Ortho', icon: AID_ICON.ortho, key: 'F8', aux: true, on: aidsNow.ortho, attrs: { 'data-aid': 'ortho' }, text: aidsNow.ortho ? 'Ortho' : 'Ortho off', hint: 'Horizontal and vertical only, and ⊥ onto a line near the pointer. Hold Shift for the moment.', run: () => setAids({ ortho: !aidsNow.ortho }) },
       { id: 'cross', label: 'Crosshair', icon: AID_ICON.cross, aux: true, on: aidsNow.cross, attrs: { 'data-aid': 'cross' }, hint: 'Lines across the whole sheet through the pointer', run: () => setAids({ cross: !aidsNow.cross }) },
       { id: 'loupe', label: 'Magnifier', icon: AID_ICON.loupe, key: 'M', aux: true, on: aidsNow.loupe, attrs: { 'data-aid': 'loupe' }, text: aidsNow.loupe ? 'Magnifier ×' + aidsNow.zoom : 'Magnifier', hint: `A loupe next to the pointer, ×${aidsNow.zoom} — Alt+wheel for more / less`, run: () => setAids({ loupe: !aidsNow.loupe }) },
-      { id: 'display', label: 'Display', icon: 'list', aux: true, on: fmtOpen, attrs: { 'data-numfmt': '' }, face: <NumFmtFace />, hint: 'Decimals and size of the measured numbers, thickness of the lines, area fill, labels, highlighting. This PC; quantities are always calculated in full.', run: () => setFmtOpen((x) => !x) },
+      { id: 'display', label: 'Display', icon: 'list', aux: true, on: fmtOpen, attrs: { 'data-numfmt': '' }, text: 'Display ▾', mtext: 'Display: decimals, lines, labels…', hint: 'Decimals and size of the measured numbers, thickness of the lines, area fill, labels, highlighting. This PC; quantities are always calculated in full.', run: () => setFmtOpen((x) => !x) },
     ] },
   ];
+  /** a step of the start strip: it does it, or shows where (with no sheet open: the first one) */
+  const doStep = (k: StartStep) => {
+    if (k === 'drawings') return model.drawings.length ? setShowLeft(true) : void addFolder();
+    if (k === 'boq') return setRight('boq');
+    if (k === 'finalize') return setFinOpen(true);
+    if (!cur) return sheetsInOrder[0] ? openSheet(sheetsInOrder[0].dwg, sheetsInOrder[0].pg) : toast('Bring in the drawings first (1).');
+    pickTool(k === 'scale' ? 'scale' : 'area');
+  };
+  /** what a new note is about: the take-off being measured, when it is on this sheet (U19: not one of another sheet) */
+  const activeHere = () => (activeId && pageShapes.some((x) => x.ti === activeId) ? activeId : '');
+  /** what is measured into: at the end of the row of sheet tabs, so the tools stay where they are when measuring starts or stops */
+  const activeChip = active && (
+    <button className="qto-active stop" title={`Measuring into “${active.name}” — click to stop`} onClick={stopMeasuring} data-activechip>
+      <span className="sq">■</span>
+      <i style={{ background: active.color }} />
+      <span className="nm">{active.name}</span>
+    </button>
+  );
   const toolbarEl = (live: boolean) => (
         <HScroll className="qto-toolbar" wrapClass="qto-tbwrap">
           <button className="btn icon ghost" title="Show/hide drawings" onClick={() => setShowLeft((x) => !x)}><TIcon k="sidebar" /></button>
           <div className="divider" />
           {/* v0.18.1 the tools by discipline (General, Architecture, Structure, Annotate, View) - folding when short of room */}
-          <ToolBarGroups groups={tbGroups} user={me.username} after={<div className="tplwrap">{fmtOpen && live && <NumFmtPop onClose={() => setFmtOpen(false)} />}</div>} />
-          {active && (
-            <button className="qto-active stop" title="Measuring into this take-off — click to stop" onClick={stopMeasuring} data-activechip>
-              <span className="sq">■</span>
-              <i style={{ background: active.color }} />
-              {active.name}
-            </button>
-          )}
+          <ToolBarGroups groups={tbGroups} user={me.username} onList={() => setFmtOpen(false)} after={fmtOpen && live ? <NumFmtPop onClose={() => setFmtOpen(false)} /> : null} />
           <button className="btn icon ghost" title="Undo (Ctrl+Z)" disabled={!session.canUndo()} onClick={doUndo}><TIcon k="undo" /></button>
           <button className="btn icon ghost" title="Redo (Ctrl+Y)" disabled={!session.canRedo()} onClick={doRedo}><TIcon k="redo" /></button>
           {/* v0.17 the schedules (doors, beams, columns, shear walls) in one: a tab each - import / update / export Excel */}
           <button className="btn" data-scheds onClick={() => openSched(schedTab)} title={`Schedules: doors (${model.doors.length}), beams (${model.beamTypes.length}), columns (${model.colTypes.length}) and core walls (${model.wallTypes.length}) by mark with their sizes and steel - add them here, import / update / export them in Excel`}><TIcon k="list" /><span className="tb-label"> Schedules</span></button>
           <button className="btn" data-finalize onClick={() => setFinOpen(true)} title="Finishes Summary: the totals of every finish code (rooms and take-offs with a code), broken down as the BOQ needs and linked to its items"><TIcon k="summary" /><span className="tb-label"> Finalize</span></button>
-          <button className="btn" onClick={doExport} title="Export to Excel: quantities by take-off, by sheet, by segment and tag, doors and openings, and against the BOQ"><TIcon k="excel" /><span className="tb-label"> Export</span></button>
+          <ExportMenu model={model} nameOf={nameOf} words={flt.words} sharing={props.sharing ?? 1} onQuantities={() => void doExport()} onCombined={() => { setRight('boq'); askCombined(); }} />
           <KeysButton />
         </HScroll>
   );
@@ -2303,82 +2342,31 @@ export function TakeoffView(props: {
             <button className="btn icon ghost sm" onClick={() => stepSheet(1)} title="Next sheet (PgDn)">›</button>
             {cur && <InUseBy people={sheetPeople(cur.dwg, cur.pg)} />}
             <span className="grow" />
-            {scaleLabel && sizeChanged ? (
-              <ScaleChip warn readOnly={readOnly} label={<>{scaleLabel} — paper size changed, check</>} onSet={() => pickTool('scale')} onClear={askClearScale} title={`The scale ${scaleLabel} was set on a ${Math.round(pageInfo!.w! / 72 * 25.4)} × ${Math.round(pageInfo!.h! / 72 * 25.4)} mm page; this file's page is ${Math.round(page!.w / 72 * 25.4)} × ${Math.round(page!.h / 72 * 25.4)} mm. Measure the scale again, or check it.`} />
-            ) : null}
+            <ScalePop model={model} cur={cur!} sheets={sheetsInOrder} label={scaleLabel ?? ''} warn={!scaleLabel || sizeChanged} page={page} detected={detectedScales} picture={!!ready && !!engine?.converted.has(ready.key)} armed={tool === 'scale'} readOnly={readOnly}
+              note={scaleLabel && sizeChanged ? `${scaleLabel} was set on a page of ${paperText({ w: pageInfo!.w!, h: pageInfo!.h! })}; this file's page is ${paperText(page!)}. Measure the scale again, or check it.` : undefined}
+              open={scaleOpen === pk} onOpen={(v) => (v && !scaleLabel ? pickTool('scale') : setScaleOpen(v ? pk : null))}
+              onSet={(x) => { setScaleOpen(null); setPageScale(x.sc, x.label, x.scope, 'both', false, { y: x.y }); }}
+              onMeasure={() => { setScaleOpen(null); if (tool !== 'scale') { pickTool('scale'); setScaleOpen(null); } }}
+              onViewport={() => { setScaleOpen(null); pickTool('region'); }} onClear={() => { setScaleOpen(null); if (tool === 'scale') toolDone(); askClearScale(); }} />
             {scaleLabel && sizeChanged && !readOnly && page ? (
               <button className="linkbtn" title={`The drawing is at ${scaleLabel} on this paper size too (checked against a dimension): keep it`} onClick={() => commit([['pg:' + pk, 'w', Math.round(page.w)], ['pg:' + pk, 'h', Math.round(page.h)]], 'Scale ' + scaleLabel + ' checked')}>It's right</button>
             ) : null}
-            {scaleLabel && sizeChanged ? null : scaleLabel ? (
-              <ScaleChip warn={false} readOnly={readOnly} label={scaleLabel} onSet={() => pickTool('scale')} onClear={askClearScale} title="Scale of this sheet — click to measure it again (▾: clear it)" />
-            ) : (
-              <button className="scalechip warn" disabled={readOnly} onClick={() => setTool('scale')} title="Set the scale before measuring lengths or areas">
-                <TIcon k="scale" /> No scale — set it
-              </button>
-            )}
-            {!scaleLabel && detectedScales.length > 0 && !readOnly && (
-              <span className="scalesug">
-                Sheet says{' '}
-                {detectedScales.slice(0, 3).map((n) => (
-                  <button key={n} className="linkbtn" onClick={() => setPageScale(scaleFromRatio(n), '1:' + n, 'page')}>1:{n}</button>
-                ))}
-                <span className="faint">(true paper size)</span>
-              </span>
-            )}
             {pageRegions.length > 0 && <span className="faint">{pageRegions.length} viewport{pageRegions.length > 1 ? 's' : ''} with own scale</span>}
-            <div className="tplwrap">
-              <button className={'revchip' + (cmp ? ' on' : '') + (revisions.length ? '' : ' single')} onClick={() => revisions.length && setRevMenu((x) => !x)} title={revisions.length ? 'Revisions of this sheet — compare with an earlier one' : 'Only one revision so far'}>
-                <TIcon k="layers" /> {curDrawing.rev || curDrawing.issue ? revLabel(curDrawing) : 'Current'}
-                {revisions.length > 0 && <span className="pill">{revisions.length + 1}</span>}
-                {cmp && <span className="cmpon">{cmp.mode === 'overlay' ? 'comparing' : 'earlier'}</span>}
-              </button>
-              {cmp && cmpLoaded && cmpLoaded.rv === cmp.rv && cmpLoaded.pages > 1 && !cmpLoaded.one && (
-                <span className="cmppg" title="Page of the earlier revision">
-                  <button className="btn icon ghost sm" disabled={cmpLoaded.pg <= 0} onClick={() => setCmp({ ...cmp, pg: cmpLoaded.pg - 1 })}>‹</button>
-                  <span className="faint">its page {cmpLoaded.pg + 1}/{cmpLoaded.pages}</span>
-                  <button className="btn icon ghost sm" disabled={cmpLoaded.pg >= cmpLoaded.pages - 1} onClick={() => setCmp({ ...cmp, pg: cmpLoaded.pg + 1 })}>›</button>
-                </span>
-              )}
-              {revMenu && revisions.length > 0 && (
-                <div className="revmenu" onMouseLeave={() => setRevMenu(false)}>
-                  <div className="msec">This sheet</div>
-                  <button className={'mi' + (!cmp ? ' on' : '')} onClick={() => { setCmp(null); setRevMenu(false); }}>
-                    <span className="lb"><b>{revLabel(curDrawing)}</b><span className="d">current · {curDrawing.name}{isPageSheet(curDrawing) ? ' p.' + (curDrawing.fp! + 1) : ''}</span></span>
-                  </button>
-                  {revisions.map((r) => (
-                    <div key={r.id} className="revrow">
-                      <span className="lb"><b>{revLabel(r)}</b><span className="d">replaced {new Date(r.superseded || r.added).toLocaleDateString('en-GB')} · {r.name}{r.fp !== undefined ? ' p.' + (r.fp + 1) : ''}</span></span>
-                      <button className={'btn sm' + (cmp?.rv === r.id && cmp.mode === 'overlay' ? ' on' : '')} onClick={() => { setCmp({ rv: r.id, mode: 'overlay' }); setRevMenu(false); }} title="Red = only in this one (removed), blue = only in the current one (added)">Compare</button>
-                      <button className={'btn sm' + (cmp?.rv === r.id && cmp.mode === 'previous' ? ' on' : '')} onClick={() => { setCmp({ rv: r.id, mode: 'previous' }); setRevMenu(false); }}>View</button>
-                      {!readOnly && <button className="btn sm ghost" title="Make this the current revision again" onClick={() => { commit(makeCurrentOps(curDrawing, r, me.username, Date.now(), model), 'Went back to ' + revLabel(r)); setRevMenu(false); }}>Make current</button>}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            <RevMenu drawing={curDrawing} revisions={revisions} cmp={cmp} readOnly={readOnly} onCompare={setCmp}
+              pages={cmpLoaded && cmpLoaded.rv === cmp?.rv && cmpLoaded.pages > 1 && !cmpLoaded.one ? { pg: cmpLoaded.pg, n: cmpLoaded.pages } : null}
+              onMakeCurrent={(x) => commit(makeCurrentOps(curDrawing, x, me.username, Date.now(), model), 'Went back to ' + revName(x))} />
             <button className={'btn sm ghost sqbtn' + (sqOpen ? ' on' : '')} data-sheetqty-btn title="A table of what was taken off this sheet only — each take-off, its shapes and segments" onClick={() => setSqOpen((x) => !x)}>
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden><rect x="2" y="2.5" width="12" height="11" rx="1.2" /><path d="M2 6.2h12M2 9.8h12M6.5 2.5v11" /></svg>
               <span>Quantities on this sheet</span>
             </button>
             {mayEditOthers && <EditOthersChip onOff={() => setEditOthers(false)} />}
-            <PeopleButton
-              qs={isQs}
-              me={me.username}
-              nameOf={nameOf}
-              people={peopleList}
-              showOthers={showOthers}
-              onShowOthers={setShowOthers}
-              pick={pickPeople}
-              onPick={setPickPeople}
-              editOthers={mayEditOthers}
-              onEditOthers={isQs || readOnly ? null : setEditOthers}
-              hiddenHere={ownerHidden.size}
-            />
+            <WhatButton ctl={flt} model={model} />
+            <PeopleButton ctl={flt} editOthers={mayEditOthers} onEditOthers={isQs || readOnly ? null : setEditOthers} hiddenHere={ownerHidden.size} />
             <button className="btn icon ghost sm" title="Fit the sheet (Home)" onClick={() => setFitToken((x) => ({ n: (x?.n ?? 0) + 1, pk }))}><TIcon k="fit" /></button>
             <button className={'btn icon ghost sm' + (rotOf(pk) ? ' on' : '')} data-rotate={rotOf(pk)} title={'Turn this sheet a quarter turn clockwise' + (rotOf(pk) ? ' (now turned ' + rotOf(pk) * 90 + '°)' : '') + ' — only how it is shown on this PC: nothing measured changes'} onClick={() => turnSheet(pk)}><TIcon k="rotate" /></button>
             <span className="tplwrap">
-              <button className={'btn icon ghost sm' + (imgsHere.length ? ' on' : '')} data-images title={'Images on this sheet' + (imgsHere.length ? ' (' + imgsHere.length + ')' : '') + ': add a sketch, a photo or a detail as a picture over the sheet — yours only until you share it; the PDF is never changed'} onClick={() => setImgMenu((x) => !x)}><TIcon k="image" /></button>
-              {imgMenu && cur && <ImagesMenu model={model} cur={cur} me={me.username} readOnly={readOnly} onAdd={() => { void addImage(); }} onHover={setImgHi} onClose={() => { setImgMenu(false); setImgHi(null); }}
+              <button ref={imgBtn} className={'btn icon ghost sm' + (imgsHere.length ? ' on' : '')} data-images title={'Images on this sheet' + (imgsHere.length ? ' (' + imgsHere.length + ')' : '') + ': add a sketch, a photo or a detail as a picture over the sheet — yours only until you share it; the PDF is never changed'} onClick={() => setImgMenu((x) => !x)}><TIcon k="image" /></button>
+              {imgMenu && cur && <ImagesMenu model={model} cur={cur} me={me.username} readOnly={readOnly} onAdd={() => { void addImage(); }} onHover={setImgHi} anchor={imgBtn} onClose={() => { setImgMenu(false); setImgHi(null); }}
                 onPlace={(im, k) => { setImgMenu(false); keepShape(); const b = imgBmps.get(im.file); const ar = b ? b.width / Math.max(1, b.height) : (im.box.x1 - im.box.x0) / Math.max(1e-6, im.box.y1 - im.box.y0); setImgPlace({ k, id: im.id, file: im.file, name: im.name, ar }); }}
                 onShare={(im, on) => commit([[im.id, 'pub', on ? true : null]], on ? 'Image shared' : 'Image private')}
                 onRemove={(im) => commit([[im.id, 'del', true]], 'Removed image')} />}
@@ -2389,10 +2377,10 @@ export function TakeoffView(props: {
               if (!cur) return;
               const r = openTab(tabsRef.current, tabUsed.current, { dwg: cur.dwg, pg: cur.pg }, newTabId, true);
               applyTabs({ tabs: r.tabs.map((t) => (t.id === r.cur ? { ...t, sd: true } : t)), used: r.used, cur: r.cur });
-            }}>◧</button>
+            }}><TIcon k="side" /></button>
             <span className="tplwrap">
-              <button className={'btn icon ghost sm' + (ovr ? ' on' : '')} data-overlay title="Show another sheet over this one (a ceiling plan over the floor plan, an elevation…): put in place by two matching points, then draw over it" onClick={() => setOvrPick((x) => !x)}><TIcon k="overlay" /></button>
-              {ovrPick && cur && <OverlayPicker model={model} cur={cur} aligned={(d, g) => !!alignOf(pk + '|' + pageKey(d, g))} on={ovr && ovr.on === pk ? { dwg: ovr.dwg, pg: ovr.pg } : null} onPick={startOverlay} onOff={() => { setOvr(null); setAlign(null); setOvrPick(false); }} onClose={() => setOvrPick(false)} />}
+              <button ref={ovrBtn} className={'btn icon ghost sm' + (ovr ? ' on' : '')} data-overlay title="Show another sheet over this one (a ceiling plan over the floor plan, an elevation…): put in place by two matching points, then draw over it" onClick={() => setOvrPick((x) => !x)}><TIcon k="overlay" /></button>
+              {ovrPick && cur && <OverlayPicker anchor={ovrBtn} model={model} cur={cur} aligned={(d, g) => !!alignOf(pk + '|' + pageKey(d, g))} on={ovr && ovr.on === pk ? { dwg: ovr.dwg, pg: ovr.pg } : null} onPick={startOverlay} onOff={() => { setOvr(null); setAlign(null); setOvrPick(false); }} onClose={() => setOvrPick(false)} />}
             </span>
           </div>
         )}
@@ -2412,48 +2400,27 @@ export function TakeoffView(props: {
             <button className="btn sm" onClick={() => setImgPlace(null)}>Cancel</button>
           </div>
         )}
-        {/* v0.18 another sheet over this one: what it is, how faint, in place or not */}
-        {ovr && ovr.on === pk && (
-          <div className={'qto-banner over' + (align ? ' aligning' : '')} data-overbar>
-            <TIcon k="overlay" />
-            {align ? (
-              <>
-                <span className="bt" data-alignstep={align.pts.length}><b>{align.check ? 'Checking the fit' : 'Putting it in place'}</b> — {(align.check ? CHECK_TEXT : ALIGN_TEXT)[align.pts.length] ?? ''} <span className="faint">(Backspace: the last point again · Esc: stop)</span></span>
-                <button className="btn sm" onClick={() => setAlign(null)}>Stop</button>
-              </>
-            ) : (
-              <>
-                <span className="bt"><b style={{ color: ovrI?.tn || '#e8590c' }}>{sheetLabel(model, ovr.dwg, ovr.pg)}</b> over this sheet{alignOf(ovrPair) ? (ovrI?.cr ? ' · a part of it' : '') : ' — not put in place yet'}{!ovrLoaded ? ' · opening…' : ''}{ovrI?.lk ? ' · locked' : ''}</span>
-                <label className="ovr-alpha" title="How strong the overlaid sheet shows"><input type="range" min={10} max={100} step={5} value={Math.round(ovr.alpha * 100)} data-overalpha onChange={(e) => setOvr({ ...ovr, alpha: Number(e.target.value) / 100 })} /></label>
-                <span className="ovr-tints" title="Its colour">
-                  {OVR_TINTS.map((c) => <button key={c} className={'tint' + ((ovrI?.tn || '#e8590c') === c ? ' on' : '')} data-overtint={c} style={{ background: c }} disabled={!alignOf(ovrPair)} onClick={() => putAlign(ovrPair, { tn: c === '#e8590c' ? '' : c }, 'Overlay colour')} />)}
-                </span>
-                <button className={'btn sm' + (ovr.show ? '' : ' on')} data-overshow onClick={() => setOvr({ ...ovr, show: !ovr.show })}>{ovr.show ? 'Hide' : 'Show'}</button>
-                {alignOf(ovrPair) && <button className="btn sm" data-overcheck disabled={!!ovrI?.lk} onClick={() => { keepShape(); setOvr({ ...ovr, show: true }); setAlign({ pts: [], check: true }); }} title="Click a third point on this sheet and the same one on the overlaid sheet: how far off it is, in mm">Check fit</button>}
-                <button className="btn sm" data-overalign disabled={!!ovrI?.lk} onClick={() => { keepShape(); setOvr({ ...ovr, show: true }); setAlign({ pts: [] }); }} title="Click a point on this sheet and the same point on the overlaid sheet, twice">{alignOf(ovrPair) ? 'Align again' : 'Put in place'}</button>
-                {alignOf(ovrPair) && (ovrI?.cr
-                  ? <button className="btn sm" data-overcrop disabled={!!ovrI?.lk} onClick={() => putAlign(ovrPair, { cr: null }, 'Overlay: all of it')} title="Show all of the overlaid sheet again">Show all</button>
-                  : <button className={'btn sm' + (ovrCrop ? ' on' : '')} data-overcrop disabled={!!ovrI?.lk || readOnly} onClick={() => { keepShape(); setOvrCrop((x) => !x); }} title="Only a part of it (the ceiling layout beside the plan): draw a rectangle around that part, where it shows now">Crop</button>)}
-                {alignOf(ovrPair) && !readOnly && <button className={'btn sm' + (ovrI?.lk ? ' on' : '')} data-overlock onClick={() => putAlign(ovrPair, { lk: !ovrI?.lk }, ovrI?.lk ? 'Overlay unlocked' : 'Overlay locked')} title={ovrI?.lk ? 'Locked: its place can\'t be changed by mistake - click to unlock' : 'Lock its place (for the team): Align again / a part only are off'}>{ovrI?.lk ? '🔒 Locked' : 'Lock'}</button>}
-                <button className="btn sm" data-overoff onClick={() => { setOvr(null); setAlign(null); setOvrCrop(false); }}>Remove</button>
-              </>
-            )}
-          </div>
+        {far.bar}
+        {far.menu}
+        {ovr && ovr.on === pk && !far.laying && (
+          <OverlayBar label={sheetLabel(model, ovr.dwg, ovr.pg)} ovr={ovr} info={ovrI} placed={!!alignOf(ovrPair)} loaded={!!ovrLoaded} readOnly={readOnly} align={align} cropping={ovrCrop}
+            onOvr={(x) => setOvr({ ...ovr, ...x })} onAlign={(x) => { if (x) { keepShape(); setOvr({ ...ovr, show: true }); } setAlign(x); }} onCropping={() => { keepShape(); setOvrCrop((x) => !x); }} onPut={(patch, label) => putAlign(ovrPair, patch, label)}
+            onOff={() => { setOvr(null); setAlign(null); setOvrCrop(false); }} />
         )}
         {staleHere > 0 && curDrawing && !ready?.changed && (
           <div className="qto-banner check">
             <TIcon k="warn" /> <span className="bt"><b>{staleHere} shape{staleHere > 1 ? 's were' : ' was'} measured on an earlier revision</b> of this sheet (dashed). Compare, adjust what changed, then mark them checked.</span>
-            {revisions[0] && <button className="btn sm" onClick={() => setCmp({ rv: revisions[0].id, mode: 'overlay' })}>Compare with {revLabel(revisions[0])}</button>}
+            {revisions[0] && <button className="btn sm" onClick={() => setCmp({ rv: revisions[0].id, mode: 'overlay' })}>Compare with {revThat(revisions[0])}</button>}
             {!readOnly && <button className="btn sm" onClick={() => markChecked()}>Mark all checked</button>}
           </div>
         )}
         {cur && (model.offPage.get(cur.dwg) ?? 0) > 0 && (
           <div className="qto-banner warn">
             <TIcon k="warn" /> <span className="bt"><b>{model.offPage.get(cur.dwg)} shape{model.offPage.get(cur.dwg)! > 1 ? 's are' : ' is'} on pages this drawing no longer has</b> (its new revision has {curDrawing?.pages} page{curDrawing?.pages === 1 ? '' : 's'}). They are not counted until they are moved onto one of its pages — then they show dashed, to check, and Compare shows the page they were measured on.</span>
-            {revisions[0] && <button className="btn sm" onClick={() => setCmp({ rv: revisions[0].id, mode: 'previous', pg: model.offPageShapes.get(cur.dwg)?.[0]?.pg })}>See them on {revLabel(revisions[0])}</button>}
+            {revisions[0] && <button className="btn sm" onClick={() => setCmp({ rv: revisions[0].id, mode: 'previous', pg: model.offPageShapes.get(cur.dwg)?.[0]?.pg })}>See them on {revThat(revisions[0])}</button>}
             {!readOnly && <button className="btn sm" onClick={() => {
               const list = model.offPageShapes.get(cur.dwg) ?? [];
-              commit(moveOffPageOps(list, cur.pg), 'Moved to page ' + (cur.pg + 1) + ' to check');
+              if (!commit(moveOffPageOps(list, cur.pg), 'Moved to page ' + (cur.pg + 1) + ' to check')) return;
               setCmp(null);
               toast(`${list.length} shape${list.length === 1 ? '' : 's'} moved to page ${cur.pg + 1}, to check: compare, adjust, then mark them checked.`);
             }}>Move them to this page</button>}
@@ -2480,9 +2447,17 @@ export function TakeoffView(props: {
         )}
     </>
   );
+  /** what lane S's canvas takes from here in 0.24.0 (V-PROPS.md): the painted cover, and a click on it */
+  const canvasExtra = {
+    filter: offView || !cur ? null : canvasFilter(cur.dwg, cur.pg),
+    onRect: readOnly ? undefined : (id: string, ring: number, idx: number, p: Pt) => { const x = modelRef.current.shapes.find((y) => y.id === id); if (x) commit(rectOps(modelRef.current, x, ring, idx, p), 'Moved node'); },
+  };
   const liveCanvas = () => (!page || !ready || !cur ? null : (
             <SheetCanvas
               key="sc"
+              {...canvasExtra}
+              boxAsk={copy.boxAsk}
+              onBox={copy.onBox}
               engine={engine}
               dkey={ready.key}
               pg={fpg}
@@ -2493,10 +2468,10 @@ export function TakeoffView(props: {
               over={overSpec}
               images={canvasImages}
               onImageBox={(id, box) => { const r = (v: number) => Math.round(v * 100) / 100; commit([[id, 'x0', r(box.x0)], [id, 'y0', r(box.y0)], [id, 'x1', r(box.x1)], [id, 'y1', r(box.y1)]], 'Image moved / resized'); }}
-              onImageDel={(id) => { commit([[id, 'del', true]], 'Removed image'); toast('Image removed — Ctrl+Z brings it back.'); }}
+              onImageDel={(id) => { if (commit([[id, 'del', true]], 'Removed image')) toast('Image removed — Ctrl+Z brings it back.'); }}
               stale={model.stale}
               resume={resume}
-              shapes={offView ? offView : shownShapes}
+              shapes={offView ? offView : far.edgeShapes.length ? [...far.edgeShapes, ...eyeShapes] : eyeShapes}
               viewOnly={offView ? undefined : viewOnly}
               viewOnlyWhy={lockedWhy}
               items={model.itemById}
@@ -2547,7 +2522,7 @@ export function TakeoffView(props: {
               segTag={segTag}
               hiItems={hiItems}
               modeStrip={modeStrip}
-              proposals={auto && cur && auto.dwg === cur.dwg && auto.pg === cur.pg ? auto.list.map((x) => ({ p: x.f.p, on: x.on, label: x.f.text + (x.dup ? ` · counted already in “${x.in}”` : '') }))
+              proposals={wordGo.mark ? wordGo.mark : auto && cur && auto.dwg === cur.dwg && auto.pg === cur.pg ? auto.list.map((x) => ({ p: x.f.p, on: x.on, label: x.f.text + (x.dup ? ` · counted already in “${x.in}”` : '') }))
                 : beamAuto && cur && beamAuto.dwg === cur.dwg && beamAuto.pg === cur.pg ? beamAuto.list.map((x) => {
                   const s = model.shapes.find((y) => y.id === x.shape);
                   const tl = beamAuto.cat === 'wall' ? model.wallTypes : beamAuto.cat === 'rwall' ? model.rwTypes : model.beamTypes;
@@ -2557,7 +2532,7 @@ export function TakeoffView(props: {
                     label: x.text + ' → ' + ((s ? model.itemById.get(s.ti)?.name : '') || (beamAuto.cat === 'wall' ? 'core wall' : 'beam')) + ' segment ' + (x.seg + 1) + (x.same ? ' · tagged ' + x.text + ' already' : was ? ' (was ' + was + ')' : '') };
                 }) : colAuto && cur && colAuto.dwg === cur.dwg && colAuto.pg === cur.pg ? colAuto.list.map((x) => ({ p: x.p, on: x.on, label: x.text + (x.dup ? ' · a column is counted there already' : ' → a column ' + x.text) }))
                 : null}
-              onProposal={(i) => (colAuto && !auto && !beamAuto ? setColAuto((a) => (a ? { ...a, list: a.list.map((x, j) => (j === i ? { ...x, on: !x.on } : x)) } : a)) : beamAuto && !auto ? setBeamAuto((a) => (a ? { ...a, list: a.list.map((x, j) => (j === i && !x.same ? { ...x, on: !x.on } : x)) } : a)) : setAuto((a) => (a ? { ...a, list: a.list.map((x, j) => (j === i ? { ...x, on: !x.on } : x)) } : a)))}
+              onProposal={(i) => (wordGo.mark ? null : colAuto && !auto && !beamAuto ? setColAuto((a) => (a ? { ...a, list: a.list.map((x, j) => (j === i ? { ...x, on: !x.on } : x)) } : a)) : beamAuto && !auto ? setBeamAuto((a) => (a ? { ...a, list: a.list.map((x, j) => (j === i && !x.same ? { ...x, on: !x.on } : x)) } : a)) : setAuto((a) => (a ? { ...a, list: a.list.map((x, j) => (j === i ? { ...x, on: !x.on } : x)) } : a)))}
               onReplace={onDrawing(onReplace)}
               onBulge={onBulge}
               onVertexInsert={onVertexInsert}
@@ -2580,7 +2555,7 @@ export function TakeoffView(props: {
               onVertex={onVertex}
               onCalibrate={(a, b) => { setDialog({ k: 'scale', a, b, next: scaleNext.current, nextScope: scaleNext.current && scaleTargets.current?.at === pk ? scaleTargets.current.scope : undefined }); scaleNext.current = null; }}
               onRegion={(box) => setDialog({ k: 'region', box })}
-              onNote={(p) => setDialog({ k: 'note', on: activeId ?? '', at: p })}
+              onNote={(p) => setDialog({ k: 'note', on: activeHere(), at: p, dwg: cur?.dwg, pg: cur?.pg })}
               onNoteOpen={() => setRight('notes')}
               onCursor={(p) => session.setFocus({ cx: p ? Math.round(p[0]) : null, cy: p ? Math.round(p[1]) : null })}
               onContext={(shape, x, y, p, vertex, seg, opening) => {
@@ -2594,10 +2569,11 @@ export function TakeoffView(props: {
               bandWidth={(s, i) => bandWidthOf(model, model.itemById.get(s.ti), s, i)}
               drawBand={tool === 'wall' && active?.kind === 'wall' ? (active.sk === 'shear' ? (active.bt ? model.wallTypeById.get(active.bt)?.w ?? null : null) : active.sk === 'rw' ? (active.bt ? model.rwTypeById.get(active.bt)?.w ?? null : null) : active.d) : tool === 'beam' && active?.kind === 'beam' ? (active.bt ? model.beamTypeById.get(active.bt)?.w ?? null : null) : null}
               api={sheetApi}
+              {...far.canvas}
             />
   ));
   const stageEl = (t: SheetTab | null, live: boolean, own: Own | null, ost: OwnState) => (
-        <div className="qto-stage">
+        <div className="qto-stage" {...(live ? far.pane : {})}>
           {live && auto && cur && auto.dwg === cur.dwg && auto.pg === cur.pg && (
             <div className="acbar" data-autocount>
               <TIcon k="auto" />
@@ -2662,15 +2638,13 @@ export function TakeoffView(props: {
           ) : page && ready && cur ? liveCanvas() : own && t ? passiveCanvas(t, own, false) : (
             <div className="qto-empty"><span className="dot busy" /> {load.state === 'loading' ? load.text : 'Starting the PDF engine…'}</div>
           )}
+          {live && copy.el}
         </div>
   );
   /** a sheet shown in a place not worked in: what is drawn on it, as on the sheet worked on (hidden take-offs and
    *  people not shown left out; rooms' outlines under the rest) */
   const shownOn = (t: SheetTab): Shape[] => {
-    const all = model.shapesByPage.get(pageKey(t.dwg, t.pg)) ?? [];
-    const l = hiddenItems.size || people ? all.filter((x) => !hiddenItems.has(x.ti) && shownFor(model, x, people)) : all;
-    const room = (x: Shape) => isRoomOutline(model, x);
-    return l.some(room) ? [...l.filter(room), ...l.filter((x) => !room(x))] : l;
+    return shapesShown(model, model.shapesByPage.get(pageKey(t.dwg, t.pg)) ?? [], hiddenItems, NO_FILTER);
   };
   const none = () => {};
   const passiveCanvas = (t: SheetTab, own: Own, act: boolean) => {
@@ -2679,6 +2653,7 @@ export function TakeoffView(props: {
       <SheetCanvas
         key="sc"
         passive
+        filter={canvasFilter(t.dwg, t.pg)}
         rot={t.dwg ? rotOf(pageKey(t.dwg, t.pg)) : 0}
         onActivate={act ? () => activateTab(t.id) : none}
         engine={engine}
@@ -2707,7 +2682,7 @@ export function TakeoffView(props: {
         focus={focus && focus.pk === pageKey(t.dwg, t.pg) ? focus : null}
         closedAs="line"
         onShape={() => null}
-        openings={openingsOn(shapes, t, new Set())}
+        openings={((all) => openingsOn(all, t, openingsHidden(model, all, flt.f)))(model.shapesByPage.get(pageKey(t.dwg, t.pg)) ?? [])}
         hiItems={hiItems}
         segTag={segTag}
         onReplace={none}
@@ -2756,7 +2731,7 @@ export function TakeoffView(props: {
       floatTabs.length ? (
         <div className="qto-empty" data-allaway>
           <h3>Every open sheet is in its own window</h3>
-          <p>Pick a sheet on the left to open it here, or drag a sheet window's tab back onto the tabs above.</p>
+          <p>A sheet picked on the left opens in the sheet window you worked in last. To open one here, middle-click it, or press + above and pick it. To bring a sheet window back, drag its tab onto the tabs above.</p>
         </div>
       ) : model.drawings.length ? (
         <div className="qto-empty">
@@ -2793,11 +2768,11 @@ export function TakeoffView(props: {
         {(where === 'main' || !where.sd || !mainT) && toolbarEl(live || (where === 'main' && !!sideT && sideT.id === curTab))}
         {where !== 'main' && where.sd ? (
           <div className="qto-sidebar-h" data-sidehead>
-            <span className="qtab-win">◧</span>
+            <span className="qtab-win"><TIcon k="side" size={13} /></span>
             <b>{tabLabel(model, where).label}</b>
             <span className="faint">{live ? 'worked on' : 'click the drawing to work on it'}</span>
             <span className="grow" />
-            <button className="btn sm ghost" data-sideswap title="Change places with the main pane" onClick={(e) => { e.stopPropagation(); if (mainT) { const tl = tabsRef.current.map((x) => (x.id === where.id ? { ...x, sd: undefined } : x.id === mainT.id ? { ...x, sd: true } : x)); applyTabs({ tabs: tl, used: tabUsed.current, cur: curTabRef.current }); } }}>⇄</button>
+            <button className="btn sm ghost" data-sideswap title="Change places with the main pane" onClick={(e) => { e.stopPropagation(); if (mainT && !drawingStays()) { const tl = tabsRef.current.map((x) => (x.id === where.id ? { ...x, sd: undefined } : x.id === mainT.id ? { ...x, sd: true } : x)); applyTabs({ tabs: tl, used: tabUsed.current, cur: curTabRef.current }); } }}>⇄</button>
             <button className="btn sm ghost" data-sideclose title="Close the side pane (its tab stays in the strip)" onClick={(e) => { e.stopPropagation(); sideTab(where.id, false); }}>×</button>
           </div>
         ) : where === 'main' ? (
@@ -2807,20 +2782,24 @@ export function TakeoffView(props: {
             cur={mainTab}
             onPick={pickTab}
             onClose={closeTabId}
-            onAdd={() => { applyTabs(emptyTab(tabsRef.current, tabUsed.current, newTabId)); setShowLeft(true); setTimeout(() => { dwgSearch.current?.focus(); dwgSearch.current?.select(); }, 0); }}
+            onAdd={() => { if (drawingStays()) return; applyTabs(emptyTab(tabsRef.current, tabUsed.current, newTabId)); setShowLeft(true); setTimeout(() => { dwgSearch.current?.focus(); dwgSearch.current?.select(); }, 0); }}
             onMove={(id, to, after) => applyTabs({ tabs: moveTab(tabsRef.current, id, to, after), used: tabUsed.current, cur: curTabRef.current })}
-            onCloseOthers={(id) => applyTabs(closeOthers(tabsRef.current, tabUsed.current, id))}
+            onCloseOthers={(id) => { if (id === curTabRef.current || !drawingStays()) applyTabs(closeOthers(tabsRef.current, tabUsed.current, id)); }}
             onDuplicate={(id) => { const t = tabsRef.current.find((x) => x.id === id); if (t && t.dwg) openSheet(t.dwg, t.pg, { dup: true }); }}
             onUndock={undockTab}
             onShowFloat={showFloat}
             dropHere={dropHere}
             onSide={sideTab}
+            end={activeChip}
           />
         ) : (
-          <FloatTab model={model} t={where} on={live} onDock={dockTab} strip={mainStrip} onOver={setDropHere} />
+          <FloatTab model={model} t={where} on={live} onDock={dockTab} strip={mainStrip} onOver={setDropHere} end={activeChip} />
         )}
         {live ? liveSheetBar() : t ? passiveBar(t) : null}
+        {(live ? curDrawing : t?.dwg) && <FilterSign ctl={flt} model={model} where="drawing" extra={roomsLacking(canvasFilter(live ? cur!.dwg : t!.dwg, live ? cur!.pg : t!.pg))} hidden={hiddenItems.size} onShowHidden={() => setHidden(noneHidden())} />}
         {live && liveBanners()}
+        {(live || (!t && where === 'main')) && !readOnly && <StartStrip model={model} start={start} onStep={doStep} />}
+        {live && cur && !readOnly && page && !scaleLabel && !pageRegions.length && !offView && scaleOpen !== pk && tool !== 'scale' && <NoScaleLine key={pk} detected={detectedScales} picture={!!ready && !!engine?.converted.has(ready.key)} onSet={(sc, label) => setPageScale(sc, label, 'page')} onMeasure={() => { pickTool('scale'); setScaleOpen(null); }} />}
         {stageEl(t, live, own, ost)}
       </div>
     );
@@ -2862,18 +2841,18 @@ export function TakeoffView(props: {
           onShowInRegister={(id) => setDialog({ k: 'register', focus: id })}
           onOpenPdf={(id) => openPdf(id)}
           searchRef={dwgSearch}
+          onGoWord={wordGo.go}
           onAddFiles={addFiles}
           onAddFolder={addFolder}
           onRemove={(id) => {
-            const n = model.shapes.filter((x) => x.dwg === id).length;
-            commit([[id, 'del', true]], 'Removed drawing');
-            toast(n ? `Drawing removed (the file itself is untouched). Its ${n} measured shape${n > 1 ? 's' : ''} no longer count — Undo brings them back.` : 'Drawing removed from the project (the file itself is untouched).', { action: undoAction() });
+            if (removeSheetQuestion(model, id).shapes) setDialog({ k: 'delsheet', dwg: id });
+            else removeSheet(id);
           }}
           readOnly={readOnly}
           people={sheetPeople}
           busy={busy}
           onRegister={() => setDialog({ k: 'register' })}
-          onCommit={(ops, label) => commit(ops, label)}
+          onCommit={save}
           prep={prep}
           prepPaused={prepPaused}
           onPrepPause={setPrepPaused}
@@ -2900,6 +2879,8 @@ export function TakeoffView(props: {
         </nav>
         {right === 'items' && (
           <ItemsPanel
+            {...filterProps}
+            {...{ onShowAllEyes: () => setHidden(noneHidden()) }}
             model={model}
             me={me.username}
             isAdmin={auth.isAdmin}
@@ -2923,11 +2904,12 @@ export function TakeoffView(props: {
               const r = newStructOps(model, me.username, st, par ?? (curHead && model.headingById.has(curHead) ? curHead : ''));
               if (commit(r.ops, 'New ' + SK_LABEL[st].toLowerCase())) { setLastStruct(st); setActiveId(r.id); setTool(TOOL_FOR_KIND[SK_KIND[st]]); setSk(st); setMode('path'); pickRows(new Set([r.id])); }
             }}
-            onCommit={(ops, label) => commit(ops, label)}
+            onCommit={save}
             onDelete={(id) => askDelete([id])}
             onLink={(ti) => setDialog({ k: 'link', ti })}
             onGoTo={(dwg, pg, box) => openSheet(dwg, pg, { box })}
             onGoToSheet={(ti, at) => setGoSheet({ ti, ...at })}
+            onPlaceRoom={far.place}
             onNote={(on) => setDialog({ k: 'note', on })}
             onDuplicate={(ti) => setDialog({ k: 'dup', ti })}
             onDoorSchedule={() => setDialog({ k: 'doors' })}
@@ -2955,12 +2937,14 @@ export function TakeoffView(props: {
         )}
         {right === 'boq' && (
           <BoqPanel
+            {...filterProps}
+            store={session.store}
             model={model}
             readOnly={readOnly}
             embedded={!!props.embedded}
             linkBox={props.linkBox}
             activeId={activeId}
-            onCommit={(ops, label) => commit(ops, label)}
+            onCommit={save}
             onLinkActive={() => active && setDialog({ k: 'link', ti: active.id })}
             onActivate={activate}
             selectedIds={selItemList.map((x) => x.id)}
@@ -2977,8 +2961,8 @@ export function TakeoffView(props: {
             model={model}
             me={me.username}
             readOnly={readOnly}
-            onCommit={(ops, label) => commit(ops, label)}
-            onNew={() => setDialog({ k: 'note', on: activeId ?? '' })}
+            onCommit={save}
+            onNew={() => setDialog({ k: 'note', on: activeHere() })}
             onGo={(n: Note) => {
               if (n.dwg && n.x !== null && n.y !== null) {
                 openSheet(n.dwg, n.pg ?? 0, { box: { x0: n.x! - 60, y0: n.y! - 60, x1: n.x! + 60, y1: n.y! + 60 } });
@@ -3064,6 +3048,7 @@ export function TakeoffView(props: {
                       <div className="msec">This edge</div>
                       {edgeFlagFits(model, ctxShape, 'open') && <button className="mi" data-edge="open" disabled={readOnly} onClick={() => { toggleEdge(ctxShape.id, seg, 'open'); setMenu(null); }}><span className="ck">{f.open ? '✓' : ''}</span><span className="lb">Open edge (no wall)</span></button>}
                       <button className="mi" data-edge="gap" disabled={readOnly} onClick={() => { toggleEdge(ctxShape.id, seg, 'gap'); setMenu(null); }}><span className="ck">{f.gap ? '✓' : ''}</span><span className="lb">Shadow gap here</span></button>
+                      <BulkheadHere model={model} me={me.username} shape={ctxShape} seg={seg} off={readOnly} onCommit={commit} onClose={() => setMenu(null)} />
                     </>
                   );
                 })()}
@@ -3093,9 +3078,9 @@ export function TakeoffView(props: {
               <>
                 <div className="mh">Sheet</div>
                 <button className="mi" onClick={() => { setFitToken((x) => ({ n: (x?.n ?? 0) + 1, pk })); setMenu(null); }}><span className="ck" /><span className="lb">Fit the sheet</span><span className="kb">Home</span></button>
-                <button className="mi" disabled={readOnly} onClick={() => { setTool('scale'); setMenu(null); }}><span className="ck" /><span className="lb">Set the scale…</span><span className="kb">S</span></button>
+                <button className="mi" disabled={readOnly} onClick={() => { pickTool('scale'); setMenu(null); }}><span className="ck" /><span className="lb">Set the scale…</span><span className="kb">S</span></button>
                 {pageInfo?.sc && <button className="mi" disabled={readOnly} onClick={() => { setMenu(null); askClearScale(); }}><span className="ck" /><span className="lb">Clear scale {scaleLabel}</span></button>}
-                <button className="mi" disabled={readOnly} onClick={() => { setDialog({ k: 'note', on: activeId ?? '', at: menu.p }); setMenu(null); }}><span className="ck" /><span className="lb">Add a note here…</span></button>
+                <button className="mi" disabled={readOnly} onClick={() => { setDialog({ k: 'note', on: activeHere(), at: menu.p }); setMenu(null); }}><span className="ck" /><span className="lb">Add a note here…</span></button>
                 <button className="mi" disabled={readOnly} onClick={() => { setDialog({ k: 'auto' }); setMenu(null); }}><span className="ck"><TIcon k="auto" size={13} /></span><span className="lb">Count by tag on this sheet…</span><span className="kb">T</span></button>
                 {pageRegions.filter((r) => menu.p[0] >= r.r.x0 && menu.p[0] <= r.r.x1 && menu.p[1] >= r.r.y0 && menu.p[1] <= r.r.y1).map((r) => (
                   <button key={r.id} className="mi danger" disabled={readOnly} onClick={() => { commit([[r.id, 'del', true]], 'Removed viewport scale'); setMenu(null); }}><span className="ck" /><span className="lb">Remove viewport scale {r.scl}</span></button>
@@ -3109,12 +3094,14 @@ export function TakeoffView(props: {
 
       {finOpen && (
         <FinishesSummary
+          {...filterProps}
           model={model}
           projectId={session.meta.id}
           projectName={model.name || session.meta.name}
           readOnly={readOnly}
           onClose={() => setFinOpen(false)}
-          onCommit={(ops, label) => commit(ops, label)}
+          onCommit={save}
+          noLink={noLink}
           toast={toast}
           me={{ username: me.username, name: me.name }}
           onGoTo={(id) => { setRight('items'); pickRows(new Set([id])); }}
@@ -3150,7 +3137,7 @@ export function TakeoffView(props: {
             const b = dialog.box;
             const ops: Op[] = [[id, 'dwg', cur.dwg], [id, 'pg', cur.pg], [id, 'r', JSON.stringify([b.x0, b.y0, b.x1, b.y1].map((v) => Math.round(v * 10) / 10))], [id, 'sc', sc], [id, 'scl', label]];
             if (y) { ops.push([id, 'scy', y.sc], [id, 'scyl', y.label]); if (!readOnly && !session.readOnly) session.needFormat(FORMAT_XY_SCALES); }
-            commit(ops, 'Viewport scale');
+            if (!commit(ops, 'Viewport scale')) return;
             setDialog(null);
             toolDone();
             toast(`Viewport set to ${scaleText(sc, label, y?.sc, y?.label)}. Shapes that start inside it use this scale.`);
@@ -3167,9 +3154,9 @@ export function TakeoffView(props: {
             const shapes = model.shapes.filter((s) => dialog.ids.includes(s.id));
             const ops: Op[] = [];
             for (const t of targets) ops.push(...copyWithRoomsOps(model, shapes, { ...t, rv: model.dwgById.get(t.dwg)?.hash }, me.username, 0, 0).ops);
-            commit(ops, `Copied to ${targets.length} sheets`);
+            if (!commit(ops, `Copied to ${targets.length} sheets`)) return;
             setDialog(null);
-            toast(`Copied ${shapes.length} shape${shapes.length > 1 ? 's' : ''} to ${targets.length} sheet${targets.length > 1 ? 's' : ''}, same position. Check each sheet: walls that moved need their nodes adjusted.`);
+            toast(`Copied ${shapes.length} shape${shapes.length > 1 ? 's' : ''} to ${targets.length} sheet${targets.length > 1 ? 's' : ''}, same position. Check each sheet: walls that moved need their nodes adjusted.${notCopied(model, shapes)}`);
           }}
         />
       )}
@@ -3178,7 +3165,7 @@ export function TakeoffView(props: {
           count={dialog.ids.length}
           current={model.shapes.find((s) => s.id === dialog.ids[0])?.m ?? 1}
           onClose={() => setDialog(null)}
-          onSave={(m) => { commit(dialog.ids.map((id) => [id, 'm', m === 1 ? null : m] as Op), 'Repeat ×' + m); setDialog(null); }}
+          onSave={(m) => { const r = repeatOps(model, dialog.ids, m, canEditShape); if (commit(r.ops, 'Repeat ×' + m) && r.said) toast(r.said); setDialog(null); }}
         />
       )}
       {dialog?.k === 'moveto' && (
@@ -3190,7 +3177,8 @@ export function TakeoffView(props: {
             // (v0.16 a room's outline goes to another room only, and only areas become a room's outline)
             const why = roomMoveRefusal(dialog.ids, ti);
             if (why) return toast(why, { color: '#b45309' });
-            commit(dialog.ids.map((id) => [id, 'ti', ti] as Op), 'Moved to another take-off'); setDialog(null); setSelected(new Set(dialog.ids));
+            if (!commit(dialog.ids.map((id) => [id, 'ti', ti] as Op), 'Moved to another take-off')) return;
+            setDialog(null); setSelected(new Set(dialog.ids));
           }}
           onNew={(name) => {
             const src = model.shapes.find((s) => dialog.ids.includes(s.id));
@@ -3200,10 +3188,10 @@ export function TakeoffView(props: {
             const r = from.kind === 'room' ? newRoomOps(model, me.username, { name, par: from.par }) : newItemOps(model, me.username, from.kind, undefined, from.par);
             const ops: Op[] = [...r.ops.map((o) => (o[1] === 'name' ? ([o[0], 'name', name] as Op) : o))];
             // same measuring settings as the take-off it came from
-            for (const f of ['h', 'd', 'x', 'waste', 'dmin', 'lb', 'ld', 'lw', 'st', 'sw'] as const) if (from[f] !== null && from[f] !== undefined && !(f === 'x' && from.x === 1) && !(f === 'waste' && !from.waste)) ops.push([r.id, f, from[f] as number]);
-            for (const f of ['bt', 'fill', 'lab'] as const) if (from[f]) ops.push([r.id, f, from[f]]);
+            for (const f of ['h', 'ah', 'd', 'x', 'waste', 'dmin', 'lb', 'ld', 'lw', 'st', 'sw'] as const) if (from[f] !== null && from[f] !== undefined && !(f === 'x' && from.x === 1) && !(f === 'waste' && !from.waste)) ops.push([r.id, f, from[f] as number]);
+            for (const f of ['aq', 'bt', 'fill', 'lab'] as const) if (from[f]) ops.push([r.id, f, from[f]]);
             ops.push(...dialog.ids.map((id) => [id, 'ti', r.id] as Op));
-            commit(ops, 'New take-off from part of another');
+            if (!commit(ops, 'New take-off from part of another')) return;
             setDialog(null);
             setSelected(new Set(dialog.ids));
           }}
@@ -3216,8 +3204,8 @@ export function TakeoffView(props: {
           pinned={!!dialog.at}
           onClose={() => { setDialog(null); toolDone(); }}
           onSave={(text, to, on) => {
-            const r = noteOps({ on, text, to, by: me.username, byName: me.name, dwg: dialog.at && cur ? cur.dwg : null, pg: dialog.at && cur ? cur.pg : null, x: dialog.at?.[0] ?? null, y: dialog.at?.[1] ?? null });
-            commit(r.ops, 'Note');
+            const r = noteOps({ on, text, to, by: me.username, byName: me.name, dwg: (dialog.at && dialog.dwg) || null, pg: dialog.at ? dialog.pg ?? null : null, x: dialog.at?.[0] ?? null, y: dialog.at?.[1] ?? null });
+            if (!commit(r.ops, 'Note')) return;
             setDialog(null);
             toolDone();
             toast(to === 'est' ? 'Note saved — the administrator sees it in Notes.' : 'Note saved (only you see it).');
@@ -3234,7 +3222,7 @@ export function TakeoffView(props: {
           unc={(p) => toUnc(p, uncMap)}
           onClose={() => setDialog(null)}
           onCommit={(ops, label, summary) => {
-            if (ops.length) commit(ops, label);
+            if (!save(ops, label)) return;
             setDialog(null);
             toast(`Brought in ${summary}. Nothing was copied or changed on the server.`);
           }}
@@ -3245,10 +3233,11 @@ export function TakeoffView(props: {
           model={model}
           readOnly={readOnly}
           projectName={model.name || session.meta.name}
+          toast={toast}
           onClose={() => setDialog(null)}
           focus={dialog.focus}
           onOpen={(id) => { openSheet(id, 0); setDialog(null); }}
-          onCommit={(ops, label) => commit(ops, label)}
+          onCommit={save}
         />
       )}
       {dialog?.k === 'dup' && model.itemById.get(dialog.ti) && (
@@ -3261,15 +3250,15 @@ export function TakeoffView(props: {
         />
       )}
       {dialog?.k === 'doors' && (
-        <DoorScheduleDialog model={model} readOnly={readOnly} onCommit={(ops, label) => commit(ops, label)} onLink={(id) => setDialog({ k: 'linkdoor', id })} onClose={() => setDialog(null)} toast={toast} onTab={openSched} />
+        <DoorScheduleDialog model={model} readOnly={readOnly} noLink={noLink} onCommit={save} onLink={(id) => setDialog({ k: 'linkdoor', id })} onClose={() => setDialog(null)} toast={toast} onTab={openSched} />
       )}
-      {dialog?.k === 'beams' && <BeamTypesDialog key={dialog.cat ?? 'beam'} model={model} readOnly={readOnly} onCommit={(ops, label) => commit(ops, label)} onClose={() => setDialog(null)} toast={toast} cat={dialog.cat ?? 'beam'} onTab={openSched}
+      {dialog?.k === 'beams' && <BeamTypesDialog key={dialog.cat ?? 'beam'} model={model} readOnly={readOnly} onCommit={save} onClose={() => setDialog(null)} toast={toast} cat={dialog.cat ?? 'beam'} onTab={openSched}
         onAutoTag={cur && ready && dialog.cat !== 'stair' && (dialog.cat === 'col' || dialog.cat === 'swall' || dialog.cat === 'ftg' || shownShapes.some((s) => markable(s, dialog.cat ?? 'beam'))) ? () => { void (dialog.cat === 'col' || dialog.cat === 'swall' || dialog.cat === 'ftg' ? colMarks(dialog.cat === 'swall' ? 'sw' : dialog.cat === 'ftg' ? 'ftg' : 'col') : beamMarks(dialog.cat === 'wall' ? 'wall' : dialog.cat === 'rwall' ? 'rwall' : 'beam')); } : null} />}
       {dialog?.k === 'linkdoor' && doorItem(model, dialog.id) && (
-        <LinkDialog model={model} item={doorItem(model, dialog.id)!} readOnly={readOnly} onClose={() => setDialog({ k: 'doors' })} onCommit={(ops, label) => commit(ops, label)} toast={toast} />
+        <LinkDialog model={model} item={doorItem(model, dialog.id)!} readOnly={readOnly} onClose={() => setDialog({ k: 'doors' })} onCommit={save} toast={toast} />
       )}
       {dialog?.k === 'auto' && (
-        <AutoCountDialog target={active?.kind === 'count' && !active.dc ? active.name : null} isDoor={doorMode ? (t) => model.doors.some((d) => doorTagKey(d.tag) === doorTagKey(t)) : undefined} find={findOnSheet} onClose={() => setDialog(null)} onShow={showAuto} />
+        <AutoCountDialog key={pk} target={active?.kind === 'count' && !active.dc ? active.name : null} isDoor={doorMode ? (t) => model.doors.some((d) => doorTagKey(d.tag) === doorTagKey(t)) : undefined} find={async (q, mode) => (await findOnSheet(q, mode)) ?? []} onClose={() => setDialog(null)} onShow={showAuto} />
       )}
       {opick && (
         <OpeningPicker
@@ -3288,15 +3277,17 @@ export function TakeoffView(props: {
         const q = deleteQuestion(model, dialog.ids);
         return <DeleteDialog title={q.title} detail={q.detail} onClose={() => setDialog(null)} onDelete={() => { const ids = dialog.ids; setDialog(null); doDelete(ids); }} />;
       })()}
+      {dialog?.k === 'delsheet' && model.dwgById.has(dialog.dwg) && <DeleteDialog {...removeSheetQuestion(model, dialog.dwg)} onClose={() => setDialog(null)} onDelete={() => { const id = dialog.dwg; setDialog(null); removeSheet(id); }} />}
       {dialog?.k === 'linkmany' && (() => {
         const items = dialog.ids.map((id) => model.itemById.get(id)!).filter(Boolean);
-        return items.length ? <MultiLinkDialog key={dialog.ids.join() + (dialog.measure ?? '')} model={model} items={items} readOnly={readOnly} onClose={() => setDialog(null)} onCommit={(ops, label) => commit(ops, label)} toast={toast} measure={dialog.measure} /> : null;
+        return items.length ? <MultiLinkDialog key={dialog.ids.join() + (dialog.measure ?? '')} model={model} items={items} readOnly={readOnly} onClose={() => setDialog(null)} onCommit={save} toast={toast} measure={dialog.measure} /> : null;
       })()}
       {sqOpen && cur && curDrawing && !offView && (
         <SheetQtyTable
           model={model}
           dwg={cur.dwg}
           pg={cur.pg}
+          flt={flt}
           hiddenItems={hiddenItems}
           ownerHidden={ownerHidden}
           selItems={selItems}
@@ -3333,7 +3324,7 @@ export function TakeoffView(props: {
           item={model.itemById.get(dialog.ti)!}
           readOnly={readOnly}
           onClose={() => setDialog(null)}
-          onCommit={(ops, label) => commit(ops, label)}
+          onCommit={save}
           toast={toast}
           by={{ username: me.username, name: me.name }}
           projectId={session.meta.id}

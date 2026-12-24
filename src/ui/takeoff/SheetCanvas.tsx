@@ -30,7 +30,15 @@ import { anyMenuOpen } from './menus';
 import { qsAny } from '../popout';
 import type { PdfEngine, PageSize, Snapped } from './pdfengine';
 import type { Note, Region, Shape, TItem } from '../../engine/qto/model';
-import { bulgeThrough, centroid, dist, flatten, polyLength, scaleText, segDist, segMid, type Box, type Pt } from '../../engine/qto/geometry';
+import { rectMove, rectRing } from '../../engine/qto/rectedit';
+import { alignMat, antPhase, applyMat, bitmapLost, circleOf, fsz, hatch, hatches, hexA, invMat, label, paintStat, parseTypedLength, rectOf, segDistTo, slideOnEdge, smallLabel, turnVec, typedLabel, withNode, type Mat6 } from './canvasDraw';
+import { drawGhostHover, drawGhosts, ghostCorner, ghostNames, ghostUnder, type GhostView } from './canvasGhosts';
+import { drawCoverage, drawSpot, filterView, spotUnder, type CanvasFilter, type CoverSpot } from './canvasCoverage';
+import { dot, drawName, insidePoint, LINE_STEP, nameKeeper, type NameAt, type NameIn } from './canvasLabels';
+import { hintFor, MoreKeys, NO_SCALE } from './canvasHints';
+import { askLatest } from './canvasSnap';
+import type { Ghost } from '../../engine/qto/crosssheet';
+import { bulgeThrough, dist, flatten, polyLength, scaleText, segDist, segMid, type Box, type Pt } from '../../engine/qto/geometry';
 import { hitShape } from '../../engine/qto/model';
 import { bandHalf, bandOutline, boxPicks, endNodeForLength, isEndNode, nearestEdge, nodeOnEdge, orthoHV, perpSnap, segsOf, type BandRun, type Seg } from '../../engine/qto/drawaids';
 import { fixed, qtoFmt, useQtoFmt } from './numfmt';
@@ -40,6 +48,7 @@ import { edgeAt, insideNormal, insideSign, nearestOutline, projectOnOutline } fr
 import { pointInPoly } from '../../engine/qto/geometry';
 import { edgeFlags } from '../../engine/qto/rooms';
 
+export { alignMat, applyMat, invMat, parseTypedLength, slideOnEdge, typedLabel, type Mat6 };
 export type Tool = 'select' | 'area' | 'rect' | 'circle' | 'line' | 'count' | 'hole' | 'measure' | 'scale' | 'region' | 'note';
 
 export interface OpeningMark {
@@ -55,24 +64,9 @@ export interface OpeningMark {
   ea?: Pt;
   eb?: Pt;
 }
-/** v0.16.4 where a door / an opening dragged to p goes: its centre on its own edge, wholly on it */
-export function slideOnEdge(o: Pick<OpeningMark, 'a' | 'b' | 'ea' | 'eb'>, p: Pt): Pt | null {
-  if (!o.ea || !o.eb) return null;
-  const dx = o.eb[0] - o.ea[0], dy = o.eb[1] - o.ea[1];
-  const L2 = dx * dx + dy * dy;
-  if (L2 <= 1e-12) return null;
-  const L = Math.sqrt(L2);
-  const half = Math.min(0.5, Math.hypot(o.b[0] - o.a[0], o.b[1] - o.a[1]) / 2 / L);
-  let t = ((p[0] - o.ea[0]) * dx + (p[1] - o.ea[1]) * dy) / L2;
-  t = Math.max(half, Math.min(1 - half, t));
-  return [o.ea[0] + dx * t, o.ea[1] + dy * t];
-}
-
-/** v0.16: what the app can ask of the drawing */
-export interface SheetApi {
-  /** before another tool / take-off is picked: a complete shape being drawn is kept (true: one was being drawn) */
-  keepShape: () => boolean;
-}
+/** v0.16: what the app can ask of the drawing. keepShape: before another tool / take-off is picked, a complete shape being drawn is
+ *  kept (true: one was being drawn). at: the point of the sheet under a point of the window */
+export interface SheetApi { keepShape: () => boolean; at: (clientX: number, clientY: number) => Pt }
 
 export interface OtherCursor {
   w: string;
@@ -97,22 +91,6 @@ export interface OverSpec {
   /** v0.18.1 only this part of it (a box on its own page) */
   crop?: Box | null;
 }
-export type Mat6 = [number, number, number, number, number, number];
-export const invMat = (m: Mat6): Mat6 => {
-  const det = m[0] * m[3] - m[1] * m[2] || 1e-12;
-  return [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det];
-};
-export const applyMat = (m: Mat6, p: Pt): Pt => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]];
-/** the similarity (move, turn, scale - no skew) that takes a1 -> b1 and a2 -> b2; null when the points coincide */
-export function alignMat(a1: Pt, a2: Pt, b1: Pt, b2: Pt): Mat6 | null {
-  const ux = a2[0] - a1[0], uy = a2[1] - a1[1], vx = b2[0] - b1[0], vy = b2[1] - b1[1];
-  const n = ux * ux + uy * uy;
-  if (n < 1e-9 || vx * vx + vy * vy < 1e-9) return null;
-  // (complex division v / u)
-  const re = (vx * ux + vy * uy) / n, im = (vy * ux - vx * uy) / n;
-  return [re, im, -im, re, b1[0] - (re * a1[0] - im * a1[1]), b1[1] - (im * a1[0] + re * a1[1])];
-}
-
 export interface CompareSpec {
   key: string;
   preview: ImageBitmap | null;
@@ -204,7 +182,7 @@ export interface SheetCanvasProps {
   hiItems?: Set<string> | null;
   /** auto-count: marks found, waiting to be kept (click one to leave it out / take it back) */
   /** (v0.16.6 `to`: a beam mark's segment - a line drawn to its middle, the segment shown) */
-  proposals?: { p: Pt; on: boolean; label: string; to?: Pt; seg?: [Pt, Pt]; color?: string }[] | null;
+  proposals?: { p: Pt; on: boolean; label: string; to?: Pt; seg?: [Pt, Pt]; color?: string; quiet?: boolean }[] | null; // (quiet: a mark only, no words under the pointer)
   onProposal?: (i: number) => void;
   /** how the shape is drawn (polygon / rectangle / circle), shown first in the bar under the drawing */
   modeStrip?: ReactNode;
@@ -215,6 +193,8 @@ export interface SheetCanvasProps {
   onSelect: (ids: string[], additive: boolean) => void;
   onMove: (ids: string[], dx: number, dy: number, copy: boolean) => void;
   onVertex: (shapeId: string, ring: number, idx: number, p: Pt) => void;
+  /** v0.24 a corner of a rectangle dragged: the others follow (rectOps in rectedit.ts). Absent: that corner alone, as before */
+  onRect?: (shapeId: string, ring: number, idx: number, p: Pt) => void;
   onVertexInsert: (shapeId: string, ring: number, after: number, p: Pt) => void;
   onVertexDelete: (shapeId: string, ring: number, idx: number) => void;
   onCalibrate: (a: Pt, b: Pt) => void;
@@ -268,6 +248,24 @@ export interface SheetCanvasProps {
   stepBar?: { text: string; onDone: () => void; onCancel: () => void } | null;
   /** v0.16.4 a door / an opening dragged along its edge (by its mark or its tag): its new centre */
   onOpeningMove?: (id: string, p: Pt) => void;
+  // ---- v0.24 (docs/r024/S-PROPS.md)
+  /** "Show on drawing": only what passes is drawn, picked, boxed and snapped to; what What ticks is painted, rooms without it hatched */
+  filter?: CanvasFilter | null;
+  /** rooms whose outline is on another sheet, dashed here (ghostsOn - a new array only when it changed); names from `items` */
+  ghosts?: readonly Ghost[] | null;
+  /** the room being worked on: its ghost stands out */
+  ghostPick?: string | null; hintText?: string; ghostSnap?: boolean; // (hintText: instead of the tool's own hint. ghostSnap false: their corners do not snap)
+  /** a click picks a room, whatever the tool: `text` on the bar. Select tool: a click on a ghost with no take-off over it picks it without being asked */
+  ghostAsk?: { text: string } | null;
+  ghostFirst?: boolean; // (the Room tool with no room in use: a click on a ghost picks that room, elsewhere it draws)
+  keyFirst?: (e: KeyboardEvent) => boolean; // (asked before the drawing's own keys; true: it was for the one asked)
+  /** the ghost clicked; null: Esc while asked */
+  onGhost?: (g: Ghost | null) => void;
+  /** right-click on a ghost with no take-off over it (absent: the sheet's own menu, as before) */
+  onGhostMenu?: (g: Ghost, clientX: number, clientY: number, p: Pt) => void;
+  /** drag a box, whatever the tool (also view only): `text` on the bar; answered once by onBox, null: Esc */
+  boxAsk?: { text: string } | null;
+  onBox?: (b: Box | null) => void;
   /** v0.16.4 a sheet in a window not worked in: seen live (zoom / pan), a click makes it the one worked on */
   passive?: boolean;
   onActivate?: () => void;
@@ -282,10 +280,12 @@ type Drag =
   | { k: 'pan'; sx: number; sy: number; ox: number; oy: number; moved: boolean; button: number }
   | { k: 'box'; a: Pt; b: Pt; additive: boolean }
   | { k: 'move'; a: Pt; b: Pt; ids: string[]; copy: boolean; skip?: Set<string>; why?: string }
-  | { k: 'vertex'; id: string; ring: number; idx: number; p: Pt; insert: boolean; sx: number; sy: number; moved: boolean }
+  // (sq: a corner of a rectangle, the others follow - unless Alt is held: free; alt: held when it was grabbed - a click deletes the node)
+  | { k: 'vertex'; id: string; ring: number; idx: number; p: Pt; insert: boolean; sx: number; sy: number; moved: boolean; sq?: boolean; free?: boolean; alt?: boolean }
   | { k: 'bend'; id: string; seg: number; p: Pt; sx: number; sy: number; moved: boolean }
   | { k: 'opening'; id: string; p: Pt; at: Pt | null; sx: number; sy: number; moved: boolean }
-  | { k: 'region'; a: Pt; b: Pt }
+  // (ask: a box asked for by boxAsk)
+  | { k: 'region'; a: Pt; b: Pt; ask?: boolean }
   // (v0.18.1 an image picked on the sheet: moved by its body, resized by a corner - its proportions kept)
   | { k: 'image'; id: string; h: 'move' | 'nw' | 'ne' | 'sw' | 'se'; a: Pt; box0: Box; box: Box; moved: boolean };
 
@@ -296,39 +296,6 @@ const DRAW_TOOLS: Tool[] = ['area', 'rect', 'circle', 'line', 'hole', 'measure',
 /** tools whose segments can be arcs */
 const ARC_TOOLS: Tool[] = ['area', 'line', 'hole', 'measure'];
 const SNAP_LABEL: Record<string, string> = { end: 'End point', mid: 'Middle', on: 'On line', own: 'Node' };
-
-/** "4.2" -> 4.2 m, "4200mm" -> 4.2 m, "420cm" -> 4.2 m */
-/**
- * A length typed while drawing, in metres. "4.2" / "4.2m" = 4.2 m, "4200mm" = 4.2 m,
- * "420cm" = 4.2 m. A whole number of 100 or more with no unit is read as millimetres
- * (that is how most drawings here are dimensioned): "4200" = 4.2 m.
- */
-export function parseTypedLength(s: string): number | null {
-  const t = s.trim().toLowerCase().replace(',', '.');
-  const m = t.match(/^(\d+(?:\.\d*)?|\.\d+)\s*(mm|cm|m)?$/);
-  if (!m) return null;
-  const n = Number(m[1]);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  if (m[2] === 'mm') return n / 1000;
-  if (m[2] === 'cm') return n / 100;
-  if (!m[2] && !m[1].includes('.') && n >= 100) return n / 1000;
-  return n;
-}
-
-/**
- * What the typed text will be taken as, for the tooltip: "4200" -> "4.200 m (4,200 mm)". Never
- * rounded away: "4212.5" shows 4.2125 m even with 3 decimals set.
- */
-export function typedLabel(s: string): string {
-  const L = parseTypedLength(s);
-  if (L === null) return s;
-  const f = qtoFmt();
-  let d = f.dm;
-  while (d < 6 && Number(L.toFixed(d)) !== Number(L.toPrecision(12))) d++;
-  let dm = f.dmm;
-  while (dm < 3 && Number((L * 1000).toFixed(dm)) !== Number((L * 1000).toPrecision(12))) dm++;
-  return `${fixed(L, d)} m (${fixed(L * 1000, dm)} mm)`;
-}
 
 export function SheetCanvas(p: SheetCanvasProps) {
   const wrap = useRef<HTMLDivElement>(null);
@@ -360,12 +327,13 @@ export function SheetCanvas(p: SheetCanvasProps) {
   useEffect(() => watchDrawing(() => (['measure', 'scale', 'viewport'].includes(props.current.tool) ? 0 : pts.current.length)), []);
   /** bulge of each segment drawn so far (bul[i]: pts[i] -> pts[i+1]) */
   const bul = useRef<number[]>([]);
-  const redoPts = useRef<{ p: Pt; b: number }[]>([]);
+  /** nodes taken back (Ctrl+Y); the first node's also says what it went on from (resume, tail) */
+  const redoPts = useRef<{ p: Pt; b: number; resume?: string | null; tail?: typeof tail.current }[]>([]);
   const resumeId = useRef<string | null>(null);
   /** v0.17 continuing from a node: the rest after the new nodes (kept), the shape's tags, the nodes it had before them;
    *  rev: from a line's first node (drawn backwards, turned round when kept) */
   const tail = useRef<{ pts: Pt[]; bul: number[]; base: number; rev: boolean; sg: (string | null)[]; at: number; closed: boolean } | null>(null);
-  const cancelled = useRef<{ pts: Pt[]; bul: number[]; tool: Tool; resume: string | null; t: number } | null>(null);
+  const cancelled = useRef<{ pts: Pt[]; bul: number[]; tool: Tool; resume: string | null; t: number; sheet: string } | null>(null);
   /** next segments as arcs */
   const arcMode = useRef(false);
   /** arc: its end is chosen, waiting for a point it passes through */
@@ -377,6 +345,17 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const hover = useRef<Pt | null>(null);
   const hoverScreen = useRef<Pt | null>(null);
   const hoverShape = useRef<string | null>(null);
+  const hoverGhost = useRef<Ghost | null>(null);
+  const hoverSpot = useRef<CoverSpot | null>(null);
+  const fv = () => filterView(props.current.filter);
+  /** the doors and openings drawn */
+  const marks = () => { const v = fv(), l = props.current.openings ?? []; return v ? l.filter((o) => v.markShown(o.id)) : l; };
+  /** a box or a room is asked for: the tool waits */
+  const asking = () => (props.current.boxAsk ? 'box' : props.current.ghostAsk && props.current.ghosts ? 'room' : null);
+  const ghostView = (w: number, h: number): GhostView => ({
+    mat: pageMat(), s: view.current.s, pick: props.current.ghostPick, name: (id) => props.current.items.get(id)?.name ?? '',
+    onScreen: (b) => { const q = boxOnScreen(b); return q.x1 >= 0 && q.x0 <= w && q.y1 >= 0 && q.y0 <= h; },
+  });
   const snapHit = useRef<(Snapped & { own?: boolean }) | null>(null);
   const drag = useRef<Drag | null>(null);
   const spaceDown = useRef(false);
@@ -385,7 +364,6 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const props = useRef(p);
   props.current = p;
   const [cursor, setCursor] = useState('default');
-  const snapBusy = useRef(false);
   /** v0.18.1 the drawing's lines near the pointer at the last snap look-up (for the ⊥ snap) */
   const nearSegs = useRef<Seg[]>([]);
   /** v0.18.1 the image picked on the sheet (one of yours): its corners resize it, dragging it moves it */
@@ -436,15 +414,18 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const nf = useQtoFmt();
   useEffect(() => { redraw(); live(); }, [nf]);
 
+  const sheetKey = () => props.current.dkey + '#' + props.current.pg;
+  /** a shape thrown away can come back: same tool, same sheet, within 15 s (as long as "Bring back" is offered) */
+  const canBring = () => { const c = cancelled.current; return !!c && c.tool === props.current.tool && c.sheet === sheetKey() && Date.now() - c.t < 15000; };
   const syncBar = (msg: string | null = null) => {
-    const c = cancelled.current;
     setBar({
       n: pts.current.length,
       mode: props.current.tool,
       msg,
       // (only while it can be brought back: with the tool it was drawn with, within the 15 s - it stayed after a
       // tool change and for ever, then did nothing - 0.23.2, DeepSeek #39, #42)
-      canRestore: !!c && c.tool === props.current.tool && Date.now() - c.t < 15000 && !pts.current.length,
+      // (v0.24 B8-1: and on the sheet it was drawn on)
+      canRestore: canBring() && !pts.current.length,
       resume: !!resumeId.current,
       typed: typed.current,
       arc: arcMode.current,
@@ -489,6 +470,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const m = pageMat();
     return [m[0] * q[0] + m[2] * q[1] + m[4], m[1] * q[0] + m[3] * q[1] + m[5]];
   };
+  /** a point of a shape being dragged by `off` */
+  const movedTo = (q: Pt, off: Pt): Pt => toScreen([q[0] + off[0], q[1] + off[1]]);
   /** a box of the page on screen (its corners in order whatever the turn) */
   const boxOnScreen = (b: Box): { x0: number; y0: number; x1: number; y1: number } => {
     const v = view.current;
@@ -556,7 +539,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const dpr = bufDpr.current;
     const v = view.current;
     const s = v.s * dpr;
-    if (s <= pr.previewScale * 1.08) {
+    if (s <= pr.previewScale * 1.08 && !prevLost.current) {
       if (detail.current) { detail.current.bmp.close(); detail.current = null; }
       if (detail2.current) { detail2.current.bmp.close(); detail2.current = null; }
       redraw();
@@ -766,12 +749,14 @@ export function SheetCanvas(p: SheetCanvasProps) {
       x.fillRect(0, 0, W, H);
       x.setTransform(dpr, 0, 0, dpr, 0, 0);
       x.imageSmoothingQuality = 'high';
+      x.save(); // (its crop is for this frame only - B1-1)
       x.transform(...pageMat());
       x.transform(...ov.m);
       if (ov.crop) { x.beginPath(); x.rect(ov.crop.x0, ov.crop.y0, ov.crop.x1 - ov.crop.x0, ov.crop.y1 - ov.crop.y0); x.clip(); }
       if (ov.preview) x.drawImage(ov.preview, 0, 0, ov.page.w, ov.page.h);
       const d = detailO.current;
       if (d && !lp) x.drawImage(d.bmp, d.x0, d.y0, d.bmp.width / d.s, d.bmp.height / d.s);
+      x.restore();
       x.setTransform(1, 0, 0, 1, 0, 0);
       x.globalCompositeOperation = 'screen';
       x.fillStyle = ov.color;
@@ -798,6 +783,12 @@ export function SheetCanvas(p: SheetCanvasProps) {
       ctx.restore();
     }
 
+    // the filter's paint, and rooms of other sheets, dashed (their names last, over the take-offs)
+    const flt = fv();
+    if (flt) drawCoverage(ctx, flt, { ...ghostView(w, h), color: (id) => pr.items.get(id)?.color ?? '#127a72', fill: qtoFmt().fill });
+    if (pr.ghosts?.length) drawGhosts(ctx, pr.ghosts, ghostView(w, h));
+    const names = (placed.current = namesNow()), numbers: (() => void)[] = [];
+
     // shapes
     const dr0 = drag.current;
     const moving = dr0?.k === 'move' ? dr0 : null;
@@ -812,8 +803,10 @@ export function SheetCanvas(p: SheetCanvasProps) {
     for (const s of pr.shapes) {
       if (s.id === hid) continue; // being continued: drawn as the line in progress
       const it = pr.items.get(s.ti);
-      if (!it) continue;
+      if (!it || (flt && !flt.shown(s))) continue;
       const sel = pr.selected.has(s.id);
+      // (painted by the filter: an area's outline alone, a length only when it is picked or pointed at)
+      if (flt && s.k === 'line' && !sel && hoverShape.current !== s.id && flt.lineOf.has(s.ti)) continue;
       // wholly off screen and not being handled: nothing to draw (zoomed in on a sheet with thousands of
       // shapes, every one was painted on each move of the pointer). 300 px over the edge for its labels.
       if (!sel && hoverShape.current !== s.id && !(dr0 && 'id' in dr0 && dr0.id === s.id)) {
@@ -824,17 +817,14 @@ export function SheetCanvas(p: SheetCanvasProps) {
       const lwk = it.sw ?? F.lw;
       const labMode = it.lab || F.labels;
       // (v0.16 a room's additional floor / ceiling areas and its manual ceiling: hatched, over the room's fill)
-      const fillMode = it.fill || (it.rk === 'add' || it.rk === 'ceil' ? 'hatch' : 'solid');
+      const fillMode = flt?.areaOf.has(s.ti) ? 'none' : it.fill || (it.rk === 'add' || it.rk === 'ceil' ? 'hatch' : 'solid');
       const ga = (hiSet && !hiSet.has(s.ti) && !sel ? Math.max(0.12, 1 - F.dim) : 1) * (pr.viewOnly?.has(s.id) ? 0.5 : 1);
       const hov = hoverShape.current === s.id && !sel;
       const stale = pr.stale.has(s.id);
       const active = pr.active?.id === s.ti;
       const off = moving && sel && !moving.copy && !moving.skip?.has(s.id) ? [mdx, mdy] : [0, 0];
       const bd = dr0?.k === 'bend' && dr0.id === s.id ? dr0 : null;
-      const ringPts = (arr: Pt[], ri: number): Pt[] => {
-        if (vx && vx.id === s.id && vx.ring === ri) return vx.insert ? [...arr.slice(0, vx.idx + 1), vx.p, ...arr.slice(vx.idx + 1)] : arr.map((q, i) => (i === vx.idx ? vx.p : q));
-        return arr;
-      };
+      const ringPts = (arr: Pt[], ri: number): Pt[] => (vx && vx.id === s.id && vx.ring === ri ? withNode(arr, vx) : arr);
       const scr = (arr: Pt[]) => arr.map((q) => toScreen([q[0] + off[0], q[1] + off[1]]));
       // the outline: corners, and the bulge of each segment (arcs)
       const op = ringPts(s.pts, 0);
@@ -890,9 +880,10 @@ export function SheetCanvas(p: SheetCanvasProps) {
           const mid: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
           const e = 2 / v.s;
           const k = pointInPoly([mid[0] + nx * e, mid[1] + ny * e], rl.flat) ? 1 : -1;
-          const [ax, ay] = toScreen([a[0] + off[0], a[1] + off[1]]), [bx, by] = toScreen([b[0] + off[0], b[1] + off[1]]);
-          ctx.moveTo(ax + nx * k * inset, ay + ny * k * inset);
-          ctx.lineTo(bx + nx * k * inset, by + ny * k * inset);
+          const [ax, ay] = movedTo(a, off as Pt), [bx, by] = movedTo(b, off as Pt);
+          const [dx, dy] = turnVec(rot(), nx * k * inset, ny * k * inset);
+          ctx.moveTo(ax + dx, ay + dy);
+          ctx.lineTo(bx + dx, by + dy);
         }
         if (hov) { ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 3 + 3 * lwk; ctx.stroke(); }
         ctx.strokeStyle = it.color;
@@ -986,8 +977,9 @@ export function SheetCanvas(p: SheetCanvasProps) {
             if (!edgeFlags(flags[i]).gap) continue;
             const f = flatten([op[i], op[(i + 1) % n0]], [ob[i] || 0], false);
             for (let j = 0; j + 1 < f.length; j++) {
-              const nn = insideNormal(s, f[j], f[j + 1], k);
-              const a = toScreen([f[j][0] + off[0], f[j][1] + off[1]]), b = toScreen([f[j + 1][0] + off[0], f[j + 1][1] + off[1]]);
+              // (the way into the room, as the sheet is turned - B1-2)
+              const nn = turnVec(rot(), ...insideNormal(s, f[j], f[j + 1], k));
+              const a = movedTo(f[j], off as Pt), b = movedTo(f[j + 1], off as Pt);
               for (const d of [3.5, 6.5]) { ctx.moveTo(a[0] + nn[0] * d, a[1] + nn[1] * d); ctx.lineTo(b[0] + nn[0] * d, b[1] + nn[1] * d); }
             }
           }
@@ -998,11 +990,13 @@ export function SheetCanvas(p: SheetCanvasProps) {
       // (segments picked in the segment table: marching ants on top, see drawSel)
       ctx.setLineDash([]);
       // its numbers (a selected shape's: on top, over its marching ants - see drawSel)
-      if (!sel) drawShapeLabels(ctx, s, op, ob, outerFlat, off as Pt, false, hov, ga);
+      // (after all shapes, none under a shape drawn later; the one under the pointer last)
+      if (!sel) numbers[hov ? 'push' : 'unshift'](() => { ctx.save(); ctx.globalAlpha = ga; drawShapeLabels(ctx, s, op, ob, outerFlat, off as Pt, false, hov, ga); ctx.restore(); });
       ctx.restore();
     }
+    for (const f of numbers) f();
     // doors and openings on the walls: a gap across the wall, ticks at its sides, its tag
-    for (const o of pr.openings ?? []) {
+    for (const o of marks()) {
       const a = toScreen(o.a), b = toScreen(o.b);
       if (Math.max(a[0], b[0]) < -200 || Math.min(a[0], b[0]) > w + 200 || Math.max(a[1], b[1]) < -200 || Math.min(a[1], b[1]) > h + 200) continue;
       const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -1064,7 +1058,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
         ctx.strokeStyle = q.on ? '#157f54' : '#9aa5a3';
         ctx.stroke();
         if (!q.on) { ctx.beginPath(); ctx.moveTo(x - r * 0.6, y - r * 0.6); ctx.lineTo(x + r * 0.6, y + r * 0.6); ctx.moveTo(x + r * 0.6, y - r * 0.6); ctx.lineTo(x - r * 0.6, y + r * 0.6); ctx.stroke(); }
-        if (hoverScreen.current && dist(hoverScreen.current, [x, y]) < r + 3) label(ctx, `${q.label} · ${q.on ? 'click to leave out' : 'click to take back'} (${i + 1})`, x + r + 4, y + 4, q.on ? '#157f54' : '#555', 'left');
+        if (!q.quiet && hoverScreen.current && dist(hoverScreen.current, [x, y]) < r + 3) label(ctx, pr.onProposal ? `${q.label} · ${q.on ? 'click to leave out' : 'click to take back'} (${i + 1})` : q.label, x + r + 4, y + 4, q.on ? '#157f54' : '#555', 'left');
         ctx.restore();
       });
     }
@@ -1109,6 +1103,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       ctx.restore();
     }
 
+    for (const g of names.list) if (g.id[0] === '~') { const at = names.at.get(g.id), [x, y] = toScreen(at?.at ?? g.at); if (x > -200 && x < w + 200 && y > -20 && y < h + 20) drawName(ctx, g, at, x, y); }
     // a finished ruler measurement (not saved)
     const mz = measured.current;
     if (mz && mz.length >= 2) drawMeasure(ctx, mz, false);
@@ -1118,6 +1113,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const drawTop = (ctx: CanvasRenderingContext2D, w: number, h: number, lp: boolean) => {
     const pr = props.current;
     const v = view.current;
+    if (hoverSpot.current) drawSpot(ctx, hoverSpot.current, pageMat(), pr.items.get(hoverSpot.current.item)?.color ?? '#127a72');
+    if (hoverGhost.current && pr.ghosts) drawGhostHover(ctx, pr.ghosts, hoverGhost.current, ghostView(w, h));
     drawSel(ctx, w, h, lp);
     // v0.16.4 a door / an opening being dragged along its edge: where it goes
     const od = drag.current;
@@ -1247,7 +1244,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       const crossing = dr.k === 'box' && bx < ax;
       ctx.save();
       ctx.setLineDash(dr.k === 'region' || crossing ? [5, 4] : []);
-      ctx.strokeStyle = dr.k === 'region' ? '#7a4fc4' : crossing ? '#2b8a3e' : '#2f6fd1';
+      ctx.strokeStyle = dr.k === 'region' && dr.ask ? '#127a72' : dr.k === 'region' ? '#7a4fc4' : crossing ? '#2b8a3e' : '#2f6fd1';
       ctx.fillStyle = dr.k === 'region' ? 'rgba(122,79,196,0.08)' : crossing ? 'rgba(43,138,62,0.12)' : 'rgba(47,111,209,0.12)';
       ctx.lineWidth = 1.4;
       ctx.fillRect(ax, ay, bx - ax, by - ay);
@@ -1316,7 +1313,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     }
     // snap marker + what it snapped to
     const sh = snapHit.current;
-    const drawing = (tool !== 'select' || dr?.k === 'vertex') && !placing.current;
+    const drawing = (tool !== 'select' || dr?.k === 'vertex') && !placing.current && !asking();
     if (sh && hv && drawing) {
       const [x, y] = toScreen([sh.x, sh.y]);
       ctx.save();
@@ -1433,12 +1430,32 @@ export function SheetCanvas(p: SheetCanvasProps) {
     }
   };
 
+  /** the names and numbers that are always there, each at a place of its own (canvasLabels.ts) */
+  const keepNames = useRef(nameKeeper());
+  const placed = useRef<ReturnType<ReturnType<typeof nameKeeper>> | null>(null); // (as last drawn: looked up for every shape)
+  const namesNow = () => {
+    const pr = props.current, F = qtoFmt(), flt = fv(), [a, b, c, d] = pageMat();
+    return keepNames.current([pr.shapes, pr.items, pr.filter, pr.ghosts, F.labels], () => {
+      const l: NameIn[] = [];
+      for (const s of pr.shapes) {
+        const it = pr.items.get(s.ti);
+        if (!it || s.k === 'pt' || (flt && !flt.shown(s))) continue;
+        const room = it.kind === 'room' && s.k === 'poly', always = (it.lab || F.labels) === 'always', x = s.m !== 1 ? ' ×' + s.m : '';
+        if (!room && !always && !x) continue;
+        const text = room ? [it.name + x, ...(always ? [pr.labelFor(s)] : [])] : [((always ? pr.labelFor(s) : '') + x).trim()];
+        l.push({ id: s.id, ring: s.k === 'poly' ? s.flat : null, at: s.k === 'poly' ? insidePoint(s.flat) : s.flat[Math.floor((s.flat.length - 1) / 2)], texts: [text], color: it.color });
+      }
+      if (flt) l.push(...flt.names);
+      if (pr.ghosts) l.push(...ghostNames(pr.ghosts, (id) => pr.items.get(id)?.name ?? ''));
+      return l;
+    }, [a, b, c, d], fsz());
+  };
   /** a shape's numbers: segment tags, each segment's length (one length selected), its quantity */
   const drawShapeLabels = (ctx: CanvasRenderingContext2D, s: Shape, op: Pt[], ob: number[], outerFlat: Pt[], off: Pt, sel: boolean, hov: boolean, ga: number) => {
     const pr = props.current;
     const v = view.current;
-    const it = pr.items.get(s.ti);
-    if (!it) return;
+    const it = pr.items.get(s.ti), flt = fv();
+    if (!it || (flt && !flt.shown(s))) return; // (a hatched room picked: it is named already)
     const F = qtoFmt();
     const labMode = it.lab || F.labels;
     const stale = pr.stale.has(s.id);
@@ -1450,8 +1467,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
         if (!t?.text) continue;
         const a = toScreen(op[i]), c = toScreen(op[(i + 1) % n0]);
         if (Math.hypot(c[0] - a[0], c[1] - a[1]) < 34) continue;
-        const [mx, my] = toScreen(segMid(op[i], op[(i + 1) % n0], ob[i] || 0));
-        smallLabel(ctx, t.text, mx + off[0] * v.s, my + off[1] * v.s + 13 * fsz(), t.color || it.color);
+        const [mx, my] = movedTo(segMid(op[i], op[(i + 1) % n0], ob[i] || 0), off);
+        smallLabel(ctx, t.text, mx, my + 13 * fsz(), t.color || it.color);
       }
     }
     const alone = sel && s.k !== 'pt' && pr.selected.size === 1;
@@ -1462,22 +1479,24 @@ export function SheetCanvas(p: SheetCanvasProps) {
         if (Math.hypot(c[0] - a[0], c[1] - a[1]) < 60) continue;
         const sq = pr.measure([op[i], op[i + 1]], [ob[i] || 0], false);
         if (!sq) continue;
-        const [mx, my] = toScreen(segMid(op[i], op[i + 1], ob[i] || 0));
-        smallLabel(ctx, fm(sq.len) + ' m', mx + off[0] * v.s, my + off[1] * v.s - 14 * fsz(), it.color);
+        const [mx, my] = movedTo(segMid(op[i], op[i + 1], ob[i] || 0), off);
+        smallLabel(ctx, fm(sq.len) + ' m', mx, my - 14 * fsz(), it.color);
       }
     }
     // the shape's numbers: selected always; under the pointer unless "never"; all the time with "always"
     const showLab = sel || (hov && labMode !== 'never') || (labMode === 'always' && ga === 1);
     // v0.16 a room: its name always (screen-sized, like every label), its area under it as the numbers are
+    // (at the place found for it; edited just now: in its middle)
+    const kept: NameAt | undefined = op === s.pts && ob === s.b ? placed.current?.at.get(s.id) : undefined;
+    if (kept && kept.text < 0 && !sel && !hov) { const [x, y] = movedTo(kept.at, off); dot(ctx, x, y, it.color); return; }
     if (it.kind === 'room' && s.k === 'poly') {
-      const [lx, ly] = toScreen(((c) => [c[0] + off[0], c[1] + off[1]] as Pt)(centroid(outerFlat)));
+      const [lx, ly] = movedTo(kept?.at ?? insidePoint(outerFlat), off);
       label(ctx, it.name + (s.m !== 1 ? ' ×' + s.m : ''), lx, ly, it.color, 'center');
-      if (showLab) label(ctx, pr.labelFor(s) + (stale && (sel || hov) ? ' · measured on an earlier revision' : ''), lx, ly + 22 * fsz(), stale ? '#b45309' : it.color, 'center');
+      if (showLab) label(ctx, pr.labelFor(s) + (stale && (sel || hov) ? ' · measured on an earlier revision' : ''), lx, ly + LINE_STEP * fsz(), stale ? '#b45309' : it.color, 'center');
       return;
     }
     if ((showLab || s.m !== 1) && s.k !== 'pt') {
-      const c0 = s.k === 'poly' ? centroid(outerFlat) : outerFlat[Math.floor((outerFlat.length - 1) / 2)];
-      const [lx, ly0] = toScreen([c0[0] + off[0], c0[1] + off[1]]);
+      const [lx, ly0] = movedTo(kept?.at ?? (s.k === 'poly' ? insidePoint(outerFlat) : outerFlat[Math.floor((outerFlat.length - 1) / 2)]), off);
       // (a selected line's number sits on a node: just above it, clear of the grip)
       const ly = sel && s.k === 'line' ? ly0 - 17 * fsz() : ly0;
       const txt = (showLab ? pr.labelFor(s) : '') + (s.m !== 1 ? ' ×' + s.m : '') + (stale && (sel || hov) ? ' · measured on an earlier revision' : '');
@@ -1492,7 +1511,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const vx = d?.k === 'vertex' && d.id === s.id ? d : null;
     const bd = d?.k === 'bend' && d.id === s.id ? d : null;
     const off: Pt = d?.k === 'move' && !d.copy && props.current.selected.has(s.id) && !d.skip?.has(s.id) ? [d.b[0] - d.a[0], d.b[1] - d.a[1]] : [0, 0];
-    const ringPts = (arr: Pt[], ri: number): Pt[] => (vx && vx.ring === ri ? (vx.insert ? [...arr.slice(0, vx.idx + 1), vx.p, ...arr.slice(vx.idx + 1)] : arr.map((q, i) => (i === vx.idx ? vx.p : q))) : arr);
+    const ringPts = (arr: Pt[], ri: number): Pt[] => (vx && vx.ring === ri ? withNode(arr, vx) : arr);
     const op = ringPts(s.pts, 0);
     let ob = s.b;
     if (vx && vx.ring === 0 && vx.insert && s.b.length) ob = [...s.b.slice(0, vx.idx), 0, 0, ...s.b.slice(vx.idx + 1)];
@@ -1570,7 +1589,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       const segs = hs && hs.shape === s.id ? hs.segs : null;
       if (!sel && !segs) continue;
       if (s.id === resumeId.current) continue;
-      if (!sel && !pickable(s)) continue;
+      if (!sel && !canPick(s)) continue;
       const { x0, x1, y0, y1 } = boxOnScreen(s.box);
       const dragged = d && 'id' in d && d.id === s.id;
       if (!dragged && d?.k !== 'move' && (x1 < -20 || x0 > w + 20 || y1 < -20 || y0 > h + 20)) continue;
@@ -1594,7 +1613,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
         paths.push({ p: scr(flatten(op, ob, s.k === 'poly')), closed: s.k === 'poly' });
         for (const hh of holes) paths.push({ p: scr(hh), closed: true });
       }
-      if (!sel || pr.readOnly || pr.viewOnly?.has(s.id)) continue;
+      if (!sel || pr.readOnly || pr.viewOnly?.has(s.id) || !pickable(s)) continue;
       const rings = [op, ...holes];
       // one shape selected: a round dot in the middle of every edge (straight: drag to add a node; arc: reshape it)
       if (many === 1) {
@@ -1605,8 +1624,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
           for (let i = 0; i < (closed ? n : n - 1); i++) {
             const a = toScreen(r[i]), c = toScreen(r[(i + 1) % n]);
             if (Math.hypot(c[0] - a[0], c[1] - a[1]) < 26 && !b[i]) continue;
-            const [mx, my] = toScreen(segMid(r[i], r[(i + 1) % n], b[i] || 0));
-            dots.push({ x: mx + off[0] * v.s, y: my + off[1] * v.s, arc: !!b[i] });
+            const [mx, my] = movedTo(segMid(r[i], r[(i + 1) % n], b[i] || 0), off);
+            dots.push({ x: mx, y: my, arc: !!b[i] });
           }
         });
       }
@@ -1824,12 +1843,22 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const edgeUnder = (raw: Pt) => {
     const ep = props.current.edgePick;
     if (!ep) return null;
-    return edgeAt(props.current.shapes.filter((s) => ep.shapes.has(s.id) && pickable(s)), raw, 10 / view.current.s);
+    return edgeAt(props.current.shapes.filter((s) => ep.shapes.has(s.id) && canPick(s)), raw, 10 / view.current.s);
   };
 
   // ---------- v0.16 one place that says which shapes the pointer can pick ----------
   /** hidden shapes (a take-off switched off) are not picked, boxed, snapped to or edited */
-  const pickable = (s: Shape) => s.id !== resumeId.current && (!props.current.canPick || props.current.canPick(s));
+  const canPick = (s: Shape) => s.id !== resumeId.current && (!props.current.canPick || props.current.canPick(s));
+  /** (v0.24 nor what the filter leaves out) */
+  const pickable = (s: Shape) => { const v = fv(); return canPick(s) && (!v || v.shown(s)); };
+  /** (a room whose outline gives way to its paint, or is hatched: its corners still snap) */
+  const snaps = (s: Shape) => { const v = fv(); return canPick(s) && (!v || v.shown(s) || v.has(s.ti)); };
+  /** what a click on a painted area or a hatched room picks: its shapes on this sheet, else its room's */
+  const spotShapes = (c: CoverSpot): string[] => {
+    const of = (id?: string) => props.current.shapes.filter((s) => s.ti === id).map((s) => s.id);
+    const own = of(c.item);
+    return own.length ? own : of(props.current.items.get(c.item)?.rm);
+  };
   /** the top shape under the pointer (on a wall / beam band: anywhere on it) */
   const hitAt = (raw: Pt, tol: number): Shape | undefined => {
     const list = props.current.shapes;
@@ -1880,7 +1909,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const ortho = orthoNow();
     function* segs(): Generator<Seg> {
       for (const s of pr.shapes) {
-        if (s.k === 'pt' || !pickable(s)) continue;
+        if (s.k === 'pt' || !snaps(s)) continue;
         if (s.box.x0 - tol > raw[0] || s.box.x1 + tol < raw[0] || s.box.y0 - tol > raw[1] || s.box.y1 + tol < raw[1]) continue;
         yield* segsOf(s);
       }
@@ -1950,12 +1979,12 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const P = pg.chord ? [...pg.pts, pg.chord[1]] : pg.pts;
     const B = pg.chord ? [...pg.b, 0] : pg.b;
     let t = '';
-    if (tool === 'scale') t = P.length ? 'Click the other end of the dimension' : 'Click one end of a dimension you know';
-    else if (tool === 'count') t = counted.current ? `${counted.current} counted` : 'Click each one';
+    if (tool === 'scale') t = P.length ? 'Click the other end of the dimension' : '';
+    else if (tool === 'count') t = counted.current ? `${counted.current} counted` : '';
     else if (DRAW_TOOLS.includes(tool) && P.length) {
       // as the take-off will count it (piece by piece across viewports, an area at its middle's scale)
       const line = pr.closedAs === 'line';
-      const noScale = 'No scale here yet — the shape is kept, its quantity appears once the sheet has a scale';
+      const noScale = NO_SCALE;
       if (pr.scaleAt(P[0]) === null && P.length < 2) t = noScale;
       else if (tool === 'line' || tool === 'measure') {
         const ml = P.length > 1 ? pr.measure(P, B, false) : { len: 0, area: 0 };
@@ -2005,10 +2034,9 @@ export function SheetCanvas(p: SheetCanvasProps) {
     // its own neighbours was impossible before 0.15: the whole shape was left out); only the corner
     // being moved is not a target (and a new corner being added has none of its own yet)
     const dv = drag.current?.k === 'vertex' ? drag.current : null;
-    const cp = props.current.canPick;
     for (const s of props.current.shapes) {
       if (s.box.x0 - r > q[0] || s.box.x1 + r < q[0] || s.box.y0 - r > q[1] || s.box.y1 + r < q[1]) continue;
-      if (cp && !cp(s)) continue;
+      if (s.id !== resumeId.current && !snaps(s)) continue;
       const rings = [s.pts, ...s.holes];
       for (let ri = 0; ri < rings.length; ri++) {
         const v = rings[ri];
@@ -2019,6 +2047,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
         }
       }
     }
+    const gc = props.current.ghostSnap === false ? null : ghostCorner(props.current.ghosts, q, best);
+    if (gc) { best = gc.d; hit = gc.p; }
     // the first point of what is being drawn (to close a room)
     if (pts.current.length >= 3) {
       const d = dist(pts.current[0], q);
@@ -2033,13 +2063,21 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const own = ownSnap(raw, r * 0.8);
     if (own || !pr.snapOn || !pr.engine) {
       snapHit.current = own;
+      snapAsk.forget();
       if (!pr.snapOn || !pr.engine) nearSegs.current = [];
       return;
     }
-    if (snapBusy.current) return;
-    snapBusy.current = true;
-    pr.engine.snapNear(pr.dkey, pr.pg, raw[0], raw[1], r).then(({ hit: h, near }) => {
-      snapBusy.current = false;
+    snapAsk.want({ key: pr.dkey, pg: pr.pg, raw, r });
+  };
+  /** the drawing's lines near the pointer, by the engine: the spot where the pointer stopped is always answered */
+  const snapAsk = useRef(askLatest((q: { key: string; pg: number; raw: Pt; r: number }) => askSnap.current(q))).current;
+  const askSnap = useRef<(q: { key: string; pg: number; raw: Pt; r: number }) => Promise<void>>(null!);
+  askSnap.current = async ({ key, pg, raw, r }) => {
+    const pr = props.current;
+    // (asked for later, on: another sheet, the snap switched off, the tool put away, the pointer gone)
+    if (!pr.engine || !pr.snapOn || pr.dkey !== key || pr.pg !== pg || !hover.current || (pr.tool === 'select' && drag.current?.k !== 'vertex')) return;
+    await pr.engine.snapNear(key, pg, raw[0], raw[1], r).then(({ hit: h, near }) => {
+      if (props.current.dkey !== key || props.current.pg !== pg) return;
       const ns: Seg[] = [];
       for (let i = 0; i + 3 < near.length; i += 4) ns.push({ a: [near[i], near[i + 1]], b: [near[i + 2], near[i + 3]], bulge: 0 });
       nearSegs.current = ns;
@@ -2053,7 +2091,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       aim();
       live();
       redrawTop();
-    }).catch(() => { snapBusy.current = false; });
+    });
   };
 
   /** where a dragged node goes: a snap near the pointer; else ortho (F8 / Shift) squares the edge off against a neighbour */
@@ -2110,7 +2148,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const openingAt = (raw: Pt): string | null => {
     const tol = 7 / view.current.s;
     let best = tol, id: string | null = null;
-    for (const o of props.current.openings ?? []) {
+    for (const o of marks()) {
       const d = segDist(raw, o.a, o.b).d;
       if (d < best) { best = d; id = o.id; }
     }
@@ -2126,7 +2164,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     ctx.save();
     ctx.font = `600 ${10.5 * k}px Inter Variable, Segoe UI, sans-serif`;
     let id: string | null = null;
-    for (const o of props.current.openings ?? []) {
+    for (const o of marks()) {
       if (!o.label) continue;
       const [mx, my] = toScreen([(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2]);
       const ly = my - 15 * k, hw = (ctx.measureText(o.label).width + 8 * k) / 2;
@@ -2149,7 +2187,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const m = hoverScreen.current;
     return r && m ? [Math.round(r.left + m[0]), Math.round(r.top + m[1])] : [Math.round(myWin().innerWidth / 2 - 170), Math.round(myWin().innerHeight / 3)];
   };
-  /** the bar's Door / Other opening: a room outline being drawn is kept first (the door goes on it) */
+  /** the bar's Door / Opening: a room outline being drawn is kept first (the door goes on it) */
   const togglePlace = (k: 'door' | 'open') => {
     const pr = props.current;
     if (pr.roomDoor && !pr.wallMode && pts.current.length && placing.current !== k) {
@@ -2199,10 +2237,11 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if (arcEnd.current) { arcEnd.current = null; syncBar(); live(); redraw(); return true; }
     if (!pts.current.length) return false;
     const b = bul.current[bul.current.length - 1] ?? 0;
-    redoPts.current = [...redoPts.current, { p: pts.current[pts.current.length - 1], b }];
+    const first = pts.current.length === 1;
+    redoPts.current = [...redoPts.current, { p: pts.current[pts.current.length - 1], b, ...(first ? { resume: resumeId.current, tail: tail.current } : {}) }];
     pts.current = pts.current.slice(0, -1);
     bul.current = bul.current.slice(0, Math.max(0, pts.current.length - 1));
-    if (!pts.current.length) resumeId.current = null;
+    if (first) { resumeId.current = null; tail.current = null; }
     aim();
     syncBar();
     live();
@@ -2212,8 +2251,9 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const redoPoint = () => {
     const r = redoPts.current;
     if (!r.length) return false;
-    const { p: q, b } = r[r.length - 1];
+    const { p: q, b, resume, tail: tl } = r[r.length - 1];
     if (pts.current.length) bul.current = [...bul.current, b];
+    else { resumeId.current = resume ?? null; tail.current = tl ?? null; }
     pts.current = [...pts.current, q];
     redoPts.current = r.slice(0, -1);
     aim();
@@ -2235,7 +2275,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const cancel = (why: 'esc' | 'tool' = 'esc') => {
     // (v0.17 review: continuing from a node is not brought back by Ctrl+Z - the rest of the shape went with it)
     if ((pts.current.length >= 2 || (pts.current.length && resumeId.current)) && !tail.current) {
-      cancelled.current = { pts: pts.current, bul: bul.current, tool: props.current.tool, resume: resumeId.current, t: Date.now() };
+      cancelled.current = { pts: pts.current, bul: bul.current, tool: props.current.tool, resume: resumeId.current, t: Date.now(), sheet: sheetKey() };
       clearTimeout(restoreT.current);
       restoreT.current = setTimeout(() => syncBar(), 15050);
     }
@@ -2249,8 +2289,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
   };
   const restore = () => {
     const c = cancelled.current;
-    // only shortly after the cancel (as long as "Bring back" is offered): later, Ctrl+Z is the normal undo
-    if (!c || c.tool !== props.current.tool || Date.now() - c.t > 15000) return false;
+    // only shortly after the cancel: later, Ctrl+Z is the normal undo
+    if (!c || !canBring()) return false;
     pts.current = c.pts;
     bul.current = c.bul;
     resumeId.current = c.resume;
@@ -2513,6 +2553,9 @@ export function SheetCanvas(p: SheetCanvasProps) {
     // (a sheet not worked on: the click makes it the one worked on - nothing else)
     if (pr.passive) { pr.onActivate?.(); return; }
     const tool = pr.tool;
+    const ask = asking(), gf = (ask === 'room' || (pr.ghostFirst && !pts.current.length)) ? ghostUnder(pr.ghosts, raw) : null;
+    if (ask === 'box') { drag.current = { k: 'region', a: raw, b: raw, ask: true }; cv.current!.setPointerCapture(e.pointerId); return; }
+    if (ask || gf) { if (gf) pr.onGhost?.(gf); else message('Click inside a dashed room · Esc to stop'); return; }
     if (placing.current && !pr.readOnly) { placeOpening(raw, [e.clientX, e.clientY]); return; }
     // v0.16 picking a room's edges: a click toggles the edge under it
     if (pr.edgePick && pr.onEdgePick && !pr.readOnly && !pts.current.length) {
@@ -2524,7 +2567,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     // auto-count marks: a click leaves one out / takes it back
     if (pr.proposals && pr.onProposal) {
       const r = Math.max(6, Math.max(4, Math.min(9, 6 * Math.sqrt(view.current.s / 0.6))) + 2) + 3;
-      const i = pr.proposals.findIndex((q) => dist(toScreen(q.p), [cx, cy]) <= r);
+      const i = pr.proposals.findIndex((q) => !q.quiet && dist(toScreen(q.p), [cx, cy]) <= r);
       if (i >= 0) { pr.onProposal(i); redraw(); return; }
     }
     if (tool === 'select' || pr.readOnly) {
@@ -2537,10 +2580,6 @@ export function SheetCanvas(p: SheetCanvasProps) {
       // (Shift / Ctrl + click: selection only - Ctrl+click no longer deletes a node)
       const v = mod ? null : vertexAt(raw);
       if (v) {
-        if (!v.mid && e.altKey) {
-          pr.onVertexDelete(v.s.id, v.ring, v.idx);
-          return;
-        }
         const rings = [v.s.pts, ...v.s.holes];
         // middle dot: a straight edge gets a new node, an arc is reshaped (Alt: the other way round)
         const isArc = v.ring === 0 && !!v.s.b[v.idx];
@@ -2549,7 +2588,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
           ? { k: 'bend', id: v.s.id, seg: v.idx, p: raw, sx: cx, sy: cy, moved: false }
           : v.mid
             ? { k: 'vertex', id: v.s.id, ring: v.ring, idx: v.idx, p: raw, insert: true, sx: cx, sy: cy, moved: false }
-            : { k: 'vertex', id: v.s.id, ring: v.ring, idx: v.idx, p: rings[v.ring][v.idx], insert: false, sx: cx, sy: cy, moved: false };
+            : { k: 'vertex', id: v.s.id, ring: v.ring, idx: v.idx, p: rings[v.ring][v.idx], insert: false, sx: cx, sy: cy, moved: false, alt: e.altKey, sq: !!pr.onRect && rectRing(v.s, v.ring) };
         cv.current!.setPointerCapture(e.pointerId);
         redrawTop();
         return;
@@ -2740,6 +2779,12 @@ export function SheetCanvas(p: SheetCanvasProps) {
       if (d.moved) { d.at = raw; redrawTop(); }
       return;
     }
+    if (!d && asking()) {
+      const g = asking() === 'room' ? ghostUnder(pr.ghosts, raw) : null;
+      hoverGhost.current = g; hoverShape.current = null; snapHit.current = null; perpHit.current = null;
+      redrawTop();
+      return;
+    }
     if (d?.k === 'move') { d.b = orthoNow() ? orthoHV(d.a, raw) : raw; redraw(); return; }
     // a node / an edge dot only moves once the pointer has (a click on it changes nothing)
     if ((d?.k === 'bend' || d?.k === 'vertex') && !d.moved && Math.hypot(cx - d.sx, cy - d.sy) > 3) d.moved = true;
@@ -2747,6 +2792,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if (d?.k === 'vertex') {
       hover.current = raw;
       updateSnap(raw);
+      if (d.sq && d.moved && d.free === undefined) message('Alt: this corner alone', 2500);
+      d.free = e.altKey;
       d.p = vertexPoint(d, raw);
       // (not moved yet: nothing changes on the sheet)
       d.moved ? redraw() : redrawTop();
@@ -2774,12 +2821,17 @@ export function SheetCanvas(p: SheetCanvasProps) {
       if (v) c = v.mid ? (v.ring === 0 && !!v.s.b[v.idx] !== e.altKey ? 'crosshair' : 'copy') : e.altKey ? 'not-allowed' : 'move';
       else if (hs) c = 'pointer';
       else c = 'default';
+      hoverGhost.current = !v && !hs && pr.onGhost ? ghostUnder(pr.ghosts, raw) : null;
+      hoverSpot.current = !v && !hs && !hoverGhost.current ? spotUnder(fv(), raw) : null;
+      if (hoverGhost.current || hoverSpot.current) c = 'pointer';
       if (c !== cursor) setCursor(c);
       if ((hs?.id ?? null) !== hoverShape.current) { hoverShape.current = hs?.id ?? null; }
       const g = v && !v.mid ? { id: v.s.id, ring: v.ring, idx: v.idx } : null;
       if (!g !== !grip0 || (g && grip0 && (g.id !== grip0.id || g.ring !== grip0.ring || g.idx !== grip0.idx))) hoverGrip.current = g;
     } else {
       hoverShape.current = null;
+      hoverGhost.current = null;
+      hoverSpot.current = null;
       hoverGrip.current = null;
       if (cursor !== 'none') setCursor('none');
     }
@@ -2834,6 +2886,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
         const opn = v0 && !v0.mid ? null : openingAt(raw);
         const v = opn ? null : v0;
         const hit = v?.s ?? hitAt(raw, 6 / view.current.s);
+        const gm = !hit && !opn && pr.onGhostMenu ? ghostUnder(pr.ghosts, raw) : null;
+        if (gm) { pr.onGhostMenu!(gm, e.clientX, e.clientY, raw); return; }
         pr.onContext(hit?.id ?? null, e.clientX, e.clientY, raw, v && !v.mid ? { shape: v.s.id, ring: v.ring, idx: v.idx } : null, hit ? segmentAt(hit, raw) : null, opn);
       }
       return;
@@ -2841,7 +2895,11 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if (d.k === 'box') {
       // a click on empty paper (no drag): the selection goes (with Shift / Ctrl it stays)
       if (Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]) * view.current.s < 3) {
+        const g = pr.onGhost && !d.additive ? ghostUnder(pr.ghosts, d.a) : null;
+        const c = g ? null : spotUnder(fv(), d.a);
+        if (c) { pr.onSelect(spotShapes(c), d.additive); redrawTop(); return; }
         if (!d.additive && pr.selected.size) pr.onSelect([], false);
+        if (g) { pr.onGhost!(g); redrawTop(); return; }
         // (v0.18.1 a click on one of your images picks it: its corners resize it, Delete removes it)
         const im = !pr.readOnly ? [...(pr.images ?? [])].reverse().find((x) => x.mine && inBoxPt(x.box, d.a)) : null;
         const was = imgSel.current;
@@ -2862,6 +2920,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if (d.k === 'region') {
       const b = { x0: Math.min(d.a[0], d.b[0]), y0: Math.min(d.a[1], d.b[1]), x1: Math.max(d.a[0], d.b[0]), y1: Math.max(d.a[1], d.b[1]) };
       redraw();
+      if (d.ask) { if (Math.min(b.x1 - b.x0, b.y1 - b.y0) * view.current.s > 5) pr.onBox?.(b); else message('Drag a box: press at one corner, let go at the other'); return; }
       if (b.x1 - b.x0 > 10 && b.y1 - b.y0 > 10) pr.onRegion(b);
       return;
     }
@@ -2889,8 +2948,10 @@ export function SheetCanvas(p: SheetCanvasProps) {
       if (d.moved) {
         if (hover.current) d.p = vertexPoint(d, hover.current);
         if (d.insert) pr.onVertexInsert(d.id, d.ring, d.idx, d.p);
+        else if (d.sq && !d.free) pr.onRect!(d.id, d.ring, d.idx, d.p);
         else pr.onVertex(d.id, d.ring, d.idx, d.p);
-      } else if (!d.insert) {
+      } else if (d.alt) pr.onVertexDelete(d.id, d.ring, d.idx);
+      else if (!d.insert) {
         // v0.16 a click on an END grip of a line / wall / beam: type the end segment's length, Enter
         const s = pr.shapes.find((x) => x.id === d.id);
         if (s && isEndNode(s, d.ring, d.idx) && !pr.readOnly) { gripLen.current = { id: s.id, idx: d.idx }; typed.current = ''; message('End node: type the length of its segment (4.2 = m, 4200 = mm), then Enter · Esc = back', 6000); }
@@ -2969,9 +3030,10 @@ export function SheetCanvas(p: SheetCanvasProps) {
     // a box keeps its keys - also with a shape half drawn while the pointer is away from the sheet (BH-045:
     // clicking the take-off's Height to type in it lost the first digit to the drawing, and the box). With
     // the pointer back on the sheet the drawing takes the keyboard back (Backspace / Ctrl+Z undo a point)
-    if (typing && (!busy || !pointerIn.current)) return;
-    if (!busy && !pointerIn.current && el !== cv.current) return;
-    if (qsAny('.scrim:not(.clear)')) return; // a dialog is open (in either window)
+    // (a new take-off's name, offered and not touched: over the sheet R, P, D are the shapes' - 0.24.0)
+    if (typing && !(pointerIn.current && (busy || el.hasAttribute('data-offered')))) return;
+    if (!busy && !pointerIn.current && el !== cv.current && !(e.key === 'Escape' && asking())) return;
+    if (qsAny('.scrim:not(.clear)') || pr.keyFirst?.(e)) return; // a dialog is open (in either window)
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key;
     // the take-off's right-click menu (a door's, a shape's) is open: Esc is for it (the app closes it)
@@ -2979,7 +3041,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
     // (and any menu / popover that says it is open: People ▾, the BOQ tab's Show ▾, a row's ⋯, the colour picker)
     if (k === 'Escape' && (anyMenuOpen() || qsAny('.scrim.clear .rowmenu, [data-pop]'))) return;
     const consume = () => { e.preventDefault(); e.stopImmediatePropagation(); };
-    if (typing && busy) (el as HTMLElement).blur();
+    if (k === 'Escape' && asking()) { consume(); if (drag.current) { drag.current = null; redrawTop(); } else if (pr.boxAsk) pr.onBox?.(null); else pr.onGhost?.(null); return; }
+    if (typing) el.blur();
 
     // typed length after the first point
     if (pts.current.length && !ctrl && !e.altKey && DRAW_TOOLS.includes(pr.tool) && pr.tool !== 'scale' && /^[0-9.,]$|^[mc]$/i.test(k) && (typed.current || /[0-9.]/.test(k))) {
@@ -3006,10 +3069,11 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if (ctrl && (k === 'z' || k === 'Z') && !e.shiftKey) {
       if (undoPoint()) return consume();
       if (restore()) return consume();
+      redoPts.current = []; // (Ctrl+Y is the app's too then)
       return; // the app undoes the last saved change
     }
     if (ctrl && ((k === 'y' || k === 'Y') || ((k === 'z' || k === 'Z') && e.shiftKey))) {
-      if (busy && redoPoint()) return consume();
+      if (redoPoint()) return consume(); // (also the first node, when none is left - C4-1)
       return;
     }
     if (ctrl) return;
@@ -3178,15 +3242,21 @@ export function SheetCanvas(p: SheetCanvasProps) {
     };
   }, []);
 
-  // new sheet: restore its last view (or fit), drop the old sharp render
+  // new sheet: restore its last view (or fit), drop the old sharp render. The same sheet turned: another view of it, what
+  // is being drawn on it stays (its nodes are the page's own points - B8-2)
+  const shown = useRef('');
   useEffect(() => {
-    if (detail.current) { detail.current.bmp.close(); detail.current = null; }
-    if (detail2.current) { detail2.current.bmp.close(); detail2.current = null; }
-    clearRun();
-    measured.current = null;
+    if (shown.current !== sheetKey()) {
+      shown.current = sheetKey();
+      if (detail.current) { detail.current.bmp.close(); detail.current = null; }
+      if (detail2.current) { detail2.current.bmp.close(); detail2.current = null; }
+      clearRun();
+      measured.current = null;
+      gripLen.current = null;
+    }
     snapHit.current = null;
     perpHit.current = null;
-    gripLen.current = null;
+    hover.current = hoverRaw.current = null;
     syncBar();
     const v = views.get(viewKey);
     if (v) { view.current = v; viewSet.current = true; viewChanged(); } else fit();
@@ -3213,8 +3283,38 @@ export function SheetCanvas(p: SheetCanvasProps) {
     }
     zoomTo(p.focus.box);
   }, [p.focus?.token]);
-  useEffect(() => { redraw(); }, [p.shapes, p.items, p.selected, p.active, p.preview, p.others, p.regions, p.notes, p.stale, p.openings, p.segHi, p.hiItems, p.proposals, p.viewOnly]);
+  useEffect(() => { redraw(); }, [p.shapes, p.items, p.selected, p.active, p.preview, p.others, p.regions, p.notes, p.stale, p.openings, p.segHi, p.hiItems, p.proposals, p.viewOnly, p.ghosts, p.ghostPick]);
+  useEffect(() => { hoverGhost.current = null; redrawTop(); }, [p.ghosts]);
+  useEffect(() => { hoverSpot.current = null; redraw(); }, [p.filter]);
+  // another filter: what it leaves out is not selected any more (Delete would take what nobody sees)
+  useEffect(() => {
+    const v = fv();
+    if (!v || p.passive || !p.selected.size) return;
+    const keep = p.shapes.filter((s) => p.selected.has(s.id) && snaps(s)).map((s) => s.id);
+    if (keep.length < p.selected.size) p.onSelect(keep, false);
+  }, [p.filter?.f]);
+  useEffect(() => { hoverGhost.current = null; syncBar(); redrawTop(); }, [p.ghostAsk, p.boxAsk]);
   useEffect(() => { if (p.engine) viewChanged(); }, [p.engine, p.dkey]);
+  // Windows unlocked, woken up, or its graphics process restarted: the pictures may be gone from the graphics memory
+  // (a white sheet). Everything is drawn afresh; a sheet picture that is gone is made up by the sharp one of what is on screen
+  const prevLost = useRef(false);
+  useEffect(() => { prevLost.current = false; }, [p.preview]);
+  useEffect(() => {
+    const c = cv.current!;
+    const afresh = () => {
+      sceneBuf.current = labBuf.current = loupeBuf.current = overCanvas.current = null;
+      tintCanvas.current = null;
+      hatches.clear();
+      prevLost.current = bitmapLost(props.current.preview);
+      for (const d of [detail, detail2, detailO, loupeSharp] as { current: Detail | null }[]) if (d.current && bitmapLost(d.current.bmp)) { d.current.bmp.close(); d.current = null; }
+      loupeWant.current = '';
+      c.width = Math.round(size.current.w * bufDpr.current);
+      viewChanged();
+    };
+    const off = window.gt?.onRedraw?.(afresh); // (not api.ts: unit tests load this file without a window)
+    c.addEventListener('contextrestored', afresh);
+    return () => { off?.(); c.removeEventListener('contextrestored', afresh); };
+  }, []);
   useEffect(() => {
     if (detail2.current) { detail2.current.bmp.close(); detail2.current = null; }
     viewChanged();
@@ -3238,6 +3338,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
   useEffect(() => {
     // switching tool mid-shape: keep it restorable (Ctrl+Z on the same tool)
     if (pts.current.length) cancel('tool');
+    redoPts.current = [];
     counted.current = 0;
     typed.current = '';
     measured.current = null;
@@ -3254,7 +3355,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
   }, [p.tool]);
   // v0.16 the app asks first, before it switches tool / take-off: a complete shape is kept (in the take-off
   // and tool it was drawn with); an incomplete one goes the old way (restorable)
-  useEffect(() => { if (p.api) p.api.current = { keepShape: () => { const had = pts.current.length > 0; keepOrDrop('tool'); return had; } }; });
+  useEffect(() => { if (p.api) p.api.current = { keepShape: () => { const had = pts.current.length > 0; keepOrDrop('tool'); return had; }, at: (x, y) => { const r = cv.current!.getBoundingClientRect(); return toSheet(x - r.left, y - r.top); } }; });
   // the marching ants move while something is selected: ~10 frames a second, the top layer only
   const antsOn = p.selected.size > 0 || !!p.segHi;
   useEffect(() => {
@@ -3305,7 +3406,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if (p.engine.snapReadyNow(p.dkey, p.pg)) { p.onSnapState('ready'); }
     else p.onSnapState('preparing');
     let alive = true;
-    p.engine.prepareSnap(p.dkey, p.pg).then(() => alive && p.onSnapState('ready')).catch(() => alive && p.onSnapState('failed'));
+    // (-1: too much line work on it to snap to)
+    p.engine.prepareSnap(p.dkey, p.pg).then((k) => alive && p.onSnapState(k < 0 ? 'failed' : 'ready')).catch(() => alive && p.onSnapState('failed'));
     return () => { alive = false; };
   }, [p.snapOn, p.engine, p.dkey, p.pg]);
 
@@ -3313,31 +3415,21 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const tool = p.tool;
   const drawingTool = DRAW_TOOLS.includes(tool);
   const n = bar.n;
+  const asked = p.boxAsk ?? (p.ghosts ? p.ghostAsk : null);
   const finishOk = tool === 'line' ? n >= 2 : tool === 'area' || tool === 'hole' ? n >= 3 : false;
-  const hint: Partial<Record<Tool, string>> = {
-    area: 'Click the nodes · click the first one (or double-click / Enter / Esc) to finish',
-    rect: p.closedAs === 'line' ? 'Rectangle as a length (its perimeter): click one corner, then the opposite one' : 'Click one corner, then the opposite corner',
-    circle: p.closedAs === 'line' ? 'Circle as a length (its circumference): click the centre, then a point on it' : 'Click the centre, then a point on the circle',
-    line: 'Click along the line · double-click, Enter or Esc to finish',
-    count: 'Click each one',
-    hole: 'Select an area first, then draw the cut-out inside it',
-    measure: 'Click from point to point — nothing is saved',
-    scale: 'Click both ends of a dimension you know',
-    region: 'Drag a box around a detail drawn at another scale',
-    note: 'Click where the note belongs',
-  };
+  const hint = p.hintText ?? (tool === 'measure' && measured.current ? '' : hintFor(tool, n || (tool === 'count' ? counted.current : 0), p.closedAs === 'line'));
 
   return (
     <div
       ref={wrap}
       className="sheetcanvas"
       onPointerEnter={() => { pointerIn.current = true; }}
-      onPointerLeave={() => { pointerIn.current = false; hover.current = null; hoverShape.current = null; snapHit.current = null; perpHit.current = null; hoverGrip.current = null; props.current.onCursor(null); redraw(); }}
+      onPointerLeave={() => { pointerIn.current = false; hover.current = null; hoverShape.current = null; hoverGhost.current = null; hoverSpot.current = null; snapHit.current = null; perpHit.current = null; hoverGrip.current = null; props.current.onCursor(null); redraw(); }}
     >
       <canvas
         ref={cv}
         tabIndex={0}
-        style={{ cursor }}
+        style={{ cursor: p.boxAsk || (p.ghostAsk && p.ghosts) ? 'crosshair' : cursor }}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
@@ -3357,8 +3449,15 @@ export function SheetCanvas(p: SheetCanvasProps) {
           rather than a blank page that looks like an empty drawing (shown after a moment, not for a quick open) */}
       {!p.preview && !p.compare && <div className="cmp-legend sheet-wait" data-sheetwait>Preparing this sheet — the first time takes a few seconds; from then on it opens at once.</div>}
       {sharpErr && <div className="cmp-legend" style={{ top: p.compare ? 40 : undefined }} title={sharpErr}>The sharp view could not be drawn — you see the preview. {sharpErr}</div>}
-      {(tool !== 'select' || bar.msg || bar.canRestore || bar.placing || p.stepBar) && !p.readOnly && (
-        <div className={'qto-bar' + (n ? ' on' : '')} onPointerDown={(e) => e.stopPropagation()}>
+      {asked && (
+        <div className="qto-bar on" data-ask onPointerDown={(e) => e.stopPropagation()}>
+          <span className="msg" title={asked.text}>{bar.msg ?? asked.text}</span>
+          <button className="bb" onClick={() => { if (p.boxAsk) p.onBox?.(null); else p.onGhost?.(null); cv.current?.focus(); }}>Cancel <kbd>Esc</kbd></button>
+        </div>
+      )}
+      {!asked && (tool !== 'select' || bar.msg || bar.canRestore || bar.placing || p.stepBar) && !p.readOnly && (
+        // (drawing: the line follows the pointer also behind the bar)
+        <div className={'qto-bar' + (n ? ' on' : '')} onPointerMove={n ? onMove : undefined} onPointerDown={(e) => e.stopPropagation()}>
           {p.stepBar && (
             <span className="roomstep" data-roomstep>
               <span className="what">{p.stepBar.text}</span>
@@ -3366,21 +3465,21 @@ export function SheetCanvas(p: SheetCanvasProps) {
               <button className="bb" onClick={() => { if (pts.current.length) cancel('tool'); p.stepBar?.onCancel(); cv.current?.focus(); }} title="Nothing of this step is kept">Cancel</button>
             </span>
           )}
-          {n === 0 && p.modeStrip}
-          {bar.msg ? <span className="msg" title={bar.msg}>{bar.msg}</span> : n === 0 && (drawingTool || tool === 'region' || tool === 'note') && !(tool === 'measure' && measured.current) ? <span className="msg dim" title={hint[tool]}>{hint[tool]}</span> : null}
+          {(n === 0 || ['area', 'line', 'rect', 'circle', 'hole'].includes(tool)) && p.modeStrip}
+          {bar.msg ? <span className="msg">{bar.msg}</span> : hint && !bar.placing ? <span className={'msg dim' + (n ? ' go' : '')}>{hint}</span> : null}
           <span className="live" ref={liveEl} />
           {bar.typed && <span className="typed" title={'Typed: ' + bar.typed}>→ {typedLabel(bar.typed)}</span>}
           {bar.canRestore && <button className="bb" onClick={() => { restore(); cv.current?.focus(); }}>↶ Bring back the shape</button>}
           {ARC_TOOLS.includes(tool) && drawingTool && (
             <span className="segmode" title="Next segments straight or as arcs (keys L / A while drawing)">
-              <button className={!bar.arc ? 'on' : ''} onClick={() => { setArc(false); cv.current?.focus(); }}>╱ Straight <kbd>L</kbd></button>
-              <button className={bar.arc ? 'on' : ''} onClick={() => { setArc(true); cv.current?.focus(); }}>◠ Arc <kbd>A</kbd></button>
+              <button className={!bar.arc ? 'on' : ''} onClick={() => { setArc(false); cv.current?.focus(); }}>╱ <span className="w">Straight </span><kbd>L</kbd></button>
+              <button className={bar.arc ? 'on' : ''} onClick={() => { setArc(true); cv.current?.focus(); }}>◠ <span className="w">Arc </span><kbd>A</kbd></button>
             </span>
           )}
           {bar.arcEnd && <span className="tip">now click a point the arc passes through</span>}
           {drawingTool && n > 0 && tool !== 'rect' && tool !== 'circle' && tool !== 'scale' && (
             <>
-              <button className="bb" onClick={() => { undoPoint(); cv.current?.focus(); }} title="Backspace or Ctrl+Z">↶ Undo node <kbd>⌫</kbd></button>
+              <button className="bb" onClick={() => { undoPoint(); cv.current?.focus(); }} title="Undo node: Backspace or Ctrl+Z">↶ <span className="w">Undo node </span><kbd>⌫</kbd></button>
               {(tool === 'area' || tool === 'hole') && <button className="bb" disabled={!finishOk} onClick={() => { finish(); cv.current?.focus(); }} title="Close the shape back to the first point">Close</button>}
               {tool !== 'area' && tool !== 'hole' && <button className="bb primary" disabled={!finishOk && tool !== 'measure'} onClick={() => { finish(); cv.current?.focus(); }} title="Enter, Esc or double-click">✓ Finish <kbd>↵</kbd></button>}
               <button className="bb" onClick={() => { cancel('esc'); cv.current?.focus(); }} title="Throw this shape away — Bring back (or Ctrl+Z) for 15 s">✕ Cancel</button>
@@ -3389,7 +3488,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
           {tool === 'count' && counted.current > 0 && (
             <button className="bb" onClick={() => { if (counted.current > 0) { counted.current--; p.onUndoCount(); live(); setBar((b) => ({ ...b })); } }} title="Backspace">↶ Undo last <kbd>⌫</kbd></button>
           )}
-          {drawingTool && n > 0 && tool !== 'scale' && tool !== 'rect' && tool !== 'circle' && <span className="tip keys">Space = next run · Shift = ortho · type a length + Enter · Esc = finish</span>}
+          {drawingTool && <MoreKeys tool={tool} back={() => cv.current?.focus()} />}
           {bar.resume && <span className="tip">{p.wallMode && !p.plainLen ? 'continuing the wall' : 'continuing the line'}</span>}
           {/* (v0.16.1 placing doors from Select - on walls already drawn: the bar says which door, ▾ = another) */}
           {bar.placing === 'door' && p.doorChip && tool === 'select' && <button data-doorchip className="doorchip" title="The door each click puts on a wall - click to choose another" onClick={(e) => p.doorChip!.onChange([e.clientX - 40, e.clientY - 300])}>{p.doorChip.tag} ▾</button>}
@@ -3397,7 +3496,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
             <span className="segmode" title="Doors and other openings on the wall: press the key, then click on the wall">
               <button data-place="door" className={bar.placing === 'door' ? 'on' : ''} onClick={() => { togglePlace('door'); cv.current?.focus(); }}>Door <kbd>D</kbd></button>
               {p.doorChip && <button data-doorchip className="doorchip" title="The door each click puts on a wall - click to choose another" onClick={(e) => p.doorChip!.onChange([e.clientX - 40, e.clientY - 300])}>{p.doorChip.tag} ▾</button>}
-              <button data-place="open" className={bar.placing === 'open' ? 'on' : ''} onClick={() => { togglePlace('open'); cv.current?.focus(); }}>Other opening <kbd>O</kbd></button>
+              <button data-place="open" className={bar.placing === 'open' ? 'on' : ''} onClick={() => { togglePlace('open'); cv.current?.focus(); }} title="Another opening on the wall: a window, a hatch, an open doorway">Opening <kbd>O</kbd></button>
               {p.onOpenEdges && p.roomDoor && !p.wallMode && <button data-place="edge" title="Click the room’s edges that have no wall (an open kitchen…)" onClick={() => { keepOrDrop('tool'); p.onOpenEdges?.(); }}>Open edge (no wall)</button>}
             </span>
           )}
@@ -3420,102 +3519,4 @@ export function SheetCanvas(p: SheetCanvasProps) {
       )}
     </div>
   );
-}
-
-/** the ants' dash moves along at a steady speed (screen px per second), whatever the frame rate */
-const antPhase = () => ((performance.now() / 1000) * 14) % 11;
-
-/**
- * v0.16: what painting costs, for the record (and the tests): scene = the take-offs drawn again,
- * frame = everything (scene when needed + the top layer + the magnifier). Times in ms.
- */
-const PAINT = { frames: 0, frameMs: 0, frameMax: 0, scenes: 0, sceneMs: 0, sceneMax: 0, reset() { this.frames = this.frameMs = this.frameMax = this.scenes = this.sceneMs = this.sceneMax = 0; } };
-(globalThis as unknown as { __qtoPaint?: typeof PAINT }).__qtoPaint = PAINT;
-function paintStat(sceneMs: number, frameMs: number) {
-  PAINT.frames++; PAINT.frameMs += frameMs; PAINT.frameMax = Math.max(PAINT.frameMax, frameMs);
-  if (sceneMs >= 0) { PAINT.scenes++; PAINT.sceneMs += sceneMs; PAINT.sceneMax = Math.max(PAINT.sceneMax, sceneMs); }
-}
-
-const rectOf = (a: Pt, b: Pt): Pt[] => [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]];
-/** a circle round centre c through e: two half circles */
-const circleOf = (c: Pt, e: Pt): [Pt[], number[]] => [[e, [2 * c[0] - e[0], 2 * c[1] - e[1]]], [1, 1]];
-
-const hatches = new Map<string, CanvasPattern | null>();
-/** diagonal hatching in a take-off's colour (Area fill: hatched) */
-function hatch(ctx: CanvasRenderingContext2D, color: string): CanvasPattern | null {
-  let pt = hatches.get(color);
-  if (pt !== undefined) return pt;
-  const c = document.createElement('canvas');
-  c.width = c.height = 10;
-  const x = c.getContext('2d')!;
-  x.strokeStyle = hexA(color, 0.8);
-  x.lineWidth = 1.2;
-  x.beginPath();
-  x.moveTo(0, 10); x.lineTo(10, 0);
-  x.moveTo(-5, 5); x.lineTo(5, -5);
-  x.moveTo(5, 15); x.lineTo(15, 5);
-  x.stroke();
-  pt = ctx.createPattern(c, 'repeat');
-  hatches.set(color, pt);
-  return pt;
-}
-
-function hexA(hex: string, a: number) {
-  const h = hex.replace('#', '');
-  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-}
-
-/**
- * Size of the numbers on the drawing (Decimals > Number size). They are drawn at a fixed size on
- * the SCREEN, not on the sheet: zoomed out over a big sheet or zoomed right in on a detail, a
- * label is the same readable size - never a giant number across half the screen.
- */
-const fsz = () => qtoFmt().size;
-
-function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, align: 'left' | 'center') {
-  if (!text) return;
-  const k = fsz();
-  ctx.save();
-  ctx.font = `600 ${11.5 * k}px Inter Variable, Segoe UI, sans-serif`;
-  const w = ctx.measureText(text).width + 10 * k;
-  const bx = align === 'center' ? x - w / 2 : x;
-  const by = align === 'center' ? y - 10 * k : y;
-  ctx.fillStyle = 'rgba(255,255,255,0.94)';
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.roundRect(bx, by, w, 20 * k, 5 * k);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#10201f';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, bx + 5 * k, by + 10.5 * k);
-  ctx.restore();
-}
-
-function segDistTo(p: Pt, a: Pt, b: Pt): number {
-  const dx = b[0] - a[0], dy = b[1] - a[1];
-  const l2 = dx * dx + dy * dy;
-  const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
-  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
-}
-
-function smallLabel(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string) {
-  const k = fsz();
-  ctx.save();
-  ctx.font = `600 ${10.5 * k}px Inter Variable, Segoe UI, sans-serif`;
-  const w = ctx.measureText(text).width + 8 * k;
-  ctx.fillStyle = 'rgba(255,255,255,0.9)';
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(x - w / 2, y - 8 * k, w, 16 * k, 4 * k);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#10201f';
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'center';
-  ctx.fillText(text, x, y + 0.5);
-  ctx.restore();
 }

@@ -119,13 +119,15 @@ export async function createProject(
  * A project's state read straight from its journals (no session: nothing is written, nobody
  * sees you in it) - for copying a project from the list.
  */
-export async function readProjectStore(fs: FsApi, dir: string): Promise<Store> {
+export async function readProjectStore(fs: FsApi, dir: string, o: { whole?: boolean } = {}): Promise<Store> {
   const store = new Store();
   const ents = await fs.list(fs.join(dir, 'journals'));
   for (const e of ents) {
     if (e.isDir || !e.name.endsWith('.log')) continue;
     const r = await fs.readFrom(fs.join(dir, 'journals', e.name), 0, 512 * 1024 * 1024);
-    if (!r) continue;
+    // (`whole`: for a backup something is then deleted on the strength of - a journal that is there and can't be read
+    // is no reading at all)
+    if (!r) { if (o.whole) throw new Error(`${e.name} could not be read`); continue; }
     for (const b of splitBytes(r.data).batches) store.apply(b);
   }
   return store;

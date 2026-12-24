@@ -1,6 +1,9 @@
 // Decimals and size of the measured numbers - in the sheet's tool bar, usable in the middle of drawing
 // a shape (clicking here does not take the keyboard from the sheet, so Enter / Backspace still go to
 // the shape being drawn).
+import { useMemo } from 'react';
+import { activeWin } from '../popout';
+import { Popover } from './Popover';
 import { FMT_DEFAULTS, SIZES, LINE_WIDTHS, FILLS, DIMS, fixed, setQtoFmt, useQtoFmt, type QtoFmt } from './numfmt';
 
 const ROWS: { k: 'dm' | 'da' | 'dv' | 'dmm'; label: string; unit: string; max: number; sample: number }[] = [
@@ -10,33 +13,13 @@ const ROWS: { k: 'dm' | 'da' | 'dv' | 'dmm'; label: string; unit: string; max: n
   { k: 'dmm', label: 'Millimetres', unit: 'mm', max: 2, sample: 3500 },
 ];
 
-/** v0.18.1 the Display button's face in the grouped tool bar: the sample number and its name */
-export function NumFmtFace() {
-  const f = useQtoFmt();
-  return <><span className="nf-sample">{fixed(0, f.dm)}</span><span>Display</span></>;
-}
-
-export function NumFmtButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const f = useQtoFmt();
-  return (
-    <button
-      className={'qtool aux' + (open ? ' on' : '')}
-      data-numfmt
-      title="Display: decimals and size of the measured numbers, thickness of the lines, area fill, labels, highlighting. This PC; quantities are always calculated in full."
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={onToggle}
-    >
-      <span className="nf-sample">{fixed(0, f.dm)}</span>
-      <span>Display</span>
-    </button>
-  );
-}
-
+/** in the common popover, under its button on the tool bar - which the bar makes (ToolBar18) - or under the ▾ it was picked from: found by its mark, in the window in use */
 export function NumFmtPop({ onClose }: { onClose: () => void }) {
+  const anchor = useMemo(() => ({ get current() { const at = (q: string) => activeWin().document.querySelector<HTMLElement>('.qto-toolbar ' + q); return at('[data-numfmt]') ?? at('[data-tbcaret="view"]') ?? at('[data-tbmore]'); } }), []);
   const f = useQtoFmt();
   const isDefault = (Object.keys(FMT_DEFAULTS) as (keyof QtoFmt)[]).every((k) => f[k] === FMT_DEFAULTS[k]);
   return (
-    <div className="numfmt-pop" onMouseDown={(e) => e.preventDefault()} onMouseLeave={onClose} role="dialog" aria-label="Decimals">
+    <Popover anchor={anchor} open onClose={onClose} width={372} className="numfmt-pop"><div onMouseDown={(e) => e.preventDefault()} role="dialog" aria-label="Display">
       <h5>Decimals shown</h5>
       {ROWS.map((r) => (
         <div className="nf-row" key={r.k}>
@@ -100,6 +83,6 @@ export function NumFmtPop({ onClose }: { onClose: () => void }) {
         <button className="btn sm ghost" disabled={isDefault} onClick={() => setQtoFmt({ ...FMT_DEFAULTS })}>Back to the defaults</button>
         <button className="btn sm" onClick={onClose}>Close</button>
       </div>
-    </div>
+    </div></Popover>
   );
 }

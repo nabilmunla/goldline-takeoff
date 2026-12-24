@@ -16,11 +16,13 @@ export const QTO_KEYS: KeySection[] = [
     rows: [
       { keys: ['V', 'A', 'L', 'C', 'B', 'E', 'F'], what: 'Select · area · length · count · wall · beam · room (finishes)' },
       { keys: ['H', 'Q', 'S', 'W', 'N'], what: 'Cut-out · ruler (not saved) · scale · viewport scale · note' },
-      { keys: ['P', 'R', 'O'], what: 'How the next shape is drawn: nodes (polygon / polyline) · rectangle · circle' },
+      { keys: ['Scale chip'], what: 'Above the drawing: type the scale, e.g. 1 : 75 · “Another scale for part of the sheet” (W) is in the same menu' },
+      { keys: ['P', 'R', 'O'], what: 'How the next shape is drawn: nodes (polygon / polyline) · rectangle (in Area and in Length) · circle' },
       { keys: ['T'], what: 'Count by tag on this sheet (D01, SD-1…): every one shown to keep or leave out' },
       { keys: ['D', 'O'], what: 'Walls (while drawing, or on a wall already drawn): a door · another opening, then click on the wall' },
       { keys: ['D', 'O'], what: 'Rooms (while drawing the outline, or with the room selected): a door · another opening (with its sill), then click on a wall edge of the room' },
-      { keys: ['Right-click an edge'], what: 'Rooms: Open edge (no wall) · Shadow gap here - each a ✓ to switch on / off' },
+      { keys: ['Right-click an edge'], what: 'Rooms: Open edge (no wall) · Shadow gap here, each a ✓ to switch on / off' },
+      { keys: ['Height'], what: 'Area, Size section: perimeter × height = wall area, for shaft walls (draw the shaft, give its height) · Thickness: area × thickness = volume' },
     ],
   },
   {
@@ -31,15 +33,15 @@ export const QTO_KEYS: KeySection[] = [
       { keys: ['Shift'], what: 'Hold: ortho for the moment · Rectangle: a square' },
       { keys: ['M'], what: 'Magnifier on / off (a round loupe next to the pointer)' },
       { keys: ['Alt+wheel'], what: 'Magnifier: more / less magnification (×2 to ×8)' },
-      { keys: ['Crosshair'], what: 'Tool bar button: lines across the whole sheet through the pointer' },
+      { keys: ['Crosshair'], what: 'On the tool bar, or in the ▾ beside Snap: lines across the whole sheet through the pointer' },
     ],
   },
   {
     title: 'Selecting (Select tool)',
     rows: [
       { keys: ['Click'], what: 'Select a shape · Shift+click / Ctrl+click: add or take it out' },
-      { keys: ['Drag →'], what: 'On empty paper, left to right: window - selects what is wholly inside (solid blue box)' },
-      { keys: ['Drag ←'], what: 'Right to left: crossing - selects what the box touches (dashed green box)' },
+      { keys: ['Drag →'], what: 'On empty paper, left to right: window, selects what is wholly inside (solid blue box)' },
+      { keys: ['Drag ←'], what: 'Right to left: crossing, selects what the box touches (dashed green box)' },
       { keys: ['Shift+drag', 'Ctrl+drag'], what: 'Window / crossing: the shapes go into or out of the selection' },
       { keys: ['Drag a shape'], what: 'Move the selection · Alt+drag: copy it' },
       { keys: ['Del'], what: 'Delete the selected shapes (the drawing has the keyboard: click it first)' },
@@ -54,6 +56,7 @@ export const QTO_KEYS: KeySection[] = [
       { keys: ['Double-click a node'], what: 'Delete it · also right-click › Delete node, or Alt+click' },
       { keys: ['Click an end grip', '4.2', 'Enter'], what: 'That end segment exactly that long, in the same direction' },
       { keys: ['Drag a middle dot'], what: 'Add a node there; on an arc: reshape it (Alt = the other one)' },
+      { keys: ['Drag a corner'], what: 'Of a rectangle: the other corners follow, it stays a rectangle · Alt+drag: that corner alone' },
     ],
   },
   {
@@ -68,7 +71,7 @@ export const QTO_KEYS: KeySection[] = [
       { keys: ['Shift+C'], what: 'Close an area (or cut-out) and finish' },
       { keys: ['✕ Cancel'], what: 'On the bar: throw the shape away (Bring back / Ctrl+Z for 15 s)' },
       { keys: ['Backspace'], what: 'Count: take back the last count' },
-      { keys: ['D'], what: 'Count: doors not on a wall (cores, partitions) - each click a door of the schedule, counted in it; the next clicks use the same door (▾ = another)' },
+      { keys: ['D'], what: 'Count: doors not on a wall (cores, partitions): each click a door of the schedule, counted in it; the next clicks use the same door (▾ = another)' },
     ],
   },
   {
@@ -77,7 +80,7 @@ export const QTO_KEYS: KeySection[] = [
       { keys: ['Wheel'], what: 'Zoom where the pointer is · Ctrl+wheel: faster · Shift+wheel: sideways' },
       { keys: ['Middle-drag', 'Right-drag', 'Space+drag'], what: 'Pan (a plain drag on the paper selects, it does not pan)' },
       { keys: ['←', '↑', '→', '↓'], what: 'Pan' },
-      { keys: ['Home', '+', '−'], what: 'Fit the sheet · zoom in / out' },
+      { keys: ['Home', '+', '-'], what: 'Fit the sheet · zoom in / out' },
       { keys: ['PgUp', 'PgDn'], what: 'Previous / next sheet (in this tab)' },
       { keys: ['Ctrl+Tab', 'Ctrl+Shift+Tab'], what: 'Next / previous drawing tab' },
       { keys: ['Ctrl+W', 'Middle-click'], what: 'Close the drawing tab' },
@@ -89,9 +92,10 @@ export const QTO_KEYS: KeySection[] = [
     rows: [
       { keys: ['Click'], what: 'Open the sheet (its tab if it is open, else a new tab)' },
       { keys: ['Ctrl+click', 'Middle-click'], what: 'Open the sheet in a new tab' },
-      { keys: ['Shift+click', 'Ctrl+Shift+click'], what: 'Pick several sheets (a run / one more) - then drag them under a heading (in the “As arranged” order)' },
+      { keys: ['Shift+click', 'Ctrl+Shift+click'], what: 'Pick several sheets (a run / one more), then drag them under a heading (in the “As arranged” order)' },
       { keys: ['Double-click', 'F2'], what: 'Rename the sheet' },
       { keys: ['Right-click'], what: 'Open in a new tab · rename · split a bound set into sheets · register · remove' },
+      { keys: ['Find a sheet or a word on it'], what: 'The search above the drawings also finds words written on the sheets · a scan has no text, and the search says so' },
     ],
   },
   {
@@ -103,6 +107,31 @@ export const QTO_KEYS: KeySection[] = [
       { keys: ['F2'], what: 'Rename the take-off or heading picked' },
       { keys: ['Del'], what: 'Delete the take-offs / headings picked (asks first; Ctrl+Z brings them back)' },
       { keys: ['Esc'], what: 'Nothing picked' },
+    ],
+  },
+  {
+    title: 'Above the drawing: filters',
+    rows: [
+      { keys: ['What ▾'], what: 'Show only ceilings, bulkheads, shadow gaps or one item (several can be ticked) · also filters the take-off list, the panel and Finalize' },
+      { keys: ['People ▾'], what: 'Show only the shapes of some people · also filters the take-off list, the panel and Finalize' },
+      { keys: ['Alt+eye'], what: 'On the eye of a take-off or a room line: show only this one · Show all clears it' },
+    ],
+  },
+  {
+    title: 'Export and schedules',
+    rows: [
+      { keys: ['Export ▾'], what: 'Take-off quantities (Excel), or the consultant’s BOQ filled in (Excel): a new copy, their file is never changed' },
+      { keys: ['Subframe'], what: 'Door schedule: two sides + the top of the opening. Automatic = every door but metal ones; Yes or No for one door or several' },
+    ],
+  },
+  {
+    title: 'A room’s ceiling on another sheet (RCP)',
+    rows: [
+      { keys: ['Room list'], what: 'On the ceiling plan: pick the room in the list, press “+ False ceiling”, then draw it. Its outline shows there dashed' },
+      { keys: ['Put in place'], what: 'Once for each pair of sheets: the plan lies over the ceiling sheet; drag it, or click a corner and then its place' },
+      { keys: ['Backspace'], what: 'While putting sheets in place: one point back' },
+      { keys: ['Esc'], what: 'While putting sheets in place: let go of the point picked, else leave it for later' },
+      { keys: ['Enter'], what: 'While putting sheets in place: keep it' },
     ],
   },
 ];

@@ -81,9 +81,10 @@ export function fixed(x: number, d: number): string {
 
 /** decimals for a measure: lengths in m, areas in m², volumes in m³, counts whole */
 export function decimalsFor(m: Measure | 'nr' | string, f: QtoFmt = cur): number {
-  if (m === 'len' || m === 'perim' || m === 'llen' || m === 'm') return f.dm;
-  if (m === 'area' || m === 'form' || m === 'm²' || m === 'm2') return f.da;
-  if (m === 'vol' || m === 'lvol' || m === 'm³' || m === 'm3') return f.dv;
+  if (m === 'len' || m === 'perim' || m === 'llen' || m === 'sfr' || m === 'm') return f.dm;
+  // (wph, wpv: waterproofing; pea: polythene; blv: blinding - model.ts MEASURE_UNIT)
+  if (m === 'area' || m === 'form' || m === 'wph' || m === 'wpv' || m === 'pea' || m === 'warea' || m === 'm²' || m === 'm2') return f.da;
+  if (m === 'vol' || m === 'lvol' || m === 'blv' || m === 'm³' || m === 'm3') return f.dv;
   if (m === 'mm') return f.dmm;
   if (m === 'kg') return 2;
   return 0;

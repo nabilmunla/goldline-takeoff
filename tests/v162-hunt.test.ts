@@ -33,7 +33,7 @@ test('BUG-001: a column inserted by the consultant - the difference is against t
   const x1 = strFromU8(unzipSync(r.bytes)['xl/worksheets/sheet1.xml']);
   // the sheet now runs A..G: the new columns are H and I; Qty is in D
   assert.match(x1, /<c r="H5"[^>]*><v>118\.75<\/v><\/c><c r="I5"[^>]*><f>H5-D5<\/f><v>-1\.75<\/v><\/c>/);
-  assert.equal(readXlsx(r.bytes).sheet('Bill 2 - Concrete').rows.get(3)?.[8]?.v, 'Measured Qty');
+  assert.equal(readXlsx(r.bytes).sheet('Bill 2 - Concrete').rows.get(3)?.[8]?.v, 'Total Measured Qty');
 });
 
 test('BUG-001: a row whose quantity cell holds text is left out, even with the right item ref', () => {
@@ -43,10 +43,9 @@ test('BUG-001: a row whose quantity cell holds text is left out, even with the r
   apply(st, [[l21.id, 'tq', 118.75]]);
   const t = targetsFromBoq(buildModel(st))[0];
   // a column inserted AND no header row to find the columns again: the import's quantity column (C) now holds the
-  // description - the item ref (A) still matches, but that row is left out, not given a difference against text
-  const r = fillWorkbook(new Uint8Array(readFileSync(new URL('./fixtures/fill-consultant-colshift-nohead.xlsx', import.meta.url))), t);
-  assert.equal(r.filled, 0);
-  assert.ok(r.skipped.some((s) => s.ref === '2.1' && /holds something else/.test(s.why)));
+  // description - the item ref (A) still matches, but that row is not taken: no figure, no difference against text
+  // (0.24.0: none of the five rows reads as its line, so no copy at all)
+  assert.throws(() => fillWorkbook(new Uint8Array(readFileSync(new URL('./fixtures/fill-consultant-colshift-nohead.xlsx', import.meta.url))), t), /: 5 lines are no longer .*no copy was made/);
 });
 
 // ---- BUG-003

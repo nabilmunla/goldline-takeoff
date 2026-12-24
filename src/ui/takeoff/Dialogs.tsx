@@ -3,7 +3,7 @@ import { watchDraft } from '../closeGuards';
 import { useMemo, useState, type ReactNode, useEffect, useRef } from 'react';
 import type { Op } from '../../engine/types';
 import { dist, ratioOf, scaleFromRatio, STANDARD_SCALES, type Pt } from '../../engine/qto/geometry';
-import { alreadyLinked, MEASURE_LABEL, MEASURE_UNIT, measuresFor, measureOf, mainMeasure, flattenMirror, mirrorPath, pageKey, emptyQty, type QtoModel, type Shape, type TItem, type Measure, headingPath } from '../../engine/qto/model';
+import { alreadyLinked, MEASURE_LABEL, MEASURE_UNIT, measuresFor, measureOf, mainMeasure, flattenMirror, mirrorPath, pageKey, emptyQty, type QtoModel, type Shape, type TItem, type Measure, headingPath, doorQty } from '../../engine/qto/model';
 import { linkOps, dummyOps } from '../../engine/qto/ops';
 import { measureForUnit, unitMismatch } from '../../engine/qto/units';
 import { fmtQty, parseNum } from '../format';
@@ -21,7 +21,16 @@ export function Modal({ title, sub, children, onClose, wide, cls }: { title: str
   // tick is disabled) left the keyboard on the button behind it, and Esc did nothing
   const box = useRef<HTMLDivElement>(null);
   // (the document it is in: the drawing's own window too - v0.16.3; there the main document's focus is elsewhere)
-  useEffect(() => { if (box.current && !box.current.contains(box.current.ownerDocument.activeElement)) box.current.focus(); }, []);
+  useEffect(() => {
+    const el = box.current, doc = el?.ownerDocument, win = doc?.defaultView;
+    if (!el || !doc || !win) return;
+    if (!el.contains(doc.activeElement)) el.focus();
+    // (opened by a press on the drawing - a note, a scale: when the press is over the browser gives the keyboard to the drawing,
+    // what is typed went to the tools' keys and Esc closed nothing. It comes back to the field that had it)
+    const at = doc.activeElement as HTMLElement | null;
+    const t = win.setTimeout(() => { if (!el.contains(doc.activeElement) && [...doc.querySelectorAll('.scrim')].pop() === el.parentElement) (at && el.contains(at) ? at : el).focus(); }, 0);
+    return () => win.clearTimeout(t);
+  }, []);
   // (and when the keyboard was left nowhere - a dialog opened over this one and closed again: Esc still closes the
   // one on top - 0.23.2, DeepSeek #47)
   const closeRef = useRef(onClose);
@@ -245,7 +254,7 @@ export function RepeatDialog({ count, current, onClose, onSave }: { count: numbe
   const [v, setV] = useState(String(current));
   const n = parseNum(v);
   return (
-    <Modal title="Repeat" onClose={onClose} sub={<>Counts {count > 1 ? 'these shapes' : 'this shape'} several times without drawing it again: typical floors (×12), both faces of a wall (×2), identical units.</>}>
+    <Modal title="Repeat" onClose={onClose} sub={<>Counts {count > 1 ? 'these shapes' : 'this shape'} several times without drawing it again: typical floors (×12), identical units. Both faces of a wall: use its Times instead, so its doors count once.</>}>
       <div className="row">
         <label>Times</label>
         <input className="input" autoFocus value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && n && n > 0 && onSave(n)} />
@@ -333,7 +342,8 @@ export function LinkDialog({ model, item, readOnly, onClose, onCommit, toast, by
   item: TItem;
   readOnly: boolean;
   onClose: () => void;
-  onCommit: (ops: Op[], label: string) => void;
+  /** chosen: the quantity somebody picked in the dialog (or it was opened for); null = "From unit" */
+  onCommit: (ops: Op[], label: string, chosen?: Measure | null) => boolean;
   toast: (t: ReactNode, opts?: { action?: { label: string; fn: () => void } }) => void;
   /** v0.16: who is linking (an additional item made here records who added it) */
   by?: { username: string; name: string };
@@ -350,8 +360,8 @@ export function LinkDialog({ model, item, readOnly, onClose, onCommit, toast, by
   const [nd, setNd] = useState({ ref: '', desc: item.name, unit: unitFor(mainMeasure(item)) });
   // a door of the door schedule: its number (doors placed on walls)
   const isDoor = item.id.startsWith('ds:');
-  const qty = model.qty.get(item.id) ?? { ...emptyQty(), cnt: isDoor ? model.doorCount.get(item.id) ?? 0 : 0 };
-  const measures: Measure[] = isDoor ? ['cnt'] : measuresFor(item);
+  const qty = isDoor ? doorQty(model, item.id) : model.qty.get(item.id) ?? emptyQty();
+  const measures: Measure[] = measuresFor(item);
   const rows = useMemo(() => (model.boqById.size ? flattenMirror(model, q).filter((r) => r.bt === 'item' || q === '').slice(0, 400) : []), [model, q]);
   const dms = model.dummies.filter((d) => !q.trim() || d.desc.toLowerCase().includes(q.trim().toLowerCase()));
   // (v0.16: additional items listed on their own once the BOQ is here; matched temporary lines are their BOQ line)
@@ -365,18 +375,18 @@ export function LinkDialog({ model, item, readOnly, onClose, onCommit, toast, by
     if (!(f > 0)) { toast(<span>The factor must be more than 0 — it is “×{factor}”.</span>); return; }
     // a line of the BOQ copy that is this take-off's own additional item: linked to the item itself
     const to = linkTarget(model, to0);
-    if (alreadyLinked(model, item.id, to)) { toast(<span>“{item.name}” is already linked to {label} — it would count twice.</span>); return; }
-    let m = ms ?? measureForUnit(unit) ?? mainMeasure(item);
+    let m = ms ?? measureForUnit(unit, item) ?? mainMeasure(item);
+    if (alreadyLinked(model, item.id, to, m)) { toast(<span>“{item.name}” is already linked to {label} — it would count twice.</span>); return; }
     // the line's unit asks for something this take-off can't give yet (a volume from an area without
     // a thickness): linked as the line asks - it gets 0 until the size is given, and says so
     // (linking the area into an m³ line instead would stay wrong after the thickness is added)
     if (!measures.includes(m)) {
-      onCommit(linkOps(item.id, to, m, f).ops, 'Linked to BOQ');
-      toast(<span>Linked to {label} as {MEASURE_LABEL[m].toLowerCase()} — <b>0 until “{item.name}” has a {m === 'vol' ? 'thickness' : m === 'area' ? 'height' : 'size'}</b> (set it in its details).</span>, showIn(to));
+      if (!onCommit(linkOps(item.id, to, m, f).ops, 'Linked to BOQ', ms)) return;
+      toast(<span>Linked to {label} as {MEASURE_LABEL[m].toLowerCase()} — <b>0 until “{item.name}” has a {m === 'vol' ? 'thickness' : m === 'area' || m === 'warea' ? 'height' : 'size'}</b> (set it in its details).</span>, showIn(to));
       onClose();
       return;
     }
-    onCommit(linkOps(item.id, to, m, f).ops, 'Linked to BOQ');
+    if (!onCommit(linkOps(item.id, to, m, f).ops, 'Linked to BOQ', ms)) return;
     toast(<span>Linked to {label}: {MEASURE_LABEL[m].toLowerCase()} {fq(measureOf(qty, m) * (f), m)} {MEASURE_UNIT[m]}{unitMismatch(unit, m) ? ` — careful, the line is in ${unit}` : ''}.</span>, showIn(to));
     onClose();
   };
@@ -431,8 +441,8 @@ export function LinkDialog({ model, item, readOnly, onClose, onCommit, toast, by
           <select className="input sm unit" value={nd.unit} onChange={(e) => setNd({ ...nd, unit: e.target.value })}>{['m2', 'm', 'm3', 'nr', 'kg', 'item'].map((u) => <option key={u}>{u}</option>)}</select>
           <button className="btn sm primary" disabled={!nd.desc.trim() || !(f > 0)} title={f > 0 ? '' : 'The factor must be more than 0'} onClick={() => {
             const d = dummyOps(model, nd);
-            const m = ms ?? measureForUnit(nd.unit) ?? mainMeasure(item);
-            onCommit([...d.ops, ...linkOps(item.id, d.id, m, f).ops], 'Temporary line + link');
+            const m = ms ?? measureForUnit(nd.unit, item) ?? mainMeasure(item);
+            if (!onCommit([...d.ops, ...linkOps(item.id, d.id, m, f).ops], 'Temporary line + link', ms)) return;
             toast(<span>Temporary line made and linked. Match it to the real BOQ line once the BOQ is attached.</span>);
             onClose();
           }}>Make and link</button>
@@ -445,8 +455,8 @@ export function LinkDialog({ model, item, readOnly, onClose, onCommit, toast, by
         <AddDialog model={model} mode="link" onClose={() => setAddNew(false)} onSave={(fd) => {
           if (!(f > 0)) { toast(<span>The factor must be more than 0 — it is “×{factor}”.</span>); return; }
           const d = additionalItemOps(model, fd, by ?? { username: '', name: '' });
-          const m = ms ?? measureForUnit(fd.unit) ?? mainMeasure(item);
-          onCommit([...d.ops, ...linkOps(item.id, d.id, m, f).ops], 'Additional item + link');
+          const m = ms ?? measureForUnit(fd.unit, item) ?? mainMeasure(item);
+          if (!onCommit([...d.ops, ...linkOps(item.id, d.id, m, f).ops], 'Additional item + link', ms)) return;
           toast(<span>Added the additional item “{fd.desc.trim()}” and linked <b>{item.name}</b> to it. It reaches the BOQ flagged Additional – QS.</span>, showIn(d.id));
           setAddNew(false);
           onClose();
@@ -456,6 +466,6 @@ export function LinkDialog({ model, item, readOnly, onClose, onCommit, toast, by
   );
 }
 
-const unitFor = (m: Measure) => (m === 'area' ? 'm2' : m === 'vol' ? 'm3' : m === 'cnt' ? 'nr' : 'm');
+const unitFor = (m: Measure) => (m === 'area' || m === 'warea' ? 'm2' : m === 'vol' ? 'm3' : m === 'cnt' ? 'nr' : 'm');
 
 // HUB: the dialog that attaches the BOQ source to a take-off goes here (it replaces the old "Link to an estimate" picker).

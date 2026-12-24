@@ -5,41 +5,121 @@
 //
 // - Every imported line remembers where it came from (src = importId:file:sheet:row) and every import
 //   remembers its files, sheets, header rows and columns (imp:<id> files). So each line finds its row.
-// - The copy is the consultant's file untouched except: two new columns after the last used one on each
-//   sheet that has lines ("Takeoff QS Qty" and "Difference" = QS - BOQ, a live formula with its value), and one
-//   new sheet for lines the consultant's BOQ doesn't have (additional items from a QS, lines added here).
+// - The copy is the consultant's file untouched except: new columns after the last used one on each sheet that has
+//   lines - "<name> Qty" for each person who measured (0.24.0), "Total Measured Qty" (their SUM; a team can give it a name of its own, accounts.ts totalHeadOf) and "Difference" (total -
+//   BOQ), live formulas with their values - and one new sheet for lines the consultant's BOQ doesn't have (additional
+//   items from a QS, lines added here).
 //   Their formulas, merged cells, print setup, macros (.xlsm) stay as they are: nothing is moved.
-// - A row is filled only if it still holds that line (its quantity or item ref as imported): a file that
-//   changed since the import never gets numbers in the wrong rows. Lines not measured stay blank, not 0.
+// - A row is filled only if it still holds that line (its item ref and description as imported): a file that
+//   changed since the import never gets numbers in the wrong rows. Lines not measured stay blank, not 0. A few odd
+//   rows are left out and listed; when rows have moved there is no copy at all (0.24.0, movedOn).
 // No DOM, no Node: the zip and the XML are handled here (fflate), so it runs in the app and in tests.
 import { unzipSync, zipSync, strFromU8, strToU8, type Zippable } from 'fflate';
-import { readXlsx, colName, cellRef, decodeXml, shiftFormula } from './xlsx';
-import { analyseSheet, parseNumber } from './boqimport';
+import { readXlsx, colName, cellRef, decodeXml, shiftFormula, type XWorkbook } from './xlsx';
+import { analyseSheet, parseNumber, type ColMap, type SheetPlan } from './boqimport';
 import type { BoqModel, BoqNode } from './boq';
+import { round3, type Split } from './qto/peoplesplit';
+import { measureForUnit } from './qto/units';
+import { numStyles } from './numstyles';
 
 /** a quantity cell as a number: a figure, or a figure typed as text ("2,298"); null when empty or other text */
 const qtyOf = (v: unknown): number | null => (typeof v === 'number' ? (Number.isFinite(v) ? v : null) : typeof v === 'string' ? parseNumber(v) : null);
+type Cols = Partial<Record<'ref' | 'desc' | 'qty' | 'unit' | 'rate' | 'amt', number>>;
+type RowCells = Map<number, Record<number, { v?: unknown }>>;
+type Held = { row: number; ref: string; desc: string; q0: number | null };
+const text = (v: unknown) => (v === undefined || v === null ? '' : norm(String(v)));
+const alike = (cell: unknown, desc: string) => { const a = text(cell), b = norm(desc).slice(0, 30); return !!b && a.startsWith(b); };
+/** a sheet's item rows -> their whole description as the import reads it (norm), and each description's rows */
+interface Texts { at: Map<number, string>; rows: Map<string, number[]> }
+function textsOf(plan: SheetPlan | null): Texts {
+  const at = new Map<number, string>(), rows = new Map<string, number[]>();
+  for (const r of plan?.rows ?? []) { const d = r.kind === 'item' ? norm(r.desc) : ''; if (d) { at.set(r.r, d); rows.set(d, [...(rows.get(d) ?? []), r.r]); } }
+  return { at, rows };
+}
+
 /**
- * The row still holds this line (0.21 Deep ritual: quantities typed as text, as some client BOQs have them, count as
- * figures): its quantity; or its item ref with a quantity cell that is empty, a figure, or - when the import read
- * no quantity there ("Item", "Sum") - text again; or (neither imported) its description. Other text in a quantity
- * cell that had a figure is not this line's quantity: the row is left out, never a difference worked out on it.
+ * Which of a sheet's lines are still in the row they were imported from, read with these columns. What a line IS is
+ * its item ref and its description; an equal quantity is never enough (0.24.0, bug hunt A5-2: rows moved by one, and
+ * the next line's quantity was the same "1"). Refs start again on every page (A, B, C...) and descriptions repeat
+ * ("Ditto"), so either counts alone only when no other line of the sheet has it; both together count. Lines that say
+ * nothing of their own stand when the nearest line above and below that does is still in its row.
+ * Lines renumbered after one was put in or taken out (0.24.0, A5-2 follow-up: old 1.3 is now 1.4, and 1.3 is another
+ * line): a row whose description is not this line's is not this line when this line's stands in another row, or when
+ * the row's own is that of another line gone from its row - whatever the ref says. A description that is in neither
+ * place (edited in the app, or by the consultant) leaves the ref, and the lines around it, to say so.
+ * The quantity cell (0.21): empty, a figure (also typed as text), or text where the import read no figure either;
+ * other text there is not this line's quantity, and no difference is worked out on it.
  */
-function holdsLine(l: { q0: number | null; ref: string; desc?: string }, qv: unknown, rv: unknown, dv: unknown): boolean {
-  const qn = qtyOf(qv);
-  if (l.q0 !== null && qn !== null && same(qn, l.q0)) return true;
-  const qtyOk = qv === undefined || qv === null || qv === '' || qn !== null || l.q0 === null;
-  if (!!l.ref && rv !== undefined && rv !== null && norm(String(rv)) === norm(l.ref) && qtyOk) return true;
-  return l.q0 === null && !l.ref && typeof dv === 'string' && !!l.desc && norm(dv).startsWith(norm(l.desc).slice(0, 30)) && qtyOk;
+function linesHeld<L extends Held>(lines: L[], rows: RowCells, c: Cols, now: Texts): Set<L> {
+  const held = new Set<L>();
+  if (!c.qty) return held;
+  const count = (k: (l: L) => string) => { const m = new Map<string, number>(); for (const l of lines) m.set(k(l), (m.get(k(l)) ?? 0) + 1); return m; };
+  const refs = count((l) => norm(l.ref)), descs = count((l) => norm(l.desc).slice(0, 30));
+  /** the rows each description was imported from; is the row's whole description still this line's */
+  const home = new Map<string, Set<number>>();
+  for (const l of lines) { const d = norm(l.desc); (home.get(d) ?? home.set(d, new Set()).get(d)!).add(l.row); }
+  const whole = (row: number, d: string) => !!d && (now.at.get(row) === d || (!!c.desc && text(rows.get(row)?.[c.desc]?.v) === d));
+  const moved = (row: number, d: string) => {
+    if ((now.rows.get(d) ?? []).some((r) => !home.get(d)!.has(r))) return true;
+    const other = home.get(now.at.get(row) ?? text(c.desc ? rows.get(row)?.[c.desc]?.v : ''));
+    return !!other && [...other].some((r) => !whole(r, now.at.get(row) ?? text(rows.get(row)?.[c.desc!]?.v)));
+  };
+  /** 1: it is this line; -1: it is not; 0: nothing of its own says so */
+  const says = lines.map((l) => {
+    const cells = rows.get(l.row);
+    const qv = cells?.[c.qty!]?.v, rv = c.ref ? cells?.[c.ref]?.v : undefined, dv = c.desc ? cells?.[c.desc]?.v : undefined;
+    const qn = qtyOf(qv);
+    if (!(qv === undefined || qv === null || qv === '' || qn !== null || l.q0 === null)) return { l, k: -1 };
+    const q = l.q0 !== null && qn !== null && same(qn, l.q0);
+    const all = whole(l.row, norm(l.desc));
+    // (an amount's words may stand in the Rate column, beside a heading: the import read them there - 0.24.0)
+    const r = !!l.ref && text(rv) === norm(l.ref), d = all || alike(dv, l.desc);
+    const r1 = r && refs.get(norm(l.ref)) === 1, d1 = d && descs.get(norm(l.desc).slice(0, 30)) === 1;
+    if (!all && norm(l.desc) && moved(l.row, norm(l.desc))) return { l, k: -1 };
+    if (r1 && !all && norm(l.desc)) return { l, k: 0 };
+    if ((r && d && (r1 || d1 || q)) || r1 || (d1 && (q || !l.ref || !text(rv)))) return { l, k: 1 };
+    if (r || d || (q && !text(rv) && !text(dv))) return { l, k: 0 };
+    return { l, k: -1 };
+  }).sort((a, b) => a.l.row - b.l.row);
+  says.forEach((x, i) => {
+    let up = i, dn = i;
+    if (x.k === 0) { while (up >= 0 && says[up].k === 0) up--; while (dn < says.length && says[dn].k === 0) dn++; }
+    if (x.k === 1 || (x.k === 0 && says[up]?.k !== -1 && says[dn]?.k !== -1)) held.add(x.l);
+  });
+  return held;
+}
+
+/**
+ * The columns to read this file's sheet with: the import's, or its header's now (a column put in or taken out since),
+ * whichever more lines are found with - then whichever more quantities are as imported (0.24.0, bug hunt S4-2: a
+ * column put in before Qty, empty or numbered, leaves every ref findable both ways), then whichever has more figures.
+ * Still even: the import's, picked by hand maybe.
+ */
+function columnsNow<L extends Held>(lines: L[], rows: RowCells, imp: ImportSheet, wb: XWorkbook): { cols: Cols; useNow: boolean; held: Set<L>; headerRow: number } {
+  const read = (force?: { headerRow: number; cols: ColMap }) => { try { return analyseSheet(wb, imp.name, force); } catch { return null; } };
+  const plan = read(), now = plan?.cols, impC = imp.cols!;
+  const alikeCols = (['ref', 'desc', 'qty', 'unit'] as const).every((k) => impC[k] === now?.[k]);
+  const rate = (c: Cols, p: SheetPlan | null) => {
+    const held = linesHeld(lines, rows, c, textsOf(p));
+    let sameQ = 0, figs = 0;
+    for (const l of lines) { const n = qtyOf(rows.get(l.row)?.[c.qty!]?.v); if (n !== null) { figs++; if (l.q0 !== null && same(n, l.q0)) sameQ++; } }
+    return { held, by: [held.size, sameQ, figs] };
+  };
+  const a = rate(impC, alikeCols || !impC.desc ? plan : read({ headerRow: imp.headerRow ?? 1, cols: impC as ColMap }));
+  const asImp = { cols: impC, useNow: false, held: a.held, headerRow: plan?.headerRow ?? 0 };
+  if (!now?.qty || alikeCols) return asImp;
+  const b = rate(now, plan);
+  const i = a.by.findIndex((v, k) => v !== b.by[k]);
+  return i >= 0 && b.by[i] > a.by[i] ? { ...asImp, cols: now, useNow: true, held: b.held } : asImp;
 }
 
 export interface ImportSheet { name: string; headerRow?: number; cols?: Partial<Record<'ref' | 'desc' | 'qty' | 'unit' | 'rate' | 'amt', number>> }
 export interface ImportFile { name: string; sheets: ImportSheet[] }
 
 /** one BOQ line that came from the file */
-export interface FillLine { si: number; row: number; ref: string; desc: string; q0: number | null; qs: number | null; id?: string }
+export interface FillLine { si: number; row: number; ref: string; desc: string; q0: number | null; qs: number | null; id?: string; /** qs per person (0.24.0; '' = not known): adds up to qs */ who?: Split; unit?: string }
 /** a line the consultant's file doesn't have (an additional item from a QS, a line added in the app) */
-export interface FillAdd { kind: 'qs' | 'app'; bill: string; loc: string; ref: string; desc: string; unit: string; qs: number | null; by: string; id?: string }
+export interface FillAdd { kind: 'qs' | 'app'; bill: string; loc: string; ref: string; desc: string; unit: string; qs: number | null; by: string; id?: string; who?: Split }
 /** one file of one import, with everything to write into its copy */
 export interface FillTarget { key: string; file: ImportFile; lines: FillLine[]; adds: FillAdd[] }
 
@@ -56,7 +136,7 @@ export interface FillResult {
   addSheet: string | null;
 }
 
-export const QS_HEAD = 'Measured Qty';
+export const QS_HEAD = 'Total Measured Qty';
 export const DIFF_HEAD = 'Difference (QS - BOQ)';
 export const ADD_SHEET = 'Added lines';
 
@@ -86,7 +166,8 @@ export function parseImports(raw: Map<string, string> | undefined): Map<string, 
 /** a row of either model, reduced to what filling needs */
 interface Row { id: string; par: string | null; kind: 'group' | 'item' | 'note'; src: string; ref: string; desc: string; unit: string; q0: number | null; qs: number | null; qa: '' | 'a' | 'n' | 'g'; loc: string; by: string; gone: boolean }
 
-function targetsOf(rows: Row[], imports: Map<string, ImportFile[]>): FillTarget[] {
+function targetsOf(rows: Row[], imports: Map<string, ImportFile[]>, people?: ReadonlyMap<string, Split>): FillTarget[] {
+  const who = (r: Row) => { const s = r.qs === null ? undefined : people?.get(r.id); return s ? { who: s } : {}; };
   const byId = new Map(rows.map((r) => [r.id, r]));
   const targets = new Map<string, FillTarget>();
   const target = (imp: string, fi: number): FillTarget | null => {
@@ -117,12 +198,12 @@ function targetsOf(rows: Row[], imports: Map<string, ImportFile[]>): FillTarget[
     const s = r.src ? parseSrc(r.src) : null;
     if (s && s.si !== null && s.row !== null && r.qa !== 'a') {
       const t = target(s.imp, s.fi);
-      if (t) { t.lines.push({ si: s.si, row: s.row, ref: r.ref, desc: r.desc, q0: r.q0, qs: r.qs, id: r.id }); continue; }
+      if (t) { t.lines.push({ si: s.si, row: s.row, ref: r.ref, desc: r.desc, q0: r.q0, qs: r.qs, id: r.id, unit: r.unit, ...who(r) }); continue; }
     }
     // not from a file: an additional item from a QS always; a line added here only if it was measured
     if (r.qa !== 'a' && r.qs === null) continue;
     const h = home(r);
-    const add: FillAdd = { kind: r.qa === 'a' ? 'qs' : 'app', bill: h.bill, loc: r.loc, ref: r.ref, desc: r.desc, unit: r.unit, qs: r.qs, by: r.by, id: r.id };
+    const add: FillAdd = { kind: r.qa === 'a' ? 'qs' : 'app', bill: h.bill, loc: r.loc, ref: r.ref, desc: r.desc, unit: r.unit, qs: r.qs, by: r.by, id: r.id, ...who(r) };
     if (h.t) h.t.adds.push(add); else loose.push(add);
   }
   const list = [...targets.values()].filter((t) => t.lines.length || t.adds.length);
@@ -131,11 +212,12 @@ function targetsOf(rows: Row[], imports: Map<string, ImportFile[]>): FillTarget[
   return list;
 }
 
-/** the estimation project: the Take-off column (every linked take-off project) */
-export function targetsFromBoq(m: BoqModel): FillTarget[] {
+/** the estimation project: the Take-off column (every linked take-off project). `people`: bridge.ts takeoffPeople of the same
+ *  take-offs - a column per person (left out: the total alone) */
+export function targetsFromBoq(m: BoqModel, people?: ReadonlyMap<string, Split>): FillTarget[] {
   const rows: Row[] = [];
   for (const n of m.byId.values()) rows.push(rowOfNode(n));
-  return targetsOf(rows, parseImports(m.imports));
+  return targetsOf(rows, parseImports(m.imports), people);
 }
 function rowOfNode(n: BoqNode): Row {
   return {
@@ -144,11 +226,12 @@ function rowOfNode(n: BoqNode): Row {
   };
 }
 
-/** the take-off project's copy of the BOQ: what this take-off measured per line */
+/** the take-off project's copy of the BOQ: what this take-off measured per line. `people`: peoplesplit.ts splitTargets */
 export function targetsFromMirror(
   mirror: Iterable<{ id: string; bt: 'group' | 'item' | 'note'; par: string | null; src: string; ref: string; desc: string; unit: string; qty: number | null; q0?: number | null; qa: '' | 'a' | 'n' | 'g'; loc: string; qby: string }>,
   imports: Map<string, string>,
   totals: Map<string, number>,
+  people?: ReadonlyMap<string, Split>,
 ): FillTarget[] {
   const rows: Row[] = [];
   for (const r of mirror) {
@@ -156,12 +239,29 @@ export function targetsFromMirror(
     // the consultant's quantity at import (a copy made by an older app has none: the BOQ quantity stands in)
     rows.push({ id: r.id, par: r.par, kind: r.bt, src: r.src, ref: r.ref, desc: r.desc, unit: r.unit, q0: r.q0 !== undefined ? r.q0 : r.qty, qs: t === undefined ? null : t, qa: r.qa, loc: r.loc, by: r.qby, gone: false });
   }
-  return targetsOf(rows, parseImports(imports));
+  return targetsOf(rows, parseImports(imports), people);
+}
+
+/** a line's shares as they are written, to 3 decimals (a quantity with nobody's name on it: "not known") */
+const sharesOf = (qs: number, who?: Split) => round3(who ?? new Map([['', qs]]), qs);
+/** who has a column in this file's copy, and for how many of its lines: the people with a quantity in it, by name, "Not
+ *  known" last. The same columns on every sheet. Two people with one name: the username is added. */
+export interface FillPerson { username: string; head: string; lines: number }
+export function peopleOf(t: Pick<FillTarget, 'lines' | 'adds'>, nameOf: (username: string) => string = (u) => u): FillPerson[] {
+  const n = new Map<string, number>(), all = [...t.lines, ...t.adds];
+  if (!all.some((l) => l.who)) return []; // (worked out without the people: the total alone)
+  for (const l of all) if (l.qs !== null) for (const [u, v] of sharesOf(l.qs, l.who)) if (v) n.set(u, (n.get(u) ?? 0) + 1);
+  const name = (u: string) => (u ? nameOf(u).trim() || u : 'Not known');
+  const same = new Map<string, number>();
+  for (const u of n.keys()) { const k = norm(name(u)); same.set(k, (same.get(k) ?? 0) + 1); }
+  return [...n].map(([u, lines]) => ({ username: u, head: `${name(u)}${u && same.get(norm(name(u)))! > 1 ? ` (${u})` : ''} Qty`, lines }))
+    .sort((a, b) => (a.username ? 0 : 1) - (b.username ? 0 : 1) || a.head.localeCompare(b.head) || (a.username < b.username ? -1 : 1));
 }
 
 // ---------------------------------------------------------------- the workbook
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// (text that looks like Excel's own escape, "_x0041_", is written so that it reads as typed - 0.24.0, C3-3)
+const esc = (s: string) => s.replace(/_(?=x[0-9a-fA-F]{4}_)/g, '_x005F_').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const num = (x: number) => String(Number(x.toPrecision(15)));
 const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 const same = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
@@ -185,48 +285,118 @@ function sheetParts(files: Record<string, Uint8Array>): { parts: Map<string, str
   return { parts, wbXml, relsXml };
 }
 
+/** every row of a sheet and its cells as written, one without an address where Excel reads it: after the one before it */
+function eachRow(xml: string, f: (r: number, cells: { c: number; x: string }[]) => void): void {
+  let r = 0;
+  for (const m of xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) { r = rowNo(m[1], r); f(r, cellsIn(m[2] ?? '')); }
+}
+const rowNo = (attrs: string, before: number) => { const r = /\sr="(\d+)"/.exec(attrs)?.[1]; return r ? Number(r) : before + 1; };
+function cellsIn(inner: string): { c: number; x: string }[] {
+  let c = 0;
+  return [...inner.matchAll(/<c(?=[\s>/])([^>]*?)(?:\/>|>[\s\S]*?<\/c>)/g)].map((m) => { const a = /\sr="([A-Z]+)\d+"/.exec(m[1])?.[1]; c = a ? cellRef(a + '1').c : c + 1; return { c, x: m[0] }; });
+}
+
 /** the last column used on a sheet: cells (styled empty ones too), merged ranges and the stated dimension */
 function lastCol(xml: string): number {
   let max = 0;
-  for (const m of xml.matchAll(/<c\b[^>]*\br="([A-Z]+)\d+"/g)) max = Math.max(max, cellRef(m[1] + '1').c);
+  eachRow(xml, (_r, cells) => { for (const x of cells) max = Math.max(max, x.c); });
   for (const m of xml.matchAll(/<mergeCell\b[^>]*\bref="[A-Z]+\d+:([A-Z]+)\d+"/g)) max = Math.max(max, cellRef(m[1] + '1').c);
   const d = /<dimension\b[^>]*\bref="[A-Z]+\d+:([A-Z]+)\d+"/.exec(xml);
   if (d) max = Math.max(max, cellRef(d[1] + '1').c);
   return max;
 }
 
-interface CellOut { row: number; cells: string }
+/** `make`: put the row in where the file has none */
+interface CellOut { row: number; cells: string; make?: boolean }
 
 /** new cells added at the end of their rows (they are right of every used column, so the order stays right) */
 function patchRows(xml: string, out: Map<number, CellOut>): { xml: string; missing: number[] } {
   const done = new Set<number>();
+  const make = [...out.values()].filter((o) => o.make).sort((a, b) => a.row - b.row);
+  let r = 0;
   const res = xml.replace(/<row\b([^>]*?)(\/>|>([\s\S]*?)<\/row>)/g, (whole, attrs: string, _end: string, inner: string | undefined) => {
-    const r = Number(/\br="(\d+)"/.exec(attrs)?.[1]);
+    r = rowNo(attrs, r);
+    let put = '';
+    while (make.length && make[0].row <= r) { const n = make.shift()!; if (n.row < r) { done.add(n.row); put += `<row r="${n.row}">${n.cells}</row>`; } }
     const o = out.get(r);
-    if (!o) return whole;
+    if (!o) return put + whole;
     done.add(r);
     // "spans" is a hint of the columns used: it no longer holds
     const a = attrs.replace(/\s+spans="[^"]*"/, '');
-    return `<row${a}>${inner ?? ''}${o.cells}</row>`;
+    return `${put}<row${a}>${inner ?? ''}${o.cells}</row>`;
   });
   return { xml: res, missing: [...out.keys()].filter((r) => !done.has(r)) };
 }
 
-/** the style of a row's cell in a column (so the new cells look like the consultant's quantity cells) */
-function styleAt(xml: string, ref: string): string {
-  const m = new RegExp(`<c\\b[^>]*\\br="${ref}"[^>]*>`).exec(xml) ?? new RegExp(`<c\\b[^>]*\\br="${ref}"[^>]*/>`).exec(xml);
-  const s = m ? /\bs="(\d+)"/.exec(m[0])?.[1] : undefined;
-  return s ? ` s="${s}"` : '';
+/** the style of each row's cell in a column (so the new cells look like the consultant's quantity cells); null: none, Excel's
+ *  own "General", which shows a figure's decimals as they are */
+function stylesOf(xml: string, col: number): (row: number) => number | null {
+  const at = new Map<number, number>();
+  eachRow(xml, (r, cells) => { const s = /^<c\b[^>]*?\ss="(\d+)"/.exec(cells.find((x) => x.c === col)?.x ?? '')?.[1]; if (s) at.set(r, Number(s)); });
+  return (row) => at.get(row) ?? null;
 }
+const sAttr = (s: number | null) => (s === null ? '' : ` s="${s}"`);
+/** does this line show whole numbers when the consultant's cell does: counted, or no unit that is measured, and every figure whole */
+const isWhole = (l: { unit?: string; who?: Split; qs: number | null }, diff: number): boolean => {
+  const ms = measureForUnit(l.unit ?? '');
+  return (ms === null || ms === 'cnt') && [diff, l.qs ?? 0, ...(l.who ? sharesOf(l.qs ?? 0, l.who).values() : [])].every((v) => Math.abs(v - Math.round(v)) < 5e-4);
+};
 
 const strCell = (ref: string, text: string, s = '') => `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${esc(text)}</t></is></c>`;
 const numCell = (ref: string, v: number, s = '') => `<c r="${ref}"${s}><v>${num(v)}</v></c>`;
 
+/** a figure per person, their SUM and what follows from it: the new cells of one line. The columns start at `c1` */
+function peopleCells(row: number, c1: number, people: FillPerson[], l: { qs: number | null; who?: Split }, s: string): { cells: string; total: number } {
+  if (l.qs === null) return { cells: '', total: 0 };
+  const T = colName(c1 + people.length) + row;
+  if (!people.length) return { cells: numCell(T, l.qs, s), total: l.qs };
+  const who = sharesOf(l.qs, l.who);
+  // (whole thousandths added up: the total is what the columns come to, digit for digit)
+  let k = 0;
+  const cells = people.map((p, i) => { const v = who.get(p.username); if (v === undefined) return ''; k += Math.round(v * 1000); return numCell(colName(c1 + i) + row, v, s); }).join('');
+  const total = k / 1000, from = colName(c1) + row, to = colName(c1 + people.length - 1) + row;
+  return { cells: cells + `<c r="${T}"${s}><f>SUM(${from === to ? from : from + ':' + to})</f><v>${num(total)}</v></c>`, total };
+}
+
+const EARLIER = 'This is a filled copy made earlier (it has our quantity columns already). Pick the consultant\'s own file.';
+/** a line on row 1 leaves no row for our headings: they are said in one cell after our columns, which ends like this */
+const NO_ROW_HEAD = `, ${DIFF_HEAD}`;
+/** one of our own filled copies, of this version or an older one: filling it again would put the figures in twice. Told by the headings that
+ *  are always ours, never by the total's: that one can have any name, also one the consultant uses */
+function isFilledCopy(rows: RowCells): boolean {
+  for (const cells of rows.values()) {
+    const t = Object.values(cells).map((x) => (typeof x?.v === 'string' ? x.v.trim() : ''));
+    if (t.includes(DIFF_HEAD) || t.some((x) => x.endsWith(NO_ROW_HEAD)) || (t.includes('Kind') && t.includes('Added by'))) return true;
+  }
+  return false;
+}
+
+/**
+ * Rows put in or taken out since the import (0.24.0): every line below reads as another one, and one that reads like its
+ * neighbour would pass for itself and take the neighbour's figure - so there is no copy at all. Told by the lines that
+ * are not in their rows standing next to each other, or being more than a handful; fewer, apart, are odd rows (left out
+ * and listed, as before). Counted over the whole file.
+ */
+const ODD_ROWS = 5;
+function movedOn(sheets: { lines: FillLine[]; held: Set<FillLine> }[]): string | null {
+  let moved = 0, held = 0, together = false;
+  for (const x of sheets) {
+    let before = true;
+    for (const l of [...x.lines].sort((a, b) => a.row - b.row)) {
+      const here = x.held.has(l);
+      if (here) held++; else { moved++; if (!before) together = true; }
+      before = here;
+    }
+  }
+  if (!together && moved <= ODD_ROWS) return null;
+  return `This file has changed since it was imported: ${moved.toLocaleString('en-US')} lines are no longer in the rows they were read from, so no copy was made.${held ? '' : ' Is it the same file?'} Use “Replace with a new issue…” in BOQ ▾ with this file first (links stay on the matching items), then make the copy.`;
+}
+
 /**
  * The filled copy of one consultant file. `bytes` = the consultant's .xlsx / .xlsm as it is on disk; the
- * result is a new workbook (the caller writes it to a NEW file).
+ * result is a new workbook (the caller writes it to a NEW file). `nameOf`: the name people see for a username.
  */
-export function fillWorkbook(bytes: Uint8Array, t: FillTarget): FillResult {
+export function fillWorkbook(bytes: Uint8Array, t: FillTarget, nameOf?: (username: string) => string, totalHead = QS_HEAD): FillResult {
   const files = unzipSync(bytes);
   if (!files['xl/workbook.xml']) throw new Error('This is not an Excel workbook (.xlsx / .xlsm).');
   // v0.16.3 (fresh-eyes review): a workbook written by another program in a form this doesn't patch safely
@@ -238,8 +408,12 @@ export function fillWorkbook(bytes: Uint8Array, t: FillTarget): FillResult {
   const wb = readXlsx(bytes);
   const { parts, wbXml, relsXml } = sheetParts(files);
   const res: FillResult = { bytes, filled: 0, blank: 0, skipped: [], added: 0, addSheet: null };
+  for (const s of wb.sheetNames) if (s.name.startsWith(ADD_SHEET) || t.file.sheets.some((x) => x.name === s.name)) if (isFilledCopy(wb.sheet(s.name).rows as RowCells)) throw new Error(EARLIER);
+  const styles = numStyles(files['xl/styles.xml'] ? strFromU8(files['xl/styles.xml']) : '');
+  const people = peopleOf(t, nameOf), heads = [...people.map((p) => p.head), totalHead];
   const bySheet = new Map<number, FillLine[]>();
   for (const l of t.lines) bySheet.set(l.si, [...(bySheet.get(l.si) ?? []), l]);
+  const read: { lines: FillLine[]; held: Set<FillLine> }[] = [];
   for (const [si, lines] of bySheet) {
     const sp = t.file.sheets[si];
     const part = sp ? parts.get(sp.name) : undefined;
@@ -254,51 +428,40 @@ export function fillWorkbook(bytes: Uint8Array, t: FillTarget): FillResult {
     // v0.16.2 (QA hunt BUG-001): the columns as they are in THIS file - a column inserted or deleted since the
     // import moves the quantity: found again from the sheet's own header row, as the importer finds it (the
     // import's columns only if the header can't be read)
-    // Which columns: the import's, or the header's now - whichever more of the lines are found in (their quantity
-    // or item ref where those columns say). A tie keeps the import's: columns picked by hand at the import stand.
-    const now = (() => { try { return analyseSheet(wb, sp.name); } catch { return null; } })();
-    const score = (c: ImportSheet['cols'] | null | undefined) => {
-      if (!c?.qty) return -1;
-      let n = 0;
-      for (const l of lines) {
-        const cells = ws.rows.get(l.row);
-        const qv = cells?.[c.qty]?.v, rv = c.ref ? cells?.[c.ref]?.v : undefined;
-        if (holdsLine(l, qv, rv, undefined)) n++;
-      }
-      return n;
-    };
-    const useNow = !!now?.cols?.qty && score(now.cols) > score(sp.cols);
-    const cols = useNow ? now!.cols! : sp.cols!;
+    const { cols, useNow, held, headerRow } = columnsNow(lines, ws.rows as RowCells, sp, wb);
+    read.push({ lines, held });
     const qc2 = cols.qty!;
-    const qcol = colName(qc2), c1 = lastCol(xml) + 1, Q = colName(c1), D = colName(c1 + 1);
+    const qcol = colName(qc2), c1 = lastCol(xml) + 1, ct = c1 + people.length, Q = colName(ct), D = colName(ct + 1);
+    if (ct + 2 > 16384) throw new Error(`The sheet “${sp.name}” is used up to Excel's last column: there is no room for the quantities. Delete the empty columns at its end and save it.`);
+    const styleOf = stylesOf(xml, qc2);
     const out = new Map<number, CellOut>();
     for (const l of lines) {
       const cells = ws.rows.get(l.row);
       const qv = cells?.[qc2]?.v;
-      const rv = cols.ref ? cells?.[cols.ref]?.v : undefined;
-      const dv = cells?.[cols.desc ?? 0]?.v;
-      // the row still holds this line: its quantity, or its item ref with a quantity cell that is a number (a
-      // revised quantity) or empty, or (neither imported) its description. A quantity cell with text in it is not
-      // this line's quantity: the row is left out, never a difference worked out against it.
-      const ok = holdsLine(l, qv, rv, dv);
-      if (!ok) { res.skipped.push({ sheet: sp.name, row: l.row, ref: l.ref, why: 'that row holds something else now (the file changed since the import)' }); continue; }
+      if (!held.has(l)) { res.skipped.push({ sheet: sp.name, row: l.row, ref: l.ref, why: 'that row holds something else now (the file changed since the import)' }); continue; }
       if (l.qs === null) { res.blank++; continue; }
-      const s = styleAt(xml, qcol + l.row);
-      const bq = qtyOf(qv) ?? 0;
+      const bq = qtyOf(qv) ?? 0, theirs = styleOf(l.row);
+      // (0.24.0: "#,##0" would show 12.4 and 7.4 as 12, 7 and 20)
+      const s = sAttr(theirs === null || isWhole(l, l.qs - bq) ? theirs : styles.two(theirs));
+      const w = peopleCells(l.row, c1, people, l, s);
       // (0.21 Deep ritual) their quantity typed as text ("2,298"): the difference as a figure - a formula on a
       // text cell depends on Excel's regional settings
-      out.set(l.row, { row: l.row, cells: numCell(Q + l.row, l.qs, s) + (typeof qv === 'number' || qv == null || qv === '' ? `<c r="${D}${l.row}"${s}><f>${Q}${l.row}-${qcol}${l.row}</f><v>${num(l.qs - bq)}</v></c>` : numCell(D + l.row, l.qs - bq, s)) });
+      out.set(l.row, { row: l.row, cells: w.cells + (typeof qv === 'number' || qv == null || qv === '' ? `<c r="${D}${l.row}"${s}><f>${Q}${l.row}-${qcol}${l.row}</f><v>${num(w.total - bq)}</v></c>` : numCell(D + l.row, w.total - bq, s)) });
       res.filled++;
     }
-    const hr = (useNow ? now!.headerRow : 0) || sp.headerRow || 0;
+    // our headings, always: a copy without them would not be known as one when it is picked again (0.24.0). No heading row
+    // known, or a line on it: the row above the first line; none above it: one cell after our columns
+    const at = new Set(lines.map((l) => l.row)), first = Math.min(...at), known = (useNow ? headerRow : 0) || sp.headerRow || headerRow;
+    const hr = known > 0 && !at.has(known) ? known : first - 1;
     if (hr > 0) {
-      const s = styleAt(xml, qcol + hr);
-      const prev = out.get(hr);
-      // a header row that is also a line (it never is): the line's cells win
-      if (!prev) out.set(hr, { row: hr, cells: strCell(Q + hr, QS_HEAD, s) + strCell(D + hr, DIFF_HEAD, s) });
+      const s = sAttr(styleOf(hr));
+      out.set(hr, { row: hr, make: true, cells: [...heads, DIFF_HEAD].map((h, i) => strCell(colName(c1 + i) + hr, h, s)).join('') });
+    } else {
+      const w = out.get(first), text = strCell(colName(ct + 2) + first, `Columns ${colName(c1)} to ${D}: ${[...heads, DIFF_HEAD].join(', ')}`);
+      out.set(first, { row: first, make: true, cells: (w?.cells ?? '') + text });
     }
     const p = patchRows(xml, out);
-    xml = widenCols(p.xml, [Q, D], 16);
+    xml = widenCols(p.xml, [...heads, DIFF_HEAD].map((_h, i) => colName(c1 + i)), 16);
     for (const r of p.missing) {
       const l = lines.find((x) => x.row === r);
       if (l && l.qs !== null) { res.filled--; res.skipped.push({ sheet: sp.name, row: r, ref: l.ref, why: 'the row is empty in the file' }); }
@@ -306,11 +469,16 @@ export function fillWorkbook(bytes: Uint8Array, t: FillTarget): FillResult {
     xml = xml.replace(/(<dimension\b[^>]*\bref="[A-Z]+\d+:)[A-Z]+(\d+")/, `$1${D}$2`);
     files[part] = strToU8(xml);
   }
+  // (nothing has left this function yet: a file whose rows moved gives no copy)
+  const changed = movedOn(read);
+  if (changed) throw new Error(changed);
+  const st = styles.xml();
+  if (st !== null) files['xl/styles.xml'] = strToU8(st);
   if (t.adds.length) Object.assign(res, addSheet(files, wbXml, relsXml, ADD_SHEET, {
     title: 'Lines the consultant\'s BOQ does not have (from Goldline Takeoff)',
-    head: ['Kind', 'Bill', 'Location', 'Item', 'Description', 'Unit', QS_HEAD, 'Added by'],
-    widths: [20, 28, 28, 10, 60, 8, 14, 20],
-    rows: t.adds.map((a) => [a.kind === 'qs' ? 'Additional - QS' : 'Added in Goldline Takeoff', a.bill, a.loc, a.ref, a.desc, a.unit, a.qs, a.by]),
+    head: ['Kind', 'Bill', 'Location', 'Item', 'Description', 'Unit', ...heads, 'Added by'],
+    widths: [20, 28, 28, 10, 60, 8, ...heads.map(() => 14), 20],
+    rows: t.adds.map((a) => [a.kind === 'qs' ? 'Additional - QS' : 'Added in Goldline Takeoff', a.bill, a.loc, a.ref, a.desc, a.unit, (r: number) => peopleCells(r, 7, people, a, '').cells, ...people.map(() => null), a.by]),
   }));
   // the same order as the consultant's zip (the new sheet last); the parts compress as usual
   const z: Zippable = {};
@@ -320,7 +488,8 @@ export function fillWorkbook(bytes: Uint8Array, t: FillTarget): FillResult {
 }
 
 /** the extra sheet: lines the consultant's BOQ doesn't have */
-interface AddTable { title: string; head: string[]; widths: number[]; rows: (string | number | null)[][] }
+/** (a function: cells written as they are, for its own column on) */
+interface AddTable { title: string; head: string[]; widths: number[]; rows: (string | number | null | ((row: number) => string))[][] }
 function addSheet(files: Record<string, Uint8Array>, wbXml: string, relsXml: string, base: string, tbl: AddTable): { added: number; addSheet: string } {
   const names = new Set([...wbXml.matchAll(/<sheet\b[^>]*\bname="([^"]*)"/g)].map((m) => decodeXml(m[1]).toLowerCase()));
   let name = base;
@@ -340,7 +509,7 @@ function addSheet(files: Record<string, Uint8Array>, wbXml: string, relsXml: str
   row(3, tbl.head.map((h, i) => strCell(colName(i + 1) + 3, h)).join(''));
   tbl.rows.forEach((v, i) => {
     const r = i + 4;
-    row(r, v.map((x, j) => (typeof x === 'number' ? numCell(colName(j + 1) + r, x) : x ? strCell(colName(j + 1) + r, x) : '')).join(''));
+    row(r, v.map((x, j) => (typeof x === 'function' ? x(r) : typeof x === 'number' ? numCell(colName(j + 1) + r, x) : x ? strCell(colName(j + 1) + r, x) : '')).join(''));
   });
   const cols = tbl.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
   const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="${ns}"><cols>${cols}</cols><sheetData>${rows.join('')}</sheetData></worksheet>`;
@@ -361,10 +530,10 @@ function addSheet(files: Record<string, Uint8Array>, wbXml: string, relsXml: str
   return { added: tbl.rows.length, addSheet: name };
 }
 
-/** "BOQ Vol 3.xlsx" -> "BOQ Vol 3 - Filled Copy.xlsx" (.xlsm stays .xlsm) */
-export function filledName(name: string): string {
+/** "BOQ Vol 3.xlsx" -> "BOQ Vol 3 - Filled Copy.xlsx" (.xlsm stays .xlsm); of every take-off on the BOQ: "... - Combined Filled Copy.xlsx" */
+export function filledName(name: string, combined = false): string {
   const m = /^(.*?)(\.xlsx|\.xlsm)?$/i.exec(name)!;
-  return `${m[1]} - Filled Copy${m[2] ?? '.xlsx'}`;
+  return `${m[1]} - ${combined ? 'Combined ' : ''}Filled Copy${m[2] ?? '.xlsx'}`;
 }
 
 // ---------------------------------------------------------------- 0.21 (M3-03 a): the PRICED copy
@@ -453,13 +622,15 @@ function expandShared(xml: string, drop: Set<string>): string {
 /** many rows' cells in one pass over the sheet (review M3 F11: one regex per line was minutes on a big BOQ) */
 function setRowsCells(xml: string, rows: Map<number, Map<number, (old: string | null) => string>>): { xml: string; found: Set<number> } {
   const found = new Set<number>();
+  let r = 0;
   const out = xml.replace(/<row\b([^>]*?)(\/>|>([\s\S]*?)<\/row>)/g, (whole, attrs: string, _e: string, inner: string | undefined) => {
-    const r = Number(/\br="(\d+)"/.exec(attrs)?.[1]);
+    r = rowNo(attrs, r);
     const cells = rows.get(r);
     if (!cells) return whole;
     found.add(r);
-    const have: { c: number; x: string }[] = [];
-    for (const m of (inner ?? '').matchAll(/<c\b[^>]*?\br="([A-Z]+)\d+"[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g)) have.push({ c: cellRef(m[1] + '1').c, x: m[0] });
+    // (a cell without an address keeps its place - 0.24.0, bug hunt S4-4: it was dropped. The one before it is always
+    // there still: written again at most, never taken out)
+    const have = cellsIn(inner ?? '');
     const keep = have.filter((h) => !cells.has(h.c));
     for (const [c, mk] of cells) keep.push({ c, x: mk(have.find((h) => h.c === c)?.x ?? null) });
     keep.sort((a, b) => a.c - b.c);
@@ -496,15 +667,7 @@ export function pricedWorkbook(bytes: Uint8Array, t: PriceTarget): PriceResult {
     let xml = strFromU8(files[part]);
     if (odd(xml)) throw new Error(OTHER);
     // the columns as they are now (as the Filled Copy finds them), else the import's
-    const now = (() => { try { return analyseSheet(wb, sp.name); } catch { return null; } })();
-    const holds = (c: ImportSheet['cols'] | null | undefined, l: FillLine) => {
-      if (!c?.qty) return false;
-      const cells = ws.rows.get(l.row);
-      const qv = cells?.[c.qty]?.v, rv = c.ref ? cells?.[c.ref]?.v : undefined, dv = cells?.[c.desc ?? 0]?.v;
-      return holdsLine(l, qv, rv, dv);
-    };
-    const score = (c: ImportSheet['cols'] | null | undefined) => (c?.qty ? lines.filter((l) => holds(c, l)).length : -1);
-    const cols = now?.cols?.qty && score(now.cols) > score(sp.cols) ? now.cols : sp.cols;
+    const { cols, held, headerRow } = columnsNow(lines, ws.rows as RowCells, sp, wb);
     let rc = cols.rate, ac = cols.amt;
     const plan = new Map<number, Map<number, (o: string | null) => string>>();
     if (!rc || !ac) {
@@ -512,13 +675,13 @@ export function pricedWorkbook(bytes: Uint8Array, t: PriceTarget): PriceResult {
       const c1 = lastCol(xml) + 1;
       rc = c1; ac = c1 + 1;
       res.newCols.push(sp.name);
-      const hr = (now?.headerRow || sp.headerRow || 0);
+      const hr = headerRow || sp.headerRow || 0;
       if (hr > 0) plan.set(hr, new Map([[rc, (o) => strInto(colName(rc!) + hr, 'Takeoff Rate', o)], [ac, (o) => strInto(colName(ac!) + hr, 'Takeoff Amount', o)]]));
     }
     const drop = new Set<string>();
     const planned: { l: PriceLine; amount: number | null; text: boolean; value: boolean }[] = [];
     for (const l of lines) {
-      if (!holds(cols, l)) { res.skipped.push({ sheet: sp.name, row: l.row, ref: l.ref, why: 'that row holds something else now (the file changed since the import)' }); continue; }
+      if (!held.has(l)) { res.skipped.push({ sheet: sp.name, row: l.row, ref: l.ref, why: 'that row holds something else now (the file changed since the import)' }); continue; }
       const R = colName(rc!) + l.row, A = colName(ac!) + l.row;
       const cells = plan.get(l.row) ?? new Map<number, (o: string | null) => string>();
       if (l.p.text !== null) {

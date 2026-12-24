@@ -8,6 +8,7 @@ import { setAids, useAids } from './aids';
 import { QTO_KEYS } from './keymap';
 import { Keys } from '../Help';
 import { Modal } from './Dialogs';
+import { Popover } from './Popover';
 
 const Svg = ({ children }: { children: ReactNode }) => (
   <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
@@ -39,7 +40,7 @@ export function AidsGroup({ snapOn, snapState, onSnap }: { snapOn: boolean; snap
   const a = useAids();
   return (
     <div className="qto-tools aids" data-aids>
-      <button className={'qtool aux' + (snapOn ? ' on snap' : '')} data-aid="snap" title={snapOn && snapState === 'failed' ? 'Snapping is not available on this sheet (its line work could not be read). Points go where you click.' : "Snap to the drawing's lines and nodes (G)"} onClick={onSnap}>
+      <button className={'qtool aux' + (snapOn ? ' on snap' : '')} data-aid="snap" title={snapOn && snapState === 'failed' ? 'Snapping is not available on this sheet (too much line work, or it could not be read). Points go where you click.' : "Snap to the drawing's lines and nodes (G)"} onClick={onSnap}>
         <TIcon k="snap" />
         <span>{snapOn ? (snapState === 'preparing' ? 'Snap…' : snapState === 'failed' ? 'No snap here' : 'Snap') : 'Snap off'}</span>
       </button>
@@ -62,13 +63,11 @@ export function AidsGroup({ snapOn, snapState, onSnap }: { snapOn: boolean; snap
 /** the tool bar's "?": every key and gesture of the take-off (the same table as F1) */
 export function KeysButton() {
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useDismiss(open, () => setOpen(false), box);
+  const btn = useRef<HTMLButtonElement>(null);
   return (
-    <div className="tplwrap" ref={box}>
-      <button className={'btn icon ghost' + (open ? ' on' : '')} title="Keyboard and mouse (the full list: F1)" onClick={() => setOpen((x) => !x)}>?</button>
-      {open && (
-        <div className="keyshelp v16" data-pop>
+    <>
+      <button ref={btn} className={'btn icon ghost tb-keys' + (open ? ' on' : '')} title="Keyboard and mouse (the full list: F1)" onClick={() => setOpen((x) => !x)}>?</button>
+      <Popover anchor={btn} open={open} onClose={() => setOpen(false)} align="end" width={600} className="keyshelp v16">
           {QTO_KEYS.map((s) => (
             <section key={s.title}>
               <h5>{s.title}</h5>
@@ -80,33 +79,8 @@ export function KeysButton() {
               ))}
             </section>
           ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
- * The scale chip of a sheet with a scale: a click measures it again (as before); its ▾ opens the menu -
- * set it again, or clear it
- */
-export function ScaleChip({ label, warn, title, readOnly, onSet, onClear }: { label: ReactNode; warn: boolean; title: string; readOnly: boolean; onSet: () => void; onClear: () => void }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useDismiss(open, () => setOpen(false), box);
-  return (
-    <div className="tplwrap scalesplit" ref={box}>
-      <button className={'scalechip ' + (warn ? 'warn' : 'ok')} disabled={readOnly} onClick={onSet} title={title}>
-        <TIcon k="scale" /> {label}
-      </button>
-      <button className={'scalecaret ' + (warn ? 'warn' : 'ok') + (open ? ' on' : '')} disabled={readOnly} onClick={() => setOpen((x) => !x)} title="More: set the scale again, or clear it">▾</button>
-      {open && (
-        <div className="revmenu scalemenu" data-pop>
-          <button className="mi" onClick={() => { setOpen(false); onSet(); }}><span className="lb">Set the scale again…</span><kbd>S</kbd></button>
-          <button className="mi danger" onClick={() => { setOpen(false); onClear(); }}><span className="lb">Clear scale<span className="d">this sheet’s own scale, both ways — viewports keep theirs</span></span></button>
-        </div>
-      )}
-    </div>
+      </Popover>
+    </>
   );
 }
 

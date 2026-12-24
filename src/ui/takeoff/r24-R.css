@@ -1,0 +1,6 @@
+/* 0.24.0 lane R: a room's ceiling on another sheet, and what the main window joins */
+.sheetqty .sq-head .sq-only { color: var(--filter, #b45309); font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheetqty .sq-head > b, .sheetqty .sq-head > .faint { white-space: nowrap; flex: none; }
+.qto-banner.far24 { flex-wrap: wrap; row-gap: 4px; }
+.qto-banner.far24 .bt { min-width: 260px; }
+.qto-banner.far24 .warn { color: var(--warn, #b45309); font-weight: 600; }

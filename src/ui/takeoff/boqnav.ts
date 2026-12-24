@@ -31,3 +31,23 @@ export function takePendingReveal(projectId: string): string | null {
 }
 /** the BOQ tab took it */
 export function clearPendingReveal(projectId: string) { if (pending?.project === projectId) pending = null; }
+
+// ---- v0.24: "BOQ ▾" (HubBox) holds everything done with the whole BOQ, so the take-off's own filled copy too. The menu is outside the
+// BOQ tab: it says it is there, the tab leaves its own button out and opens the copy when asked.
+const menus = new Map<string, number>();
+const fillers = new Map<string, Set<() => void>>();
+const seen = new Set<() => void>();
+const tell = () => { for (const f of [...seen]) f(); };
+/** the menu with "Filled copy…" is on screen, until the function returned is called */
+export function filledMenuOn(projectId: string): () => void {
+  menus.set(projectId, (menus.get(projectId) ?? 0) + 1); tell();
+  return () => { menus.set(projectId, (menus.get(projectId) ?? 1) - 1); tell(); };
+}
+export const hasFilledMenu = (projectId: string) => (menus.get(projectId) ?? 0) > 0;
+export const watchFilledMenu = (f: () => void) => { seen.add(f); return () => { seen.delete(f); }; };
+export function openFilledCopy(projectId: string): void { for (const f of [...(fillers.get(projectId) ?? [])]) f(); }
+export function onOpenFilledCopy(projectId: string, f: () => void): () => void {
+  const s = fillers.get(projectId) ?? fillers.set(projectId, new Set()).get(projectId)!;
+  s.add(f);
+  return () => { s.delete(f); };
+}

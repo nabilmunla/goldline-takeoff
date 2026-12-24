@@ -1,11 +1,11 @@
-// The OLD company release key (the _releases folder of 0.22.0 and before - the bridge only). The key
-// GitHub releases are signed with is another one: see tools/README.md.
-// Make the key that signs Goldline Takeoff releases (once; again only if the old one is lost).
+// Make the key that signs Goldline Takeoff releases (once; again only if the old one is lost - see
+// tools/README.md, "The signing key").
 //   node tools/release-key.cjs <file for the PRIVATE key>
 // Keep the private key on the publisher's own PC (and a copy somewhere safe, e.g. a USB stick in a
 // drawer) - NEVER on the shared folder: whoever has it can put code on every PC. The public key it
-// prints went into the old updater; copies of the app with the new key then
-// have to be installed by hand once.
+// prints goes into electron/updsig.cjs (PUBLIC_KEY): the app trusts only that one, so a version with a new
+// key has to be installed by hand once on every PC.
+// (The old company key of the _releases folder, 0.22.0 and before, is another one: only the bridge uses it.)
 'use strict';
 const fs = require('fs');
 const crypto = require('crypto');
@@ -15,5 +15,5 @@ if (fs.existsSync(out)) { console.error(out + ' already exists - not overwritten
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
 fs.writeFileSync(out, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
 console.log('private key written to ' + out);
-console.log('public key (for electron/updater.cjs):');
+console.log('public key (PUBLIC_KEY in electron/updsig.cjs):');
 console.log(publicKey.export({ type: 'spki', format: 'pem' }));

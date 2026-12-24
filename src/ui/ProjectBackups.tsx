@@ -77,7 +77,8 @@ export function ProjectBackupsDialog(p: { session: ProjectSession; project: Open
       const ops = opsNow();
       if (ops.length <= 1) return same();
       if (!session.commit([...ops, ...(p.alsoOps?.() ?? [])], `Rolled back to ${label(d)}`)) throw new Error('it is view only here');
-      p.toast(`Rolled back to ${label(d)}. Undo (Ctrl+Z) or the backup made just before takes it back.`);
+      // (a BOQ has no Undo of its own: only its backup takes it back)
+      p.toast(`Rolled back to ${label(d)}. ${p.skip ? "The" : "Undo (Ctrl+Z) or the"} backup made just before takes it back.`);
       p.onClose();
     } catch (e: any) { setErr('Not rolled back: ' + String(e?.message ?? e)); setBusy(null); }
   };

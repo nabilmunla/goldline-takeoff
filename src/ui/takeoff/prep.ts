@@ -5,6 +5,7 @@
 // looking at. After that, every sheet opens at once for everyone.
 import type { Drawing } from '../../engine/qto/model';
 import type { Op } from '../../engine/types';
+import { gt } from '../api';
 import { bgEngine, releaseBg } from './pdfengine';
 import { loadDrawing, preview, hasSharedPreview, siblingFingerprints } from './drawings';
 
@@ -78,6 +79,8 @@ export class SheetPrep {
     // pass - with N sheets that was about N²/2 looks at the server (BH-050). The one whose turn it is is
     // asked once more first: another PC may have prepared it meanwhile (then it is not read here at all).
     const asked = new Set<string>();
+    /** starts of the engine that failed, one after the other */
+    let misses = 0;
     while (!this.stopped) {
       if (this.paused || this.opts.busy()) {
         // paused: its engine (a background process, maybe a GB after heavy sheets) is let go meanwhile
@@ -111,8 +114,17 @@ export class SheetPrep {
         await this.wait(30000);
         continue;
       }
-      if (!engine) engine = await bgEngine().catch(() => null);
-      if (!engine) return;
+      if (!engine) {
+        engine = await bgEngine().catch((e: any) => { gt().log('preparing sheets: the background engine did not start - ' + String(e?.message ?? e)); return null; });
+        // a start that failed (an antivirus holding the file, a PC short of memory) can work the next time:
+        // asked again after a while, each time later (0.24.0, B8-3: one failure ended it for the session)
+        if (!engine) {
+          this.set({ running: false, current: null });
+          await this.wait(Math.min(30_000 * 2 ** misses++, 600_000));
+          continue;
+        }
+        misses = 0;
+      }
       tried.add(next.id + next.hash);
       this.set({ running: true, current: next.title || next.name });
       let openKey: string | null = null;

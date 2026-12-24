@@ -19,13 +19,17 @@
 // fixed place (legacyHubId), so two administrators doing it at once end up with one hub.
 import type { FsApi, Op, ProjectMeta, Value } from './types';
 import { Store } from './store';
-import { encodeLine } from './codec';
+import { changeStamp, encodeLine } from './codec';
+import { crc32hex } from './crc32';
 import { encodeStamp } from './hlc';
 import { buildModel, type BoqModel, type PurgeCheck } from './boq';
-import { mirrorOps, additionalOps, attachedQtos, takeoffTotals, type SyncTakeoff } from './qto/bridge';
-import { FORMAT_HUB } from './version';
-import { buildQtoModel } from './qto/model';
+import { mirrorOps, additionalOps, attachedQtos, takeoffTotals, takeoffPeople, type SyncTakeoff } from './qto/bridge';
+import { DATA_FORMAT, FORMAT_HUB } from './version';
+import { buildQtoModel, type Measure } from './qto/model';
+import { otherUnits } from './qto/additional';
 import { targetsFromBoq, type FillTarget } from './boqfill';
+import { readProjectStore } from './projects';
+import { sortBinned } from './projbin';
 
 export const HUB_FORMAT = 'takeoff-boq';
 export { FORMAT_HUB };
@@ -66,7 +70,70 @@ export function takeoffAttachOps(qto: Store, hub: { id: string; name: string }):
 /** a BOQ change in the hub (an administrator's): bumps the hub's revision so a PC with an older view of it
  *  doesn't put an older copy back into a take-off (pullOps) */
 export function bumpRevOps(hub: Store, now = Date.now()): Op[] {
-  return [['project', 'rev', Math.max(num(hub.get('project', 'rev')) + 1, now)]];
+  return [['project', 'rev', Math.max(boqRev(hub) + 1, now)]];
+}
+/** the highest revision any change of the BOQ has given it. Not what the field holds now: of two changes made at the same time the later
+ *  one can have the lower number (a PC whose clock is behind), and the take-offs that had the other one then waited for ever */
+function boqRev(hub: Store): number {
+  let rev = 0;
+  for (const h of hub.hist.get('project') ?? []) if (h.f === 'rev') rev = Math.max(rev, num(h.v));
+  return rev;
+}
+
+// ---- which change of the BOQ knew of which (boqcross.ts says what follows from it; nothing is settled by itself)
+/** `boqSaw` at the start of every change: its revision, then the changes this PC knew of (the last SAW_MAX, as short hashes). The
+ *  revision itself ends the change: with only the start here, a part of it is still on its way. `boqWhole`: it replaced, deleted or
+ *  put back the whole BOQ. Other versions pass both by; a value one of them copied (0.23.2 going back to a backup) names a revision
+ *  that is not its own, and does not count */
+const SAW = 'boqSaw';
+export const WHOLE = 'boqWhole';
+const SAW_MAX = 200;
+const short = (s: string) => crc32hex(s);
+export interface BoqChange { s: string; t: number; u: string; whole: boolean; /** null: another version's, which does not say */ saw: ReadonlySet<string> | null; /** "Undo import" pressed on 0.23 (its label): it takes out the headings it had brought, whatever has happened to them since */ undo?: boolean }
+interface BoqChanges { done: readonly BoqChange[]; open: readonly BoqChange[] }
+interface Part { t: number; u: string; cut: boolean; rev?: number; of?: string; saw?: ReadonlySet<string>; whole?: boolean; undo?: boolean }
+const read = new WeakMap<Store, { n: number; by: Map<string, Part>; out: BoqChanges }>();
+/** the changes of the BOQ in their order: complete here (`done`), and those of which only a part has arrived (`open`). The same object as
+ *  long as nothing is new: the history only grows, so only what came since the last look is read */
+export function boqChanges(hub: Store): BoqChanges {
+  const l = hub.hist.get('project') ?? [], have = read.get(hub), by = have?.by ?? new Map<string, Part>();
+  if (have?.n === l.length) return have.out;
+  let news = !have;
+  for (let i = have?.n ?? 0; i < l.length; i++) {
+    const h = l[i];
+    if (h.f !== 'rev' && h.f !== SAW && h.f !== WHOLE) continue;
+    const s = changeStamp(h.s), c = by.get(s) ?? by.set(s, { t: h.t, u: h.u, cut: h.s !== s }).get(s)!;
+    if (h.f === 'rev') { c.rev = num(h.v); c.undo = h.m === 'Undid BOQ import'; } else if (h.f === SAW) { const [rev, list] = str(h.v)?.split(':') ?? []; c.of = rev; c.saw = new Set((list ?? '').split(' ').filter(Boolean)); } else c.whole = h.v === true;
+    news = true;
+  }
+  if (!news) { have!.n = l.length; return have!.out; }
+  const done: BoqChange[] = [], open: BoqChange[] = [];
+  for (const [s, c] of [...by].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    const own = c.of !== undefined && (c.rev === undefined || c.of === String(c.rev));
+    const x: BoqChange = { s, t: c.t, u: c.u, whole: own && !!c.whole, saw: own ? c.saw! : null, ...(c.undo && !own ? { undo: true } : {}) };
+    if (c.rev !== undefined) done.push(x); else if (own && c.cut) open.push(x);
+  }
+  const out = { done, open };
+  read.set(hub, { n: l.length, by, out });
+  return out;
+}
+/** what a change made now says it knew of */
+export const sawNow = (hub: Store): string => boqChanges(hub).done.slice(-SAW_MAX).map((c) => short(c.s)).join(' ');
+/** the pairs of changes of which the later one was made without knowing of the earlier. Between two of another version: not known,
+ *  and not said */
+export function unseenPairs(done: readonly BoqChange[]): [BoqChange, BoqChange][] {
+  const out: [BoqChange, BoqChange][] = [], names = done.map((c) => short(c.s));
+  done.forEach((y, j) => {
+    // (older than all it names, when it names as many as it can: known, as far as anybody can tell)
+    const from = y.saw && y.saw.size >= SAW_MAX ? Math.max(0, names.findIndex((n) => y.saw!.has(n))) : 0;
+    for (let i = from; i < j; i++) if (y.saw ? !y.saw.has(names[i]) : done[i].saw) out.push([done[i], y]);
+  });
+  return out;
+}
+/** a change of the BOQ as it is written: what it knew of first, its revision last */
+export function boqChangeOps(hub: Store, ops: readonly Op[]): Op[] {
+  const rev = ops.find(([e, f]) => e === 'project' && f === 'rev') ?? bumpRevOps(hub)[0];
+  return [['project', SAW, `${rev[2]}:${sawNow(hub)}`], ...ops.filter(([e, f]) => !(e === 'project' && (f === 'rev' || f === SAW))), rev];
 }
 
 /**
@@ -77,7 +144,7 @@ export function bumpRevOps(hub: Store, now = Date.now()): Op[] {
 export function pullOps(hub: Store, qto: Store, admins?: PurgeCheck): Op[] {
   // a hub not read yet (its project.json can reach a PC before its journals) gives nothing - it never empties a copy
   if (hub.get('project', 'fmt') === undefined) return [];
-  const rev = num(hub.get('project', 'rev'));
+  const rev = boqRev(hub);
   const brev = num(qto.get('project', 'brev'));
   if (rev < brev) return [];
   // a line is marked deleted in the copy only when the hub says so (deleted or emptied from the bin there) - never
@@ -106,20 +173,57 @@ export function hasBoq(hub: Store): boolean {
   return false;
 }
 
+/** the take-offs on a hub, without those an administrator deleted (projbin.ts): these are counted nowhere, and every
+ *  place that adds up or counts take-offs says how many it leaves out */
+export function takeoffsOn(hub: Store, accounts: Store) {
+  return sortBinned(accounts, attachedTakeoffs(hub), (x) => x.id);
+}
+/** does this project hold something this version would misread? (the highest mark ever made, as ProjectSession.formatSeen) */
+const newerFormat = (s: Store) => (s.hist.get('project') ?? []).some((h) => h.f === 'fmt' && typeof h.v === 'number' && h.v > DATA_FORMAT);
+export interface AttachedState { id: string; name: string; store: Store | null }
+/** the state of the take-offs on a hub (store null: it could not be read). `own`: the open one, as it is here */
+export async function readTakeoffsOn(fs: FsApi, projectsDir: string, hub: Store, accounts: Store, own?: { id: string; store: Store }): Promise<{ live: AttachedState[]; binned: string[] }> {
+  const { live, binned } = takeoffsOn(hub, accounts);
+  const read = async (x: { id: string; folder: string }): Promise<Store | null> => {
+    if (own && x.id === own.id) return own.store;
+    const dir = fs.join(projectsDir, x.folder);
+    try {
+      // (a folder that isn't there lists as empty: that is "could not be read", never "measured nothing")
+      if (!(await fs.exists(fs.join(dir, 'project.json')))) return null;
+      const s = await readProjectStore(fs, dir, { whole: true });
+      // (written by a newer version: this one would leave out what it doesn't know, and the total would be short in silence)
+      return newerFormat(s) ? null : s;
+    } catch { return null; }
+  };
+  return { live: await Promise.all(live.map(async (x) => ({ id: x.id, name: x.name, store: await read(x) }))), binned: binned.map((x) => x.id) };
+}
+
 /**
- * The combined filled BOQ: the hub's lines with what every attached take-off measured, and their additional
+ * The combined filled BOQ: the hub's lines with what every attached take-off measured, per person, and their additional
  * items - worked out on a copy, nothing written. `qtos`: every take-off attached to the hub, with its state
- * (null: could not be read - its figures are missing, `unread` says how many).
+ * (null: could not be read - its figures are missing, `unread` says how many). `binned`: the deleted ones - nothing of
+ * them is in it, not even the additional items they sent to the hub.
  */
-export function combinedTargets(hub: Store, qtos: { id: string; store: Store | null }[], admins?: PurgeCheck): { targets: FillTarget[]; model: BoqModel; unread: number } {
+export function combinedTargets(hub: Store, qtos: { id: string; store: Store | null }[], admins?: PurgeCheck, binned: readonly string[] = []): { targets: FillTarget[]; model: BoqModel; unread: number; others: Map<string, Map<Measure, number>> } {
   const side: SyncTakeoff[] = qtos.filter((q) => q.store).map((q) => ({ id: q.id, model: buildQtoModel(q.store!, null) }));
   const unread = qtos.length - side.length;
+  for (const id of binned) side.push({ id, model: buildQtoModel(new Store(), null) });
   const totals = takeoffTotals(side);
+  // (what goes into a line of another unit, of all of them together)
+  const others = new Map<string, Map<Measure, number>>();
+  for (const x of side) for (const [id, of] of otherUnits(x.model)) {
+    const to = others.get(id) ?? others.set(id, new Map()).get(id)!;
+    for (const [ms, v] of of) to.set(ms, (to.get(ms) ?? 0) + v);
+  }
   const copy = cloneStore(hub);
-  const add = additionalOps(buildModel(copy, admins), copy, side, totals, unread === 0);
+  // a line with a figure is never dropped, nor the headings over it (a deleted line hides what is under it): a deleted
+  // take-off's additional item that another take-off measured on stays
+  const before = buildModel(copy, admins), keep = new Set<string>();
+  for (const id of totals.keys()) for (let n = before.byId.get(id); n && !keep.has(n.id); n = before.byId.get(n.parent ?? '')) keep.add(n.id);
+  const add = additionalOps(before, copy, side, totals, unread === 0).filter(([e, f, v]) => !((f === 'del' || f === 'qdel') && v === true && keep.has(e)));
   if (add.length) applyLocal(copy, add);
   const model = buildModel(copy, admins, { tq: totals });
-  return { targets: targetsFromBoq(model), model, unread };
+  return { targets: targetsFromBoq(model, takeoffPeople(side)), model, unread, others };
 }
 
 /** the BOQ copy kept in a take-off -> the hub's own rows (same ids). Lines that came from additional items
@@ -198,7 +302,7 @@ export async function createHub(fs: FsApi, projectsDir: string, o: { hubId: stri
 
 // ---------------------------------------------------------------- helpers
 
-function cloneStore(s: Store): Store {
+export function cloneStore(s: Store): Store {
   const c = new Store();
   // one batch per writer/stamp is not needed: a copy only has to read the same
   const ops: Op[] = [];
@@ -213,6 +317,7 @@ function cloneStore(s: Store): Store {
   return c;
 }
 let localN = 0;
-function applyLocal(s: Store, ops: Op[]) {
+/** ops on such a copy (never on a project's own store) */
+export function applyLocal(s: Store, ops: Op[]) {
   s.apply({ s: 'zzzzzzzzzz' + String(++localN).padStart(6, '0') + '~local', w: 'local', u: 'local', t: 0, o: ops });
 }

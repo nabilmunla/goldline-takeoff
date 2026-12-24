@@ -1,6 +1,6 @@
 // What a BOQ unit measures, so a link picks the right quantity by itself
 // ("m2" -> area, "Lm" -> length, "nr" -> count) and a wrong pairing is flagged.
-import { MEASURE_BASE, type Measure } from './model';
+import { MEASURE_BASE, countsAs, type Measure, type TItem } from './model';
 
 const norm = (unit: string) => unit.trim().toLowerCase().replace(/[.\s'’]/g, '').replace('²', '2').replace('³', '3');
 // feet, square feet, cubic feet (and yards): BOQ lines priced that way get the metres converted
@@ -26,7 +26,15 @@ export function unitFactor(unit: string, q: Measure): number {
   return 1;
 }
 
-export function measureForUnit(unit: string): Measure | null {
+/** what a line in this unit takes. `it`: the take-off being linked - an area with a height gives an m² line what it counts as
+ *  (v0.24: its wall area, or its plan area when that is chosen); a door of the schedule gives a line in metres its subframe */
+export function measureForUnit(unit: string, it?: Pick<TItem, 'ah' | 'aq'> & { id?: string }): Measure | null {
+  const ms = unitMeasure(unit);
+  if (ms === 'len' && it?.id?.startsWith('ds:')) return 'sfr';
+  return ms === 'area' && it ? countsAs(it) : ms;
+}
+
+function unitMeasure(unit: string): Measure | null {
   const u = norm(unit);
   if (!u) return null;
   for (const [re, ms] of IMPERIAL) if (re.test(u)) return ms;

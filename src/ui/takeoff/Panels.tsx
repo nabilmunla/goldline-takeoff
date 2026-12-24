@@ -5,7 +5,7 @@ import type { Op, PresenceInfo } from '../../engine/types';
 import type { Box } from '../../engine/qto/geometry';
 import { alreadyLinked, KIND_LABEL, itemKindLabel, MEASURE_LABEL, MEASURE_UNIT, mainMeasure, measureOf, pageKey, flattenMirror, mirrorPath, type Kind, type QtoModel, type TItem, type MirrorRow, type Note, type Drawing, type TreeNode, measuresFor, sheetTitle } from '../../engine/qto/model';
 import { DrawingRowMenu } from './Sheets16';
-import { TEMPLATES, type Template } from '../../engine/qto/templates';
+import type { Template } from '../../engine/qto/templates';
 import { linkOps, dummyOps, removeDummyOps } from '../../engine/qto/ops';
 import { moveNodesOps } from '../../engine/qto/headings';
 import { ItemTree, TreeList } from './ItemTree';
@@ -19,9 +19,13 @@ import { thumbUrl } from './drawings';
 import type { PrepState } from './prep';
 import { TIcon } from './ticons';
 import { usePanelWidth, PanelEdge } from '../PanelSize';
-import { STRUCT_TOOLS, type StructTool } from './StructButton';
-import { PopMenu } from './Sheets16';
-import { BeamFields, StructFields, ElementBox, itemCat, ByTag, DisplayFields, QtyExtras, SegTable, WallFields } from './Panels15';
+import type { StructTool } from './StructButton';
+import { NewRow } from './NewRow';
+import { FilterSign, type FilterCtl } from './FilterBar';
+import { rowShown } from './listview';
+import { isOn, type ShowFilter } from '../../engine/qto/showfilter';
+import type { Store } from '../../engine/store';
+import { BeamFields, StructFields, ElementBox, itemCat, ByTag, DisplayFields, QtyExtras, SegTable, WallFields, WallTimes } from './Panels15';
 import type { Opening, Shape } from '../../engine/qto/model';
 import { useEscClose } from '../escape';
 import { BoqTab, QaMark, AddDialog, type EstEdit } from './BoqTab';
@@ -29,6 +33,10 @@ import { dummyState, keepAsAdditionalOps } from '../../engine/qto/additional';
 import { ColorButton } from './ColorPicker';
 import { useDismiss, useDragAutoScroll } from './ListBits';
 import { MultiProps } from './MultiProps';
+import { WordSearch } from './WordSearch';
+import { countedWhere, isOpening } from './counted';
+import { numbered } from '../../engine/qto/finishes';
+import { AreaCounts, AreaFields, UseWallArea, lostHeight, measureName } from './AreaHeight';
 import type { Hidden } from '../../engine/qto/listops';
 import { useRoomPanel, useE2EHook, RoomIcon, FinishCodeField } from './RoomPanel';
 
@@ -98,6 +106,8 @@ export function DrawingsPanel(p: {
   onOpenPdf?: (id: string) => void;
   /** the search box: given the keyboard by the tab strip's + */
   searchRef?: React.RefObject<HTMLInputElement>;
+  /** a place where the word searched is written: go there */
+  onGoWord?: React.ComponentProps<typeof WordSearch>['onGo'];
 }) {
   const [panelW, setPanelW] = usePanelWidth('qto-left', 268, 200, 560);
   // v0.16: the sheet's row menu, its name being edited, the row clicked last (F2)
@@ -254,7 +264,7 @@ export function DrawingsPanel(p: {
         </span>
       </h4>
       <div className="qto-lsearch">
-        <input ref={p.searchRef} className="input sm" placeholder="Find a sheet, rev or issue" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
+        <input ref={p.searchRef} className="input sm" placeholder="Find a sheet or a word on it" title="Sheet names, revisions and issues, and words written on the sheets (2 characters or more)" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
         <div className="seg xs" title="How the list is organised">
           {([['tree', 'Custom', 'Your own headings: drag and drop sheets and headings (starts as the folders)'], ['grp', 'Folder', 'As the folders on the server'], ['disc', 'Discipline', 'By discipline'], ['issue', 'Issue', 'By the issue each sheet came with']] as const).map(([k, l, t]) => (
             <button key={k} className={by === k ? 'on' : ''} title={t} onClick={() => pickBy(k)}>{l}</button>
@@ -308,6 +318,7 @@ export function DrawingsPanel(p: {
         {by === 'tree' ? (
           <TreeList
             tv={dwgTree}
+            realTv={model.dwgTree}
             className="dtree"
             readOnly={p.readOnly}
             storageKey={'qto.dclosed.' + (model.name || 'x')}
@@ -350,10 +361,11 @@ export function DrawingsPanel(p: {
         )}
         {model.drawings.length > 0 && nShown === 0 && (
           <p className="hint" style={{ padding: 14 }}>
-            No sheet {f ? <>matches “{q}”</> : null}{f && show !== 'all' ? ' and is ' : show !== 'all' ? 'is ' : ''}{show !== 'all' ? SHOW_LABEL[show].toLowerCase() : ''}.{' '}
+            No sheet {f ? <>name matches “{q}”</> : null}{f && show !== 'all' ? ' and is ' : show !== 'all' ? 'is ' : ''}{show !== 'all' ? SHOW_LABEL[show].toLowerCase() : ''}.{' '}
             <button className="linkbtn" onClick={() => { setQ(''); pickShow('all'); }}>Show all</button>
           </p>
         )}
+        <WordSearch q={q} model={model} cur={p.cur} onGo={p.onGoWord} />
       </div>
       {rowMenu && (
         <DrawingRowMenu
@@ -389,7 +401,7 @@ export function ItemsPanel(p: {
   onNew: (kind: Kind, t?: Template, par?: string) => void;
   /** v0.17.1 a new structural take-off (column, slab, drop panel, core wall…) from the list's own buttons */
   onNewStruct: (st: Exclude<StructTool, 'beam'>, par?: string) => void;
-  onCommit: (ops: Op[], label: string) => void;
+  onCommit: (ops: Op[], label: string) => boolean;
   onDelete: (id: string) => void;
   onLink: (ti: string) => void;
   onGoTo: (dwg: string, pg: number, box?: Box) => void;
@@ -430,19 +442,26 @@ export function ItemsPanel(p: {
   shapeShown?: (s: Shape) => boolean;
   /** v0.16 (g2): the project (the room panel <-> drawing steps, roommode.ts) */
   projectId?: string;
+  /** v0.24 one filter for the drawing, this list, the BOQ tab and Finalize (FilterBar.tsx) */
+  filter: ShowFilter;
+  filterCtl: FilterCtl;
+  /** "3 hidden · show": opens every closed eye */
+  onShowAllEyes?: () => void;
+  /** v0.24 a room's ceiling on another sheet: lay that sheet over the room's ("Put in place"); not given: no button */
+  onPlaceRoom?: (room: string) => void;
 }) {
   const { model } = p;
   // v0.16 (g2): rooms - their finish lines in the list, their properties, Link to room…
   const rp = useRoomPanel({
     model, projectId: p.projectId ?? model.name, me: p.me, readOnly: p.readOnly, picked: p.picked, selItems: p.selItems, onPick: p.onPick,
     activeId: p.activeId, onActivate: p.onActivate, onCommit: p.onCommit, onDeleteNodes: p.onDeleteNodes, onDuplicate: p.onDuplicate,
-    hiddenOwn: p.hidden.items, onEye: p.onEye, storageKey: 'qto.rooms.open.' + (model.name || 'x'), onToast: p.onToast, onGoTo: p.onGoTo,
+    hiddenOwn: p.hidden.items, onEye: p.onEye, storageKey: 'qto.rooms.open.' + (model.name || 'x'), onToast: p.onToast, onGoTo: p.onGoTo, onPlaceRoom: p.onPlaceRoom, flt: p.filterCtl,
   });
   useE2EHook(model, p.onCommit, p.projectId ?? model.name);
   const [q, setQ] = useState('');
   const [onSheet, setOnSheet] = useState(false);
-  const [tpl, setTpl] = useState(false);
-  const tplBox = useRef<HTMLDivElement>(null);
+  /** More > Heading: the list makes it and lets it be named */
+  const [addHead, setAddHead] = useState<{ par: string; token: number } | null>(null);
   // v0.17.1 (Nabil: "the settings open suddenly, shifting the measurement items tab, and I lose the item I clicked")
   // the list keeps a height of its own once the properties are open (dragged to taste, remembered on this PC), and
   // the row picked stays in view when the properties open under it
@@ -470,21 +489,27 @@ export function ItemsPanel(p: {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
-  useDismiss(tpl, () => setTpl(false), tplBox);
   const pk = p.cur ? pageKey(p.cur.dwg, p.cur.pg) : '';
   const onPage = useMemo(() => new Set((model.shapesByPage.get(pk) ?? []).map((s) => s.ti)), [model, pk]);
   const f = q.trim().toLowerCase();
+  const flt = p.filter, hiding = isOn(flt), activeId = p.activeId;
   const filter = useMemo(() => (id: string) => {
     const h = model.headingById.get(id);
-    if (h) return !onSheet && !!f && h.name.toLowerCase().includes(f);
+    // (a heading with nothing in it is not hidden by the filter: it may just have been made)
+    if (h) return !onSheet && (f ? !hiding && h.name.toLowerCase().includes(f) : hiding && !descendants(model.itemTree, id).items.length);
     const it = model.itemById.get(id);
     if (!it) return false;
     if (onSheet && !onPage.has(id)) return false;
+    if (hiding && id !== activeId && !rowShown(model, id, flt)) return false;
     if (!f) return true;
     if (it.name.toLowerCase().includes(f)) return true;
     for (let x = it.par; x; x = model.headingById.get(x)?.par ?? '') if (model.headingById.get(x)?.name.toLowerCase().includes(f)) return true;
     return false;
-  }, [model, f, onSheet, onPage]);
+  }, [model, f, onSheet, onPage, flt, hiding, activeId]);
+  /** (said in the sign: a list with other people's left out must not look like the whole) */
+  const listed = useMemo(() => (hiding ? [...model.itemTree.leafPar.keys()].filter((id) => filter(id)).length : 0), [model, hiding, filter]);
+  /** the sign's "Show all" ends "This sheet" too */
+  const signCtl = { ...p.filterCtl, clear: () => { p.filterCtl.clear(); setOnSheet(false); } };
   const curHead = p.curHead && model.headingById.has(p.curHead) ? p.curHead : '';
   const curHeadName = curHead ? model.headingById.get(curHead)!.name : '';
   const one = p.selItems.length === 1 ? p.selItems[0] : null;
@@ -492,36 +517,17 @@ export function ItemsPanel(p: {
   return (
     <div className="qto-items">
       {!p.readOnly && (
-        <div className="qto-new">
-          <button className="btn sm" data-cat="measure" onClick={() => p.onNew('area', undefined, curHead)} title={'New area take-off (floors, ceilings, slabs)' + (curHeadName ? ' under ' + curHeadName : '')}><TIcon k="area" /> Area</button>
-          <button className="btn sm" data-cat="measure" onClick={() => p.onNew('line', undefined, curHead)} title={'New length take-off (walls, skirting, kerbs)' + (curHeadName ? ' under ' + curHeadName : '')}><TIcon k="line" /> Length</button>
-          <button className="btn sm" data-cat="measure" onClick={() => p.onNew('count', undefined, curHead)} title={'New count (doors, fittings)' + (curHeadName ? ' under ' + curHeadName : '')}><TIcon k="count" /> Count</button>
-          <button className="btn sm" data-cat="block" onClick={() => p.onNew('wall', undefined, curHead)} title={'New blockwork wall: length, height, width; doors (D) and openings (O) come off it, with lintels' + (curHeadName ? ' under ' + curHeadName : '')}><TIcon k="wall" /> Wall</button>
-          <NewStruct onPick={(st) => (st === 'beam' ? p.onNew('beam', undefined, curHead) : p.onNewStruct(st, curHead))} under={curHeadName} />
-          <button className="btn sm" data-cat="finish" data-newroom onClick={() => p.onNew('room', undefined, curHead)} title={'New room: draw its outline, then name it - floor, wall, skirting and ceiling finishes (codes, heights), doors, waterproofing' + (curHeadName ? ' under ' + curHeadName : '')}><RoomIcon /> Room</button>
-          <div className="tplwrap" ref={tplBox}>
-            <button className={'btn sm' + (tpl ? ' on' : '')} onClick={() => setTpl((x) => !x)} title="Start from a typical take-off with sensible defaults">Typical…</button>
-            {tpl && (
-              <div className="tplmenu">
-                {[...new Set(TEMPLATES.map((t) => t.group))].map((g) => (
-                  <div key={g}>
-                    <div className="msec">{g}</div>
-                    {TEMPLATES.filter((t) => t.group === g).map((t) => (
-                      <button key={t.key} className="mi" onClick={() => { p.onNew(t.kind, t, curHead); setTpl(false); }}>
-                        <TIcon k={t.kind} />
-                        <span className="lb"><b>{t.name}</b><span className="d">{t.hint}</span></span>
-                      </button>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        <NewRow
+          headName={curHeadName}
+          onNew={(k, t) => p.onNew(k, t, curHead)}
+          onNewStruct={(st) => p.onNewStruct(st, curHead)}
+          onHeading={() => { setQ(''); setOnSheet(false); setAddHead({ par: curHead, token: Date.now() }); }}
+          onTop={() => p.onCurHead('')}
+        />
       )}
       <div className="qto-isearch">
         <input className="input sm" placeholder="Find a take-off" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
-        <label className="check tp" title="Only take-offs with shapes on the sheet you are looking at"><input type="checkbox" checked={onSheet} onChange={(e) => setOnSheet(e.target.checked)} /> This sheet</label>
+        <button className={'btn sm ghost chip24' + (onSheet ? ' on' : '')} data-thissheet aria-pressed={onSheet} title="Only take-offs with shapes on the sheet you are looking at" onClick={() => setOnSheet((x) => !x)}>This sheet</button>
         {/* v0.17.1 (Feedback 3: "too many headings and subheadings to deal with") */}
         {model.headings.length > 0 && (
           <span className="foldall">
@@ -530,11 +536,17 @@ export function ItemsPanel(p: {
           </span>
         )}
       </div>
-      {curHead && !p.readOnly && <div className="qto-curhead">New take-offs go under <b>{curHeadName}</b> <button className="linkbtn" onClick={() => p.onCurHead('')}>top level</button></div>}
+      {hiding ? <FilterSign ctl={signCtl} model={model} where="list" extra={`${listed} of ${model.itemTree.leafPar.size} listed${onSheet ? ', on this sheet' : ''}`} hidden={p.hiddenItems.size} onShowHidden={p.onShowAllEyes} />
+        : onSheet && (
+          <div className="fltsign" data-filtersign="list" role="status">
+            <span className="dot" aria-hidden /><span className="w">Showing only: take-offs on this sheet</span>
+            <button className="btn sm" data-showall onClick={() => setOnSheet(false)}>Show all</button>
+          </div>
+        )}
       <div ref={listEl} className={'qto-ilist' + (hasProps ? ' half' : '')} style={hasProps && listH ? { flex: `0 0 ${listH}px` } : undefined}>
         {model.items.length === 0 && (
           <div className="hint" style={{ padding: '18px 14px' }}>
-            No take-offs yet. Pick <b>Area</b>, <b>Length</b>, <b>Count</b>, <b>Wall</b> or <b>Beam</b> (or a <b>Typical</b> one with the deductions already set), then click on the drawing.
+            No take-offs yet. Pick <b>Area</b>, <b>Length</b>, <b>Count</b>, <b>Wall</b> or <b>Room</b> (<b>More</b> has the structure, and typical ones with the deductions already set), then click on the drawing.
             {' '}Or just pick a tool and start — a take-off is made for you.
           </div>
         )}
@@ -551,6 +563,9 @@ export function ItemsPanel(p: {
           onCommit={p.onCommit}
           filter={filter}
           filtering={!!f || onSheet}
+          flt={p.filterCtl}
+          hiding={hiding}
+          addHead={addHead}
           onPage={onPage}
           storageKey={'qto.closed.' + (model.name || 'x')}
           onDuplicate={p.readOnly ? undefined : p.onDuplicate}
@@ -621,7 +636,13 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
     if (!/^(Area|Length|Count|Wall|Beam) \d+$/.test(it.name) || ro || (model.qty.get(it.id)?.shapes ?? 0) > 0 || p.activeId !== it.id) return;
     const a = document.activeElement as HTMLElement | null;
     if (a && (a.tagName === 'CANVAS' || a.closest?.('.qto-stage'))) return;
-    nameRef.current?.select();
+    const box = nameRef.current;
+    if (!box) return;
+    // (selected to type over at once; until it is touched it is only offered: with the pointer on the sheet the keys are
+    // the drawing's, SheetCanvas onKey - R, P and D for the shapes named the take-off "r" - 0.24.0)
+    box.setAttribute('data-offered', '');
+    box.select();
+    for (const e of ['input', 'pointerdown', 'blur']) box.addEventListener(e, () => box.removeAttribute('data-offered'), { once: true });
   }, [it.id]);
   const qty = model.qty.get(it.id)!;
   const ms = mainMeasure(it);
@@ -640,13 +661,17 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
   // only openings that take something off this take-off (see itemQty): doors with a width from a
   // skirting, doors with width and height or areas from a wall with a height, lengths from a length
   const takesOff = (o: TItem) => {
-    const wallArea = (it.kind === 'line' || it.kind === 'wall') && !!it.h;
+    const wallArea = ((it.kind === 'line' || it.kind === 'wall') && !!it.h) || !!it.ah;
     const lengthOnly = it.kind === 'line' && !it.h;
     if (o.kind === 'count') return o.dc ? true : lengthOnly ? !!o.ow : !!(o.ow && o.oh);
     if (o.kind === 'area') return wallArea;
     return o.kind === 'line' && lengthOnly;
   };
-  const openings = model.items.filter((o) => o.id !== it.id && privOk(o) && takesOff(o));
+  const offered = model.items.filter((o) => o.id !== it.id && privOk(o) && takesOff(o) && !it.ded.includes(o.id));
+  /** what comes off it, counted in the project */
+  const counted = it.ded.map((id) => model.itemById.get(id)).filter((o): o is TItem => !!o && privOk(o));
+  /** (a room's ceiling: with its room, and its number) */
+  const dedName = (o: TItem) => (o.rm && model.itemById.get(o.rm) ? model.itemById.get(o.rm)!.name + ' – ' : '') + numbered(o.name, model.fin.partById.get(o.id)?.no);
   const canDeduct = it.kind === 'area' || it.kind === 'line' || it.kind === 'wall';
   const notes = model.notes.filter((n) => n.on === it.id);
   const mine = it.owner === p.me || p.isAdmin || !it.owner;
@@ -672,12 +697,14 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
         {/* v0.18.1 (Feedback 3: the settings split into groups - Quantity, Size, Deductions, Where it goes, BOQ link) */}
         <h5 className="qd-gh" data-grp="qty">Quantity</h5>
         <div className="qd-big">
-          <span className="k">{MEASURE_LABEL[ms]} <span className="autotag" title="Worked out from what is drawn and the sizes below - not typed">auto</span></span>
+          <span className="k">{measureName(it, ms)} <span className="autotag" title="Worked out from what is drawn and the sizes below - not typed">auto</span></span>
           <span className="v num">{fq(measureOf(qty, ms), ms)} <small>{MEASURE_UNIT[ms]}</small></span>
         </div>
         <div className="qd-stats">
           <span>{qty.shapes} shape{qty.shapes === 1 ? '' : 's'}</span>
-          {it.kind !== 'count' && ms !== 'len' && qty.len > 0 && <span>{m1(qty.len)} long</span>}
+          {it.kind !== 'count' && it.kind !== 'area' && ms !== 'len' && qty.len > 0 && <span>{m1(qty.len)} long</span>}
+          {it.ah && ms === 'warea' && <span data-other24>plan area {m2(qty.area)}</span>}
+          {it.ah && ms === 'area' && <span data-other24>wall area {m2(qty.warea ?? 0)}</span>}
           {it.kind === 'area' && <span>perimeter {m1(qty.perim)}</span>}
           {it.kind === 'count' && qty.area > 0 && <span>{m2(qty.area)} of openings</span>}
           {qty.vol > 0 && <span>{m3(qty.vol)}</span>}
@@ -686,6 +713,7 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
           {it.waste > 0 && <span>incl. {it.waste}% waste</span>}
         </div>
         <QtyExtras it={it} qty={qty} />
+        <WallTimes model={model} it={it} ro={ro} onCommit={p.onCommit} />
         {/* v0.18 the elements picked on the drawing: figures of their own */}
         {(it.kind === 'beam' || it.sk) && p.selShapes && p.selShapes.some((s) => s.ti === it.id) && <ElementBox model={model} it={it} shapes={p.selShapes} ro={ro} onCommit={p.onCommit} />}
         {p.ownerBits?.(it)}
@@ -705,12 +733,15 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
           {it.sk && <StructFields model={model} it={it} set={set} onTypes={(c) => p.onSchedule?.(c)} ro={ro} />}
           <div className="fields">
             {it.kind === 'line' && <NumField label="Height" suffix="m" value={it.h} placeholder="length only" onSave={(v) => set('h', v, 'Height')} title="Length × height = area (walls, tiling)" />}
-            {((it.kind === 'area' && !it.sk) || (it.kind === 'line' && it.h)) && <NumField label="Thickness" suffix="m" value={it.d} placeholder="—" onSave={(v) => set('d', v, 'Thickness')} title="Area × thickness = volume" />}
+            {it.kind === 'area' && !it.sk && <AreaFields model={model} it={it} onCommit={p.onCommit} />}
+            {it.kind === 'line' && it.h && <NumField label="Thickness" suffix="m" value={it.d} placeholder="—" onSave={(v) => set('d', v, 'Thickness')} title="Area × thickness = volume" />}
             {it.kind === 'count' && !it.dc && !it.sk && <NumField label="Opening W" suffix="m" value={it.ow} placeholder="—" onSave={(v) => set('ow', v, 'Opening width')} title="Width of one (doors, windows): lets walls and skirting deduct it" />}
             {it.kind === 'count' && !it.dc && !it.sk && <NumField label="Opening H" suffix="m" value={it.oh} placeholder="—" onSave={(v) => set('oh', v, 'Opening height')} />}
             {!it.dc && <NumField label="Times" suffix="×" value={it.x === 1 ? null : it.x} placeholder="1" onSave={(v) => set('x', v === null || v === 1 ? null : v, 'Multiplier')} title="e.g. 2 for both faces of a wall" />}
             <NumField label="Waste" suffix="%" value={it.waste || null} placeholder="0" onSave={(v) => set('waste', v || null, 'Waste')} />
           </div>
+          {it.kind === 'area' && !it.sk && <AreaCounts model={model} it={it} ro={ro} onCommit={p.onCommit} />}
+          {it.ah && <UseWallArea model={model} items={[it]} ro={roLink || ro} onCommit={p.onCommit} />}
 
           {(it.kind === 'wall' || canDeduct) && <h5 className="qd-gh" data-grp="ded">Deductions</h5>}
           {it.kind === 'wall' && (
@@ -735,20 +766,23 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
                   if (!o) return null;
                   return (
                     <span key={oid} className="dedchip">
-                      <i style={{ background: o.color }} />{o.name}
+                      <i style={{ background: o.color }} />{dedName(o)}
                       {o.dc ? <small>doors at their sizes</small> : o.kind === 'count' && o.ow && o.oh ? <small>{o.ow}×{o.oh}</small> : null}
                       {!privOk(o) && <small className="warnline" title="Private take-offs are seen only by their owner, so they are not deducted from shared ones">private — not deducted</small>}
                       {!ro && <button onClick={() => p.onCommit([[it.id, 'ded', JSON.stringify(it.ded.filter((x) => x !== oid))], [it.id, 'dd:' + oid, false]], 'Openings')}>×</button>}
                     </span>
                   );
                 })}
-                {!ro && openings.filter((o) => !it.ded.includes(o.id)).length > 0 && (
+                {!ro && offered.length > 0 && (
                   <select className="input sm" value="" onChange={(e) => e.target.value && p.onCommit([[it.id, 'ded', JSON.stringify([...it.ded, e.target.value])], [it.id, 'dd:' + e.target.value, true]], 'Openings')}>
                     <option value="">Deduct openings from…</option>
-                    {openings.filter((o) => !it.ded.includes(o.id)).map((o) => <option key={o.id} value={o.id}>{o.name}{o.dc ? ' (doors at their schedule sizes)' : o.kind === 'count' && o.ow ? ` (${o.ow}${o.oh ? '×' + o.oh : ''} m)` : ''}</option>)}
+                    {offered.filter(isOpening).map((o) => <option key={o.id} value={o.id}>{o.name}{o.dc ? ' (doors at their schedule sizes)' : ` (${o.ow}${o.oh ? '×' + o.oh : ''} m)`}</option>)}
+                    {offered.some((o) => !isOpening(o)) && <optgroup label="Not counted as openings">{offered.filter((o) => !isOpening(o)).map((o) => <option key={o.id} value={o.id}>{dedName(o)}</option>)}</optgroup>}
                   </select>
                 )}
               </div>
+              {counted.map((o) => <p key={o.id} className="hint" data-counted={o.id}><b>{dedName(o)}</b>: {countedWhere(model, o)}.</p>)}
+              {counted.length > 0 && <p className="hint">{counted.length === 1 ? 'It comes' : 'They come'} off with all of that. Only some of them are in this one? Count those as a take-off of their own.</p>}
               {it.ded.length === 0 && <p className="hint">Measure doors and windows once as counts with their size, then pick them here: they come off every wall, plaster and paint take-off that lists them.</p>}
             </div>
           )}
@@ -793,7 +827,8 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
                   {real ? <><b>{real.ref}</b> {real.desc}</> : dm ? <><span className="tmp">temporary</span> <b>{dm.ref}</b> {dm.desc}{dm.map && <span className="faint"> → matched</span>}</> : <span className="faint">(line removed from the BOQ)</span>}
                 </span>
                 <span className="lq num">
-                  {MEASURE_LABEL[l.q]}{l.f !== 1 ? ' ×' + l.f : ''} = {fq(v, l.q)} {MEASURE_UNIT[l.q]}
+                  {measureName(it, l.q)}{l.f !== 1 ? ' ×' + l.f : ''} = {fq(v, l.q)} {MEASURE_UNIT[l.q]}
+                  {lostHeight(it, l) && <span className="bad" data-lostheight title="It is linked by its wall area (perimeter × height), and its height was taken out: it brings 0 to this line. Give the height again, or unlink it."> ⚠ no height any more</span>}
                   {unit && unitMismatch(unit, l.q) && <span className="bad" title={`The BOQ line is in ${unit}`}> ⚠ {unit}</span>}
                   {l.dup && <span className="bad" title="This take-off is already linked to the same BOQ line (directly or through a temporary line matched to it). It is counted once — remove this link."> ⚠ twice, counted once</span>}
                   {real && real.bt !== 'item' && <span className="bad" title="The administrator made this line a heading or a description: it has no quantity, so this measurement goes nowhere. Link it to the line that is priced."> ⚠ now a heading or description — not counted</span>}
@@ -855,7 +890,7 @@ export function BoqPanel(p: {
   /** not linked to an estimate (or a link asked for): what to do about it */
   linkBox?: ReactNode;
   activeId: string | null;
-  onCommit: (ops: Op[], label: string) => void;
+  onCommit: (ops: Op[], label: string) => boolean;
   onLinkActive: (to: string) => void;
   onActivate: (id: string) => void;
   toast: (t: ReactNode) => void;
@@ -868,6 +903,11 @@ export function BoqPanel(p: {
   onSelectItem?: (id: string) => void;
   /** v0.16: inside the estimate - an additional item's line is changed in the estimate */
   estEdit?: EstEdit | null;
+  /** v0.24 the one filter: only People counts in this tab */
+  filter: ShowFilter;
+  filterCtl: FilterCtl;
+  /** v0.24 the take-off's cells: what a line no longer in the BOQ said */
+  store?: Store;
 }) {
   const { model } = p;
   const [match, setMatch] = useState<{ id: string; relink: boolean } | null>(null);
@@ -886,6 +926,8 @@ export function BoqPanel(p: {
         meName={p.meName ?? p.me ?? ''}
         projectId={p.projectId ?? model.name}
         estEdit={p.estEdit}
+        filterCtl={p.filterCtl}
+        store={p.store}
         onCommit={p.onCommit}
         onSelectItem={p.onSelectItem ?? p.onActivate}
         toast={p.toast}
@@ -898,14 +940,14 @@ export function BoqPanel(p: {
           dummy={match.id}
           relink={match.relink}
           onClose={() => setMatch(null)}
-          onPick={(id) => { p.onCommit([[match.id, 'map', id]], match.relink ? (id ? 'Relinked additional item' : 'Additional item back on its own line') : id ? 'Matched temporary line' : 'Unmatched temporary line'); setMatch(null); }}
+          onPick={(id) => { if (p.onCommit([[match.id, 'map', id]], match.relink ? (id ? 'Relinked additional item' : 'Additional item back on its own line') : id ? 'Matched temporary line' : 'Unmatched temporary line')) setMatch(null); }}
         />
       )}
     </>
   );
 }
 
-function Dummies({ model, readOnly, hasBoq, onCommit, onMatch, active, toast, me, meName }: { model: QtoModel; readOnly: boolean; hasBoq: boolean; onCommit: (ops: Op[], label: string) => void; onMatch: (id: string) => void; active: TItem | null; toast: (t: ReactNode) => void; me: string; meName: string }) {
+function Dummies({ model, readOnly, hasBoq, onCommit, onMatch, active, toast, me, meName }: { model: QtoModel; readOnly: boolean; hasBoq: boolean; onCommit: (ops: Op[], label: string) => boolean; onMatch: (id: string) => void; active: TItem | null; toast: (t: ReactNode) => void; me: string; meName: string }) {
   useQtoFmt();
   const [ref, setRef] = useState('');
   const [desc, setDesc] = useState('');
@@ -920,8 +962,7 @@ function Dummies({ model, readOnly, hasBoq, onCommit, onMatch, active, toast, me
   if (hasBoq && !list.length) return null;
   const add = () => {
     if (!desc.trim()) return;
-    onCommit(dummyOps(model, { ref, desc, unit }).ops, 'Temporary line');
-    setRef(''); setDesc('');
+    if (onCommit(dummyOps(model, { ref, desc, unit }).ops, 'Temporary line')) { setRef(''); setDesc(''); }
   };
   return (
     <div className={'qto-dummies' + (hasBoq ? ' below' : '')}>
@@ -953,11 +994,11 @@ function Dummies({ model, readOnly, hasBoq, onCommit, onMatch, active, toast, me
                     </>
                   ) : null)}
                   {!readOnly && active && (
-                    <button className="btn icon ghost sm" title={`Link “${active.name}” to this line`} onClick={() => { if (alreadyLinked(model, active.id, d.id)) { toast(<span><b>{active.name}</b> is already linked to this line{d.map ? ' (or to the BOQ line it is matched to)' : ''}.</span>); return; } const q = measureForUnit(d.unit) ?? mainMeasure(active); onCommit(linkOps(active.id, d.id, q).ops, 'Linked to temporary line'); toast(<span>Linked <b>{active.name}</b> to “{d.desc}”.</span>); }}><TIcon k="link" /></button>
+                    <button className="btn icon ghost sm" title={`Link “${active.name}” to this line`} onClick={() => { if (alreadyLinked(model, active.id, d.id)) { toast(<span><b>{active.name}</b> is already linked to this line{d.map ? ' (or to the BOQ line it is matched to)' : ''}.</span>); return; } const q = measureForUnit(d.unit) ?? mainMeasure(active); if (onCommit(linkOps(active.id, d.id, q).ops, 'Linked to temporary line')) toast(<span>Linked <b>{active.name}</b> to “{d.desc}”.</span>); }}><TIcon k="link" /></button>
                   )}
                   {!readOnly && <button className="x" title={real ? 'Remove the temporary line (its take-offs stay linked to the BOQ line it is matched to)' : 'Remove the temporary line and its links'} onClick={() => {
                     const r = removeDummyOps(model, d.id);
-                    onCommit(r.ops, 'Removed temporary line');
+                    if (!onCommit(r.ops, 'Removed temporary line')) return;
                     if (r.moved) toast(<span>Removed. Its {r.moved} link{r.moved > 1 ? 's' : ''} now go{r.moved > 1 ? '' : 'es'} straight to <b>{real?.ref || real?.desc.slice(0, 30)}</b>.</span>);
                     else if (r.dropped) toast(<span>Removed with its {r.dropped} link{r.dropped > 1 ? 's' : ''}. Ctrl+Z brings {r.dropped > 1 ? 'them' : 'it'} back.</span>);
                   }}>×</button>}
@@ -977,7 +1018,7 @@ function Dummies({ model, readOnly, hasBoq, onCommit, onMatch, active, toast, me
           )}
         </>
       )}
-      {keep && model.dummyById.get(keep) && <AddDialog model={model} mode="keep" d={model.dummyById.get(keep)} onClose={() => setKeep(null)} onSave={(f) => { onCommit(keepAsAdditionalOps(model.dummyById.get(keep)!, f, { username: me, name: meName }), 'Kept as additional item'); setKeep(null); toast(<span>Kept as an additional item. It is under <b>Show ▾ Additional items</b>.</span>); }} />}
+      {keep && model.dummyById.get(keep) && <AddDialog model={model} mode="keep" d={model.dummyById.get(keep)} onClose={() => setKeep(null)} onSave={(f) => { if (!onCommit(keepAsAdditionalOps(model.dummyById.get(keep)!, f, { username: me, name: meName }), 'Kept as additional item')) return; setKeep(null); toast(<span>Kept as an additional item. It is under <b>Show ▾ Additional items</b>.</span>); }} />}
     </div>
   );
 }
@@ -1066,23 +1107,3 @@ export function NotesPanel(p: { model: QtoModel; me: string; readOnly: boolean; 
 }
 
 
-/** v0.17.1 the list's "new take-off" row: every structural element behind one button (as on the tool bar) */
-function NewStruct({ onPick, under }: { onPick: (st: StructTool) => void; under: string }) {
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  return (
-    <>
-      <button className={'btn sm' + (menu ? ' on' : '')} data-cat="struct" data-newstruct title={'New structural take-off: beam, column, slab, drop panel, core wall…' + (under ? ' under ' + under : '')}
-        onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 4 }); }}><TIcon k="struct" /> Structure ▾</button>
-      {menu && (
-        <PopMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} className="structmenu">
-          <div className="mh">New structural take-off</div>
-          {STRUCT_TOOLS.map((t) => (
-            <button key={t.k} className="mi" data-newstructpick={t.k} title={t.hint} onClick={() => { setMenu(null); onPick(t.k); }}>
-              <span className="ck"><TIcon k={t.icon} size={13} /></span><span className="lb">{t.label}</span>
-            </button>
-          ))}
-        </PopMenu>
-      )}
-    </>
-  );
-}

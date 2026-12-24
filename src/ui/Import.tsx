@@ -4,12 +4,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { gt } from './api';
 import { readXlsx, colName, type XWorkbook } from '../engine/xlsx';
 import {
-  analyseFile, remapSheet, tidyFileTitles, checkSheet, planToOps, lineAmount,
-  COL_LABEL, SKIP_LABEL, type FilePlan, type SheetPlan, type SrcRow, type ColKey, type ColMap, type SheetCheck, type BuiltImport, type RowKind,
+  analyseFile, remapSheet, tidyFileTitles, checkSheet,
+  COL_LABEL, SKIP_LABEL, type FilePlan, type SheetPlan, type SrcRow, type ColKey, type ColMap, type SheetCheck, type RowKind,
 } from '../engine/boqimport';
-import { STATUS_LABEL, UNFILED, type BoqModel } from '../engine/boq';
+import { STATUS_LABEL, type PurgeCheck } from '../engine/boq';
+import { importBoq, undoImport, type ImportDone } from '../engine/boqwrite';
 import type { ProjectSession } from '../engine/session';
-import type { Op } from '../engine/types';
 import { PAGE_METHOD_LABEL } from '../engine/pages';
 import { fmtMoney, fmtQty } from './format';
 import { IFile, IImport, ICheck, IWarn, IPlus } from './icons';
@@ -26,18 +26,20 @@ interface FileEntry {
   wb?: XWorkbook;
 }
 
-const COLS: ColKey[] = ['ref', 'desc', 'qty', 'unit', 'rate', 'amt'];
+// (the rate and amount columns are still read, for "Included" and the like, but not chosen or shown: quantities only)
+const COLS: ColKey[] = ['ref', 'desc', 'qty', 'unit'];
 const ROW_H = 28;
-const BATCH = 3000;
 
-export function ImportDialog({ session, model, user, onClose, toast, alsoOps }: {
+export function ImportDialog({ session, user, who, admins, onClose, toast, onNext }: {
+  /** the BOQ hub */
   session: ProjectSession;
-  model: BoqModel;
   user: string;
+  who: { username: string; isAdmin: boolean };
+  admins?: PurgeCheck;
   onClose: () => void;
   toast: (t: string) => void;
-  /** written in the same change as the import's last part and as its undo (the BOQ hub's revision) */
-  alsoOps?: () => Op[];
+  /** replacing the BOQ: the files, as chosen here (sheets, columns, rows), go to the list of what changes instead of coming in */
+  onNext?: (plans: FilePlan[], groupByFile: boolean) => void;
 }) {
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [filesW, setFilesW] = usePanelWidth('imp-files', 340, 220, 640);
@@ -48,8 +50,9 @@ export function ImportDialog({ session, model, user, onClose, toast, alsoOps }: 
   const [allSheets, setAllSheets] = useState<Set<string>>(new Set());
   const [, setVer] = useState(0);
   const bump = () => setVer((v) => v + 1);
-  const [done, setDone] = useState<{ built: BuiltImport; checks: SheetCheck[]; undone: boolean } | null>(null);
+  const [done, setDone] = useState<{ built: ImportDone; checks: SheetCheck[]; undone: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const esc = useEscClose(onClose, busy);
   const picking = useRef(false);
   // the latest list / selection, for the reading loop (it runs across many renders)
@@ -68,7 +71,7 @@ export function ImportDialog({ session, model, user, onClose, toast, alsoOps }: 
     if (picking.current) return;
     picking.current = true;
     try {
-      const paths = await gt().pickFiles({ title: 'Choose the consultant’s BOQ files' });
+      const paths = await gt().pickFiles({ title: onNext ? 'Choose the new issue of the BOQ (all its files)' : 'Choose the consultant’s BOQ files' });
       const fresh = [...new Set(paths)].filter((p) => !filesRef.current.some((f) => f.path === p));
       if (!fresh.length) return;
       const entries: FileEntry[] = fresh.map((p) => ({ path: p, name: p.split(/[\\/]/).pop() ?? p, status: 'reading' }));
@@ -141,40 +144,37 @@ export function ImportDialog({ session, model, user, onClose, toast, alsoOps }: 
 
   const doImport = () => {
     if (!included.length || busy) return;
-    setBusy(true);
+    setBusy(true); setErr(null);
     try {
-      const roots = model.roots.filter((r) => r.id !== UNFILED);
-      const afterOrd = roots.length ? roots[roots.length - 1].ord : null;
-      const built = planToOps(plans, { withRates, groupByFile, by: user }, { afterOrd, beforeOrd: null });
-      // big imports go in several lines, so no journal line gets too long to read back
-      for (let i = 0; i < built.ops.length; i += BATCH) {
-        const part: Op[] = built.ops.slice(i, i + BATCH);
-        if (i + BATCH >= built.ops.length && alsoOps) part.push(...alsoOps());
-        session.commit(part, `Imported BOQ (${built.counts.items} items)`, { recordUndo: false });
-      }
+      // (one change, whole: after a part of it a BOQ would be there, and the take-off's maker could not go on)
+      const built = importBoq(session, who, plans, { by: user, groupByFile, admins });
       const checks = included.map(({ p, s }) => checkSheet(p.name, s, withRates));
       setDone({ built, checks, undone: false });
+    } catch (e: any) {
+      setErr('Not imported: ' + String(e?.message ?? e));
     } finally {
       setBusy(false);
     }
   };
 
-  const undoImport = () => {
+  const undo = () => {
     if (!done || done.undone) return;
-    session.commit([...done.built.top.map((id) => [id, 'del', true] as Op), ...(alsoOps?.() ?? [])], 'Undid BOQ import', { recordUndo: false });
-    setDone({ ...done, undone: true });
-    toast('Import undone. The imported bills are in the recycle bin.');
+    try {
+      undoImport(session, who, done.built);
+      setDone({ ...done, undone: true });
+      toast('Import undone.');
+    } catch (e: any) { toast(String(e?.message ?? e)); }
   };
 
-  if (done) return <ImportReport done={done} withRates={withRates} onUndo={undoImport} onClose={onClose} />;
+  if (done) return <ImportReport done={done} withRates={withRates} onUndo={undo} onClose={onClose} />;
 
   return (
     <div className="scrim" onKeyDown={esc.onKeyDown}>
       <div ref={esc.box} tabIndex={-1} className="modal imp">
         <div className="imp-head">
           <div>
-            <h2>Import BOQ from Excel</h2>
-            <p className="sub">Each sheet becomes a bill. Check the sheets and the preview, then import. Nothing in the files is changed.</p>
+            <h2>{onNext ? 'Replace the BOQ: the new issue' : 'Import BOQ from Excel'}</h2>
+            <p className="sub">{onNext ? 'Pick all its files and check the sheets and the preview. Next shows what changes; nothing is replaced before that.' : 'Each sheet becomes a bill. Check the sheets and the preview, then import. Nothing in the files is changed.'}</p>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className="btn" onClick={addFiles}><IPlus /> Add files</button>
@@ -248,6 +248,7 @@ export function ImportDialog({ session, model, user, onClose, toast, alsoOps }: 
           <label className="check"><input type="checkbox" checked={showSkipped} onChange={(e) => setShowSkipped(e.target.checked)} /> Show the rows that are left out</label>
           {okFiles.length > 1 && <label className="check"><input type="checkbox" checked={groupByFile} onChange={(e) => setGroupByFile(e.target.checked)} /> One bill per file, sheets under it</label>}
           <span className="grow" />
+          {err && <span className="err" data-imp-err>{err}</span>}
           <span className="imp-sum">
             {included.length ? (
               <>
@@ -258,9 +259,12 @@ export function ImportDialog({ session, model, user, onClose, toast, alsoOps }: 
             ) : 'No sheets chosen'}
           </span>
           <button className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={!included.length || busy || files.some((f) => f.status === 'reading')} onClick={doImport}>
+          {onNext ? (
+            // (the lines of a file that can't be read would count as gone)
+            <button className="btn primary" data-imp-next disabled={!included.length || files.some((f) => f.status !== 'ok')} title={files.some((f) => f.status === 'error') ? 'A file could not be read: take it off the list, or put it right and add it again' : undefined} onClick={() => onNext(plans, okFiles.length > 1 && groupByFile)}>Next: see what changes</button>
+          ) : <button className="btn primary" disabled={!included.length || busy || files.some((f) => f.status === 'reading')} onClick={doImport}>
             <IImport /> {busy ? 'Importing…' : `Import ${totals.items.toLocaleString('en-US')} items`}
-          </button>
+          </button>}
         </div>
       </div>
     </div>
@@ -376,17 +380,16 @@ function SheetPreview({ sheet, wb, withRates, showSkipped, onChange, onRemap, fi
         </div>
         {check.warnings.length > 0 && <div className="imp-warn"><IWarn /> {check.warnings.join(' · ')}</div>}
       </div>
-      <div className="imp-table-head">
-        <span>Line</span><span>Ref</span><span>Description</span><span className="r">Qty</span><span>Unit</span><span className="r">Rate</span><span className="r">Amount</span><span>Page</span>
+      <div className="imp-table-head nomoney">
+        <span>Line</span><span>Ref</span><span>Description</span><span className="r">Qty</span><span>Unit</span><span>Status</span><span>Page</span>
       </div>
       <div className="imp-table" ref={ref} onScroll={(e) => setScroll({ top: e.currentTarget.scrollTop, h: e.currentTarget.clientHeight })}>
         <div style={{ height: view.length * ROW_H, position: 'relative' }}>
           {view.slice(first, last).map(({ r, depth }, i) => {
             const idx = first + i;
-            const amt = r.kind === 'item' ? lineAmount(r, withRates) : 0;
             const status = r.kind === 'item' ? (r.ro ? 'Rate only' : r.st ? (r.stx || STATUS_LABEL[r.st]) : null) : null;
             return (
-              <div key={r.r + ':' + r.kind + ':' + idx} className={'imp-row k-' + r.kind} style={{ transform: `translateY(${idx * ROW_H}px)` }} title={r.kind === 'skip' ? SKIP_LABEL[r.why ?? 'blank'] + ' · row ' + r.r : 'Row ' + r.r}>
+              <div key={r.r + ':' + r.kind + ':' + idx} className={'imp-row nomoney k-' + r.kind} style={{ transform: `translateY(${idx * ROW_H}px)` }} title={r.kind === 'skip' ? SKIP_LABEL[r.why ?? 'blank'] + ' · row ' + r.r : 'Row ' + r.r}>
                 <span className="kind">
                   <select value={r.kind} onChange={(e) => setKind(r, e.target.value as RowKind)}>
                     <option value="head">Heading</option>
@@ -408,8 +411,7 @@ function SheetPreview({ sheet, wb, withRates, showSkipped, onChange, onRemap, fi
                 </span>
                 <span className="r num">{r.kind === 'item' ? fmtQty(r.qty) : ''}</span>
                 <span>{r.unit}</span>
-                <span className="r num">{r.kind === 'item' && withRates && r.rate !== null ? fmtMoney(r.rate) : ''}</span>
-                <span className="r num">{status ? <i className="st">{status}</i> : r.kind === 'item' && amt ? fmtMoney(amt) : r.kind === 'skip' && r.amt ? <i>{fmtMoney(r.amt)}</i> : ''}</span>
+                <span>{status ? <i className="st">{status}</i> : ''}</span>
                 <span className={'pg' + (r.pest ? ' est' : '')} title={r.pest ? 'Estimated page (Excel works this page break out itself): check against the PDF' : undefined}>{r.kind !== 'skip' && r.page ? <bdi>{(r.pest ? '~' : '') + r.page}</bdi> : ''}</span>
               </div>
             );
@@ -421,7 +423,7 @@ function SheetPreview({ sheet, wb, withRates, showSkipped, onChange, onRemap, fi
 }
 
 function ImportReport({ done, withRates, onUndo, onClose }: {
-  done: { built: BuiltImport; checks: SheetCheck[]; undone: boolean };
+  done: { built: ImportDone; checks: SheetCheck[]; undone: boolean };
   withRates: boolean;
   onUndo: () => void;
   onClose: () => void;
@@ -440,6 +442,7 @@ function ImportReport({ done, withRates, onUndo, onClose }: {
               {built.counts.items.toLocaleString('en-US')} items, {built.counts.notes.toLocaleString('en-US')} description lines and {built.counts.heads.toLocaleString('en-US')} headings in {built.counts.bills} bills
               {withRates ? <> · AED {fmtMoney(Math.round(tot * 100) / 100)}</> : null}.
               {' '}{problems ? `${problems} sheet${problems > 1 ? 's' : ''} to check (below).` : 'Every sheet checks out.'}
+              {built.back ? <> {built.back.toLocaleString('en-US')} of them were deleted before and are back, with what was linked to them.</> : null}
               {' '}Consultant quantities are kept: if you change one later, it is highlighted.
             </p>
           </div>

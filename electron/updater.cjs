@@ -46,7 +46,7 @@ function create({ version, readSettings, writeSettings, log, send }) {
 
   /** idle | checking | none | available | downloading | installing | ready | setup | error | unreachable | empty */
   let st = { state: 'idle' };
-  let latest = null; // { version, notes, kind, pkg }
+  let latest = null; // { version, notes (since this copy), kind, pkg }
   let worker = null;
   let laterFor = '';
   let timer = null;
@@ -126,6 +126,19 @@ function create({ version, readSettings, writeSettings, log, send }) {
     return '';
   }
   const notesOf = (n) => (Array.isArray(n) ? n : typeof n === 'string' ? n.split(/\r?\n/) : []).map((x) => String(x).trim().slice(0, 200)).filter(Boolean).slice(0, 12);
+  /**
+   * The announced version's notes, then those of the versions between this copy and it, newest first -
+   * latest.json's "history" (from 0.24.0, signed with the rest: { "<version>": [lines] }), a line
+   * repeated once. Someone who skipped versions was shown only the newest one's notes. Copies before
+   * 0.24.0 read "notes" alone; a feed without a history shows that here too.
+   */
+  function notesSince(j) {
+    const out = notesOf(j.notes);
+    const h = j.history && typeof j.history === 'object' && !Array.isArray(j.history) ? j.history : {};
+    const between = Object.keys(h).filter((v) => V.VERSION_NAME.test(v) && V.newer(v, version) && V.newer(j.version, v)).sort((a, b) => V.cmpVersion(b, a));
+    for (const v of between) for (const x of notesOf(h[v])) if (!out.includes(x) && out.length < 30) out.push(x);
+    return out;
+  }
 
   /** one number per look: an answer that comes after a newer look or a download is old */
   let lookGen = 0;
@@ -182,7 +195,7 @@ function create({ version, readSettings, writeSettings, log, send }) {
     const p = full ? null : j.app;
     latest = {
       version: j.version,
-      notes: notesOf(j.notes),
+      notes: notesSince(j),
       kind: full ? 'full' : 'app',
       pkg: p ? { file: path.basename(String(p.file)), sha256: String(p.sha256 || '').toLowerCase(), size: Number(p.size) || 0 } : null,
     };

@@ -1,0 +1,102 @@
+/* v0.24 lane P: the right side panel (take-offs, properties, room, BOQ tab) */
+
+/* an area with a height (AreaHeight.tsx) */
+.hint.area24 { margin: 6px 0 0; }
+.countsas24 { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--text-2); }
+.countsas24 .seg button { padding: 3px 9px; font-size: 12px; }
+.ask24 { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 8px; margin: 6px 0; border-radius: 6px; background: var(--accent-soft); font-size: 12px; }
+.ask24 .btn { margin-left: auto; }
+
+/* a BOQ link's card: the line's words over two lines, the figure under them - "Cem…" told nobody which line it was */
+.qd-link { grid-template-columns: 1fr auto; row-gap: 2px; }
+.qd-link .lt { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.qd-link .lq { grid-column: 1; grid-row: 2; white-space: normal; }
+.qd-link .x { grid-column: 2; grid-row: 1; }
+
+/* a room's panel: drawn on another sheet; the figure with Times; one line that says what is drawn */
+.ontag24 { border: 0; background: none; padding: 0; font: inherit; font-size: 11px; font-weight: 600; color: var(--accent-strong); cursor: pointer; white-space: nowrap; flex: none; }
+.ontag24:hover { text-decoration: underline; }
+.qto-items .qd-big.rm-big { flex-wrap: wrap; row-gap: 0; }
+.qto-items .qd-big.rm-big .v { margin-left: auto; }
+.qto-items .qd-big .each24 { font-size: 12.5px; font-weight: 550; color: var(--text-2); }
+.rf-line.drawn24 { margin: 8px 0 2px; }
+
+/* the room panel: the fields under a ceiling or bulkhead do not touch its box (review 2 S7) */
+.rm-detail .rf-subx { display: grid; gap: 6px; padding: 6px 0 4px 10px; }
+
+/* the list: one row for a new take-off, under the line that says where it goes */
+.qto-items .qto-new.new24 { gap: 3px; padding: 4px 10px 6px; }
+.qto-items .new24 .to24 { flex: 0 0 100%; display: flex; height: 15px; line-height: 15px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.qto-items .new24 .btn.sm { height: 25px; padding: 0 6px; font-size: 12px; flex: none; }
+.qto-items .new24 .btn.sm[data-cat] { border-bottom: 2px solid color-mix(in srgb, var(--cat) 60%, transparent); }
+.qto-items .new24 .in24 { display: flex; min-width: 0; white-space: pre; }
+.qto-items .new24 .in24 b { overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 600; }
+.qto-items .new24 .x24 { border: 0; background: none; padding: 0 2px; margin-left: 4px; color: var(--text-3); cursor: pointer; font: inherit; flex: none; }
+.qto-items .new24 .x24:hover { color: var(--text); }
+.more24 .msec { font-size: 11px; color: var(--text-3); font-weight: 650; padding: 7px 8px 2px; }
+.more24 .two { display: grid; grid-template-columns: 1fr 1fr; }
+.pop24.more24 .mi { display: flex; align-items: flex-start; gap: 7px; width: 100%; background: none; border: 0; padding: 5px 8px; border-radius: 6px; color: var(--text); text-align: left; cursor: pointer; font: inherit; font-size: 12.5px; }
+.pop24.more24 .mi:hover { background: var(--surface-3); }
+.more24 .mi .ck { width: 15px; flex: none; color: var(--text-2); margin-top: 1px; }
+.more24 .mi .lb b { display: block; font-weight: 600; }
+.more24 .mi .lb .d { display: block; font-size: 11.5px; color: var(--text-2); white-space: normal; }
+.qto-items .btn.chip24 { flex: none; white-space: nowrap; border-radius: 999px; border: 1px solid var(--border-strong); padding: 0 10px; }
+.qto-items .btn.chip24.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); font-weight: 650; }
+
+/* more rows in the same height: 9 at 1366 × 768 with a room picked (6 before) */
+.qto-items .qto-ilist.half { flex-basis: 46%; }
+.qto-items .qto-detail { flex-basis: 48%; }
+.qto-items .qto-tree .irow { padding-top: 2px; padding-bottom: 2px; min-height: 28px; }
+.qto-items .qto-tree .hrow { padding-top: 3px; padding-bottom: 3px; }
+.qto-items .qto-tree .hrow.top { margin-top: 3px; }
+.qto-items .rm-lines .frow { min-height: 24px; }
+/* under a soffit: the lines under it are named like the others, and a 0 does not stand out (review 2 S1) */
+.qto-items .rm-lines .frow.sof24 .fn { color: var(--text); }
+.qto-items .rm-lines .frow .fq.zero24 { color: var(--text-3); font-weight: 400; }
+.qto-items .qto-isearch { padding-top: 5px; padding-bottom: 5px; }
+
+/* a figure of which only a part is shown: "66.00 of 133.92 m²" - the name gives way, never the figure */
+.qto-items .irow .iq, .qto-items .rm-lines .frow .fq { flex: none; }
+.part24 { color: var(--accent-strong); }
+.qto-items .qto-tree .hrow:has(.htot.part24) { flex-wrap: wrap; }
+.qto-items .qto-tree .hrow .hn { min-width: 0; }
+.qto-items .qto-tree .hrow .htot.part24 { order: 9; flex: 0 0 100%; max-width: none; text-align: right; padding-right: 22px; color: var(--accent-strong); }
+
+/* a room's lines: the hint goes first (whole, to the tooltip), then the code gets "…", the name last; nothing enters the figure's place */
+.qto-items .rm-lines .frow { gap: 5px; }
+.qto-items .rm-lines .frow .eyegap.main24 { width: 2px; }
+.qto-items .rm-lines .frow .fq { min-width: 68px; }
+.qto-items .rm-lines .frow .fd:empty { display: none; }
+.qto-items .rm-lines .frow .fn { flex: 1 1 auto; }
+.qto-items .rm-lines .frow .fd { flex: 0 10000 auto; display: flex; flex-wrap: wrap; height: 15px; line-height: 15px; overflow: hidden; }
+.qto-items .rm-lines .frow .fd > i { width: 1px; height: 15px; }
+.qto-items .rm-lines .frow .fd > span { white-space: nowrap; }
+.qto-items .rm-lines .frow .fc { flex: 0 100 auto; min-width: 36px; overflow: hidden; text-overflow: ellipsis; }
+.qto-items .rm-detail .rf-sub .fn { flex: 1 1 auto; }
+.qto-items .rm-detail .rf-sub .fc { flex: 0 100 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qto-items .rm-detail .rf-sub .fq { flex: none; }
+
+/* the BOQ tab: Ref | Description (two lines where needed) | BOQ | Take-off, the unit behind each figure */
+.qto-boq .bq-head, .qto-boq .bq-row { grid-template-columns: 34px minmax(0, 1fr) var(--bq-boq) var(--bq-to); gap: 5px; padding: 0 8px; }
+.qto-boq .bq-row.group { grid-template-columns: minmax(34px, max-content) 1fr; }
+.qto-boq .bq-row.group .desc, .qto-boq .bq-row.note .desc { grid-column: 2 / -1; }
+.qto-boq .bq-row.tall24 { height: 44px; }
+.qto-boq .bq-row.item .chev.none { display: none; }
+.qto-boq.v16 .bq-row.tall24 .desc { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; max-height: 2.6em; }
+/* a line that takes a figure of another unit */
+.qto-boq .bq-row .unit24 { color: var(--warn); margin-right: 3px; vertical-align: -1px; }
+.qto-boq .bq-row > .num { white-space: normal; line-height: 1.15; }
+.qto-boq .bq-row .fig24 { white-space: nowrap; }
+.qto-boq .bq-row small { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-size: 10px; color: var(--text-3); font-weight: 550; }
+.qto-boq .bq-row .of24 { display: block; font-size: 10.5px; font-weight: 550; color: var(--accent-strong); line-height: 1.2; }
+/* links to lines that are gone */
+.lost24 { border-top: 1px solid var(--border); padding: 4px 10px; flex: none; max-height: 34%; overflow: auto; }
+.lost24 .lh { display: flex; gap: 5px; width: 100%; border: 0; background: none; padding: 5px 0; font: inherit; font-size: 12px; font-weight: 650; color: var(--warn); cursor: pointer; text-align: left; }
+.lost24 .car { display: inline-block; font-size: 10px; }
+.lost24 .car.closed { transform: rotate(-90deg); }
+.lost24 .lr { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-top: 1px solid var(--border); font-size: 12px; }
+.lost24 .lt { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.lost24 .lr .btn { flex: none; }
+.lost24 .x24 { border: 0; background: none; color: var(--text-3); cursor: pointer; padding: 2px 4px; }
+.lost24 .x24:hover { color: var(--danger); }
+

@@ -19,6 +19,9 @@ import { PeopleTab, ActivityTab, AccessDialog } from './People';
 import { BackupsDialog } from './Backups';
 import { setViewOnly, isViewOnly } from './ViewOnly';
 import { ILock } from './icons';
+import { emptyList } from './startlist';
+import { shownName, sortBinned } from '../engine/projbin';
+import { DeletedProjects, DeleteDialog, RenameDialog } from './ProjectBin';
 import { usePanelWidth, PanelEdge } from './PanelSize';
 
 export type HomeTab = 'takeoff' | 'people' | 'activity';
@@ -91,6 +94,8 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
   const [showNew, setShowNew] = useState(false);
   const [q, setQ] = useState('');
   const [accessFor_, setAccessFor] = useState<ProjectEntry | null>(null);
+  const [renaming, setRenaming] = useState<ProjectEntry | null>(null);
+  const [deleting, setDeleting] = useState<ProjectEntry | null>(null);
   const [showBackups, setShowBackups] = useState(false);
   const reg = qto;
 
@@ -111,19 +116,20 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
   };
   const canFolders = me.role !== 'viewer';
   const pathOf = (fid: string | null) => (fid ? folders.find((f) => f.id === fid)?.path ?? '' : '');
+  const live = useMemo(() => sortBinned(store, reg.projects ?? [], (p) => p.meta.id).live, [reg.projects, auth, store.version]);
   const visible = useMemo(() => {
-    if (!reg.projects) return [];
-    return reg.projects
-      .map((p) => ({ p, access: accessFor(store, auth.admins, me, p.meta, accounts) as Access, fld: folderOf(store, p.meta.id, folders) }))
+    // (deleted ones are in nobody's list; administrators have them at its foot)
+    return live
+      .map((p) => ({ p, name: shownName(store, p.meta), access: accessFor(store, auth.admins, me, p.meta, accounts) as Access, fld: folderOf(store, p.meta.id, folders) }))
       .filter((r) => r.access !== 'none');
-  }, [reg.projects, auth, folders, store.version]);
+  }, [live, auth, folders, store.version]);
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase();
     // a search looks in every folder: name, owner, folder
     if (t) {
       const words = t.split(/\s+/);
       return visible.filter((r) => {
-        const hay = (r.p.meta.name + ' ' + (accounts.find((a) => a.username === getAcl(store, r.p.meta, accounts).owner)?.name ?? '') + ' ' + pathOf(r.fld)).toLowerCase();
+        const hay = (r.name + ' ' + (accounts.find((a) => a.username === getAcl(store, r.p.meta, accounts).owner)?.name ?? '') + ' ' + pathOf(r.fld)).toLowerCase();
         return words.every((w) => hay.includes(w));
       });
     }
@@ -142,9 +148,10 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
     return c;
   }, [visible, folders]);
   const moveProject = (pid: string, to: string | null) => auth.accounts.commit(moveProjectOps(pid, to), to ? 'Moved a project to a folder' : 'Took a project out of its folder');
-  const hidden = reg.projects ? reg.projects.length - reg.projects.filter((p) => accessFor(store, auth.admins, me, p.meta, accounts) !== 'none').length : 0;
+  const hidden = live.length - visible.length;
 
-  const open = (p: ProjectEntry, access: Access) => onOpen({ dir: p.dir, name: p.meta.name, id: p.meta.id, readOnly: access !== 'edit', kind: 'qto' });
+  const empty = emptyList({ read: !!reg.projects, all: visible.length, shown: rows.length, search: q, where });
+  const open = (p: ProjectEntry, access: Access) => onOpen({ dir: p.dir, name: shownName(store, p.meta), id: p.meta.id, readOnly: access !== 'edit', kind: 'qto' });
   const nameOf = (u: string | null) => (u ? accounts.find((a) => a.username === u)?.name ?? u : '—');
   const canNew = canCreateTakeoffs(me);
   const root = auth.roots.qto;
@@ -211,8 +218,14 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
                 <p>{reg.error}</p>
                 <button className="btn" onClick={reg.refresh}><IRefresh /> Retry</button>
               </div>
-            ) : reg.projects && rows.length === 0 && !q ? (
-              <div className="empty">
+            ) : empty === 'folder' || empty === 'unfiled' ? (
+              <div className="empty" data-empty={empty}>
+                <h3>{empty === 'folder' ? 'No projects in this folder' : 'Every project is in a folder'}</h3>
+                <p>{empty === 'folder' ? <>{visible.length === 1 ? 'The team has 1 take-off project' : <>The team has {visible.length} take-off projects</>} elsewhere. Drag one onto a folder on the left to put it there.</> : 'Nothing is left outside the folders on the left.'}</p>
+                <button className="btn" onClick={() => setWhere('all')}>Show all projects</button>
+              </div>
+            ) : empty === 'none' ? (
+              <div className="empty" data-empty="none">
                 <h3>No take-off projects yet</h3>
                 <p>Start one for a tender: add the received drawings (they stay where they are) and measure.</p>
                 {canNew && <button className="btn primary" onClick={() => setShowNew(true)}><IPlus /> New take-off</button>}
@@ -232,7 +245,7 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map(({ p, access, fld }) => {
+                  {rows.map(({ p, name, access, fld }) => {
                     const acl = getAcl(store, p.meta, accounts);
                     const shared = [...acl.people.keys()].filter((u) => u !== acl.owner);
                     const reason = accessReason(store, auth.admins, me, p.meta, accounts);
@@ -245,7 +258,7 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
                         draggable={canFolders && access === 'edit'}
                         onDragStart={(e) => { e.dataTransfer.setData('text/x-gt-project', p.meta.id); e.dataTransfer.effectAllowed = 'move'; }}
                       >
-                        <td className="pn">{p.meta.name}{isViewOnly(p.meta.id) && <span className="vo-mark" title="You set this project to View only on this PC — the lock inside the project turns it off"><ILock /></span>}</td>
+                        <td className="pn">{name}{isViewOnly(p.meta.id) && <span className="vo-mark" title="You set this project to View only on this PC — the lock inside the project turns it off"><ILock /></span>}</td>
                         {folders.length > 0 && <td className="muted fpath" title={pathOf(fld)}>{fld ? pathOf(fld) : '—'}</td>}
                         <td>{nameOf(acl.owner)}</td>
                         <td>
@@ -274,11 +287,12 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
                           {auth.isAdmin && <button className="btn sm" onClick={() => setAccessFor(p)}>Access…</button>}
                           <MenuButton
                             className="ghost icon sm"
-                            title="Folder, access…"
+                            title={auth.isAdmin ? 'Rename, folder, access, delete…' : 'Open, folder…'}
                             label={<IMore />}
                             items={(): MenuEntry[] => [
                               { label: 'Open', run: () => open(p, access) },
                               ...(access === 'edit' ? [{ label: 'Open view only', hint: 'look without any chance of changing something', run: () => { setViewOnly(p.meta.id, true); open(p, access); } } as MenuEntry] : []),
+                              ...(auth.isAdmin ? [{ label: 'Rename…', run: () => setRenaming(p) } as MenuEntry] : []),
                               ...(canFolders && access === 'edit' && folders.length ? [{
                                 kind: 'sub' as const, label: 'Move to folder', items: [
                                   { label: 'Not in a folder', on: !fld, run: () => moveProject(p.meta.id, null) } as MenuEntry,
@@ -286,7 +300,7 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
                                   ...folders.map((f): MenuEntry => ({ label: '\u00a0\u00a0'.repeat(f.depth) + f.name, on: fld === f.id, run: () => moveProject(p.meta.id, f.id) })),
                                 ],
                               } as MenuEntry] : []),
-                              ...(auth.isAdmin ? [{ kind: 'sep' } as MenuEntry, { label: 'Who can open it…', run: () => setAccessFor(p) } as MenuEntry] : []),
+                              ...(auth.isAdmin ? [{ kind: 'sep' } as MenuEntry, { label: 'Access…', run: () => setAccessFor(p) } as MenuEntry, { label: 'Delete…', danger: true, run: () => setDeleting(p) } as MenuEntry] : []),
                             ]}
                           />
                         </td>
@@ -304,6 +318,7 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
                 {me.role === 'viewer' ? 'You see only the projects an administrator shared with you.' : 'You see your own projects and the ones shared with you.'}
               </p>
             )}
+            {!reg.error && <DeletedProjects auth={auth} projects={reg.projects ?? []} onLook={(p) => open(p, 'view')} />}
           </div>
           </div>
         </div>
@@ -322,7 +337,7 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
 
       {showNew && (
         <NewTakeoff
-          others={(reg.projects ?? []).filter((x) => accessFor(auth.accounts.store, auth.admins, me, x.meta) !== 'none').map((x) => ({ dir: x.dir, name: x.meta.name }))}
+          others={visible.map((r) => ({ dir: r.p.dir, name: r.name }))}
           onClose={() => setShowNew(false)}
           onCreate={async (pname, from) => {
             // its BOQ: a new one (imported later, in the BOQ tab), or the one another take-off uses
@@ -349,6 +364,8 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
         />
       )}
       {accessFor_ && <AccessDialog auth={auth} project={accessFor_} onClose={() => setAccessFor(null)} />}
+      {renaming && auth.isAdmin && <RenameDialog auth={auth} project={renaming} others={live.filter((p) => p.meta.id !== renaming.meta.id).map((p) => shownName(store, p.meta))} onClose={() => setRenaming(null)} />}
+      {deleting && auth.isAdmin && <DeleteDialog auth={auth} info={info} project={deleting} onClose={() => setDeleting(null)} onDeleted={() => setDeleting(null)} />}
       {showBackups && auth.isAdmin && <BackupsDialog auth={auth} info={info} kind="qto" projects={reg.projects} onOpen={(o) => { setShowBackups(false); onOpen(o); }} onClose={() => setShowBackups(false)} />}
     </div>
   );

@@ -1,0 +1,33 @@
+/* 0.24.0 lane C: deleted projects at the foot of the start list, the questions before a project or a BOQ goes, the BOQ menu. */
+.bin24 { margin: 18px 16px 24px; padding-top: 10px; border-top: 1px solid var(--border); }
+.bin24-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+.bin24-row .grow { flex: 1; }
+.facts24 { margin: 0 0 14px; padding-left: 18px; line-height: 1.6; }
+.hint.warn24 { color: var(--warn); margin: -6px 0 10px; }
+/* the head of the BOQ tab on one line: the name gives way first, the button stays at the right edge */
+.hubhead24 { flex: 1 0 100%; display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.hubname24, .hubmeta24 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hubname24 { flex: 0 100 auto; }
+.hubmeta24 { flex: 0 1 auto; }
+.hubhead24 button { flex: none; }
+.hubhead24 button:last-child { margin-left: auto; }
+/* the BOQ's menu in the BOQ tab */
+.pop24.boqmenu24 { display: flex; flex-direction: column; }
+.boqmenu24 button { text-align: left; padding: 7px 10px; border: 0; border-radius: 7px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.boqmenu24 button:hover:not(:disabled), .boqmenu24 button:focus-visible { background: color-mix(in srgb, var(--accent) 12%, transparent); outline: none; }
+.boqmenu24 button:disabled { color: var(--text-3); cursor: default; }
+.boqmenu24 button.danger { color: var(--danger); }
+.boqmenu24 hr { width: 100%; border: 0; border-top: 1px solid var(--border); margin: 5px 0; }
+/* what a new issue does to the BOQ, before it is done */
+.is-stats .linkbtn.on { text-decoration: underline; }
+.is-stats .linkbtn:disabled { color: inherit; cursor: default; text-decoration: none; }
+.modal.issue .rb-row { grid-template-columns: 56px minmax(0, 1fr) 90px; height: auto; align-items: start; }
+.rb-row .md { white-space: normal; }
+.rb-diff, .rb-links { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 2px; color: var(--text-2); font-size: 12px; }
+.rb-diff .unit { color: var(--warn); font-weight: 600; }
+.rb-hint { margin: 6px 8px; }
+.rb-other { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
+/* two changes of the BOQ that did not know of each other: a line each in the BOQ box, there until somebody answers */
+.crossed24 { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-top: 7px; border-top: 1px solid var(--border); color: var(--text-2); font-size: 12.5px; line-height: 1.45; }
+.crossed24 > span:first-child { flex: 1 1 260px; }
+.crossed24 .acts { display: flex; gap: 6px; }

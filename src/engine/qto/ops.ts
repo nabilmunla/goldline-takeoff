@@ -9,6 +9,7 @@ import { ITEM_COLORS, nearestSeg, doorTagKey, SK_KIND, tagOwn, withTagOwn, type 
 import type { Template } from './templates';
 import { endOf, headingForGroup } from './headings';
 import { deleteRoomOps, duplicateRoomOps } from './roomops';
+import { commonest, mergeMarks, type MarkReader, type MarkSizes, type SizeIn } from './schedmarks';
 
 const J = (v: unknown) => JSON.stringify(v);
 
@@ -62,6 +63,7 @@ export function newItemOps(m: QtoModel, owner: string, kind: Kind, t?: Template,
   if (t) {
     if (t.h !== undefined) ops.push([id, 'h', t.h]);
     if (t.d !== undefined) ops.push([id, 'd', t.d]);
+    if (t.ah !== undefined) ops.push([id, 'ah', t.ah]);
     if (t.dmin !== undefined) ops.push([id, 'dmin', t.dmin]);
     if (t.ow !== undefined) ops.push([id, 'ow', t.ow]);
     if (t.oh !== undefined) ops.push([id, 'oh', t.oh]);
@@ -161,8 +163,9 @@ export function moveShapesOps(shapes: Shape[], dx: number, dy: number, openings?
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
 /** copies of shapes: same place on other sheets (typical floors) or moved on this one - with their tags,
- *  and (walls) the doors and openings on them */
-export function copyShapesOps(shapes: Shape[], to: { dwg: string; pg: number; rv?: string }, by: string, dx = 0, dy = 0, ti?: string, openings?: Map<string, Opening[]>): { ids: string[]; ops: Op[] } {
+ *  and (walls) the doors and openings on them. `made` (v0.24): what each shape's copy is called, filled in here; a ceiling
+ *  drawn for an outline copied before it is for that outline's copy (a room and its parts copied together) */
+export function copyShapesOps(shapes: Shape[], to: { dwg: string; pg: number; rv?: string }, by: string, dx = 0, dy = 0, ti?: string, openings?: Map<string, Opening[]>, made?: Map<string, string>): { ids: string[]; ops: Op[] } {
   const ops: Op[] = [];
   const ids: string[] = [];
   for (const s of shapes) {
@@ -175,6 +178,8 @@ export function copyShapesOps(shapes: Shape[], to: { dwg: string; pg: number; rv
     if (s.sp) r.ops.push([r.id, 'sp', s.sp]);
     // (v0.18.3 a door counter's point keeps its door: the copy counts the doors it shows - BUG-002)
     if (s.door) r.ops.push([r.id, 'door', s.door]);
+    if (s.xo) r.ops.push([r.id, 'xo', made?.get(s.xo) ?? s.xo]);
+    made?.set(s.id, r.id);
     ops.push(...r.ops);
     for (const o of openings?.get(s.id) ?? []) ops.push(...openingOps({ ...o, sh: r.id, x: o.x + dx, y: o.y + dy }).ops);
     ids.push(r.id);
@@ -256,6 +261,7 @@ export function setBulgeOps(s: Shape, seg: number, bulge: number): Op[] {
 const pieceOps = (s: Shape, pts: Pt[], b: number[], by: string, rv = s.rv, of: string[] = [s.id], sg?: (string | null)[]) => {
   const r = shapeOps(s.ti, s.dwg, s.pg, 'line', pts, s.by || by, s.m, rv, b, sg);
   r.ops.push([r.id, 'of', J(of)]);
+  if (s.xo) r.ops.push([r.id, 'xo', s.xo]);
   return r;
 };
 
@@ -474,19 +480,54 @@ export interface DoorDiff {
   /** the fields that differ: [field, now, from the file] */
   ch: [DoorField, string | number | null, string | number | null][];
   row: DoorIn;
+  /** v0.24 how many rows of the file it stands for: a real schedule has a row per door */
+  n: number;
 }
 /** what an import would do: rows of the file, and rows of the schedule the file doesn't have */
 export interface DoorPlan {
   rows: DoorDiff[];
   /** schedule rows not in the file: how many doors are placed with each (only unplaced ones can go) */
   missing: { id: string; tag: string; placed: number; app: boolean }[];
-  /** tags twice in the file (the first is used) */
-  dupes: string[];
+  /** v0.24 marks with more than one size in the file: each size with its doors, and what is taken (schedmarks.ts) */
+  several: MarkSizes[];
+  /** v0.24 marks with more than one description in the file (the commonest is taken) */
+  descs: string[];
 }
+
+const doorMm = (v: number | null | undefined) => (v ? String(Math.round(v * 1e4) / 10) : '?');
+/** the size of a door as its rows are told apart by, and named when split: "1900 x 2250" */
+const doorSize = (w: number | null | undefined, h: number | null | undefined): SizeIn => ({ key: doorMm(w) + 'x' + doorMm(h), label: doorMm(w) + ' x ' + doorMm(h) });
+const DOOR_MARKS: MarkReader<DoorIn> = {
+  tagOf: (r) => r.tag || '',
+  keyOf: (t) => doorTagKey(t),
+  // the structural size; a mark without any: the clear one (a width or a height alone only when no row has both)
+  sizer: (rows) => {
+    for (const [w, h] of [['sw', 'sh'], ['cw', 'ch']] as const) if (rows.some((r) => r[w] && r[h])) return (r) => (r[w] && r[h] ? doorSize(r[w], r[h]) : null);
+    for (const [w, h] of [['sw', 'sh'], ['cw', 'ch']] as const) if (rows.some((r) => r[w] || r[h])) return (r) => (r[w] || r[h] ? doorSize(r[w], r[h]) : null);
+    return () => null;
+  },
+  merge: (rows, tag, all) => {
+    if (all.length === 1) return tag === rows[0].tag.trim() ? rows[0] : { ...rows[0], tag };
+    const out: DoorIn = { ...rows[0], tag };
+    const said = (r: DoorIn) => r.desc?.trim().toLowerCase();
+    const d = commonest(rows, said) ?? commonest(all, said);
+    if (d) out.desc = d.desc;
+    // (doors in several places: the mark has no location of its own - the first door's was written for all of them)
+    if (new Set(rows.map((r) => r.loc?.trim().toLowerCase()).filter(Boolean)).size > 1) out.loc = '';
+    else out.loc = rows.find((r) => r.loc?.trim())?.loc ?? rows[0].loc;
+    // (the rows are of one size; its other one: the one most of them have)
+    for (const [w, h] of [['sw', 'sh'], ['cw', 'ch']] as const) {
+      const v = commonest(rows, (r) => (r[w] || r[h] ? doorSize(r[w], r[h]).key : ''));
+      if (v) { out[w] = v[w]; out[h] = v[h]; }
+    }
+    return out;
+  },
+};
 
 /**
  * Compare a door schedule file with the schedule (by tag, ignoring case and spaces at the ends). A
  * field the file leaves empty is not a change (a file without a "Location" column keeps the locations).
+ * One mark on many rows: one row of it, the size most of them have; `picks` (by doorTagKey): another size, or SPLIT.
  */
 /** schedule rows by tag; two rows with one tag (an old race): the first, as the model puts doors on them */
 function firstByTag<T>(m: Pick<QtoModel, 'doors'>, val: (d: QtoModel['doors'][number]) => T): Map<string, T> {
@@ -495,18 +536,25 @@ function firstByTag<T>(m: Pick<QtoModel, 'doors'>, val: (d: QtoModel['doors'][nu
   return out;
 }
 
-export function planDoorImport(m: Pick<QtoModel, 'doors' | 'doorsGone' | 'openings'>, rows: DoorIn[]): DoorPlan {
+export function planDoorImport(m: Pick<QtoModel, 'doors' | 'doorsGone' | 'openings'>, rows: DoorIn[], picks?: ReadonlyMap<string, string>): DoorPlan {
   const byTag = firstByTag(m, (d) => d);
   const seen = new Set<string>();
   const out: DoorDiff[] = [];
-  const dupes: string[] = [];
+  const { rows: merged, several } = mergeMarks(rows, m.doors as DoorIn[], picks, DOOR_MARKS);
+  const said = new Map<string, { tag: string; by: Set<string> }>();
   for (const r of rows) {
-    const t = normTag(r.tag || '');
-    if (!t) continue;
-    if (seen.has(t)) { dupes.push(r.tag.trim()); continue; }
+    const t = normTag(r.tag || ''), d = r.desc?.trim().toLowerCase();
+    if (!t || !d) continue;
+    const s = said.get(t);
+    if (s) s.by.add(d); else said.set(t, { tag: r.tag.trim(), by: new Set([d]) });
+  }
+  for (const { row: r, n } of merged) {
+    const t = normTag(r.tag);
+    // (a split row's name written in the file as a mark of its own too: once)
+    if (seen.has(t)) continue;
     seen.add(t);
     const had = byTag.get(t);
-    if (!had) { out.push({ tag: r.tag.trim(), k: m.doorsGone.has(t) ? 'back' : 'new', id: m.doorsGone.get(t) ?? null, ch: [], row: r }); continue; }
+    if (!had) { out.push({ tag: r.tag.trim(), k: m.doorsGone.has(t) ? 'back' : 'new', id: m.doorsGone.get(t) ?? null, ch: [], row: r, n }); continue; }
     const ch: DoorDiff['ch'] = [];
     for (const f of DOOR_FIELDS) {
       if (r[f] === undefined) continue;
@@ -517,12 +565,12 @@ export function planDoorImport(m: Pick<QtoModel, 'doors' | 'doorsGone' | 'openin
       const ov = doorVal(f, had[f]);
       if (nv !== ov) ch.push([f, ov, nv]);
     }
-    out.push({ tag: had.tag, k: ch.length ? 'changed' : 'same', id: had.id, ch, row: r });
+    out.push({ tag: had.tag, k: ch.length ? 'changed' : 'same', id: had.id, ch, row: r, n });
   }
   const placed = new Map<string, number>();
   for (const o of m.openings) if (o.k === 'door' && o.door) placed.set(o.door, (placed.get(o.door) ?? 0) + 1);
   const missing = m.doors.filter((d) => !seen.has(normTag(d.tag))).map((d) => ({ id: d.id, tag: d.tag, placed: placed.get(d.id) ?? 0, app: d.app }));
-  return { rows: out, missing, dupes };
+  return { rows: out, missing, several, descs: [...said.values()].filter((s) => s.by.size > 1).map((s) => s.tag) };
 }
 
 /**
@@ -635,11 +683,12 @@ export function duplicateItemOps(m: QtoModel, ti: string, owner: string, opts: {
   try { ord = generateKeyBetween(it.ord || null, sib[i + 1]?.ord || null); } catch { ord = null; }
   const ops: Op[] = r.ops.map((o) => (o[1] === 'name' ? [o[0], 'name', it.name + ' (copy)'] as Op : o[1] === 'color' ? [o[0], 'color', it.color] as Op : o[1] === 'ord' && ord ? [o[0], 'ord', ord] as Op : o));
   const id = r.id;
-  for (const f of ['h', 'd', 'waste', 'dmin', 'ow', 'oh', 'lb', 'ld', 'lw', 'st', 'sw'] as const) {
+  for (const f of ['h', 'ah', 'd', 'waste', 'dmin', 'ow', 'oh', 'lb', 'ld', 'lw', 'st', 'sw'] as const) {
     const v = it[f];
     if (v !== null && v !== undefined && !(f === 'waste' && !v)) ops.push([id, f, v as number]);
   }
   if (it.x !== 1) ops.push([id, 'x', it.x]);
+  if (it.aq) ops.push([id, 'aq', it.aq]);
   if (it.bt) ops.push([id, 'bt', it.bt]);
   // (v0.17 a structural element stays one; its steel ratio; an upstand)
   if (it.sk) ops.push([id, 'sk', it.sk]);

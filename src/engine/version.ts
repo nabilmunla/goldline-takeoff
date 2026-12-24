@@ -53,7 +53,11 @@
 //  14  Goldline Takeoff: a BOQ hub and every take-off that pulls its BOQ from one (engine/hub.ts). An estimation
 //      version's background sync would write its estimate's BOQ over the hub's copy and mark new lines deleted.
 //      Marked only on hubs and the take-offs attached to one; take-offs from before stay 13 until attached.
-export const DATA_FORMAT = 14;
+//  15  Takeoff 0.24.0: a room's part drawn on another sheet than its outline (`xo` on its shape), an area take-off
+//      with a height (`ah`), a link to its wall area (`q` = warea), a door's subframe (`q` = sfr). 0.23 would give the room another soffit and other
+//      wall heights, and count the plan area for the wall area. Marked when used (qto/v24.ts).
+//      (Names, deleted projects, filters, people's columns and the scale box need no mark: they change no figure.)
+export const DATA_FORMAT = 15;
 /** what opening a project marks it with (the formats above it are marked by what needs them) */
 export const BASE_FORMAT = 1;
 /** a take-off with a separate up-down scale */
@@ -83,6 +87,8 @@ export const FORMAT_V22 = 13;
 /** Goldline Takeoff: a BOQ hub and the take-offs pulling from one (engine/hub.ts) - an estimation version's
  *  background sync would put its estimate's BOQ over the hub's and mark new lines deleted */
 export const FORMAT_HUB = 14;
+/** a room's part on another sheet, an area with a height, a link to its wall area (0.24.0, qto/v24.ts) */
+export const FORMAT_V24 = 15;
 
 export function cmpVersion(a: string, b: string): number {
   const split = (v: string) => {

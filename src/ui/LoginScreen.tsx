@@ -313,7 +313,7 @@ export function LoginScreen({ info, setInfo, onSignedIn, notice, themeButton }: 
                   </div>
                 )}
                 {backupsHint}
-                <Field label="Your full name"><input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Nabil Munla" /></Field>
+                <Field label="Your full name"><input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="First and last name" /></Field>
                 <Field label="Username"><input className="input" value={username} onChange={(e) => setUsername(e.target.value)} onBlur={() => setUsername(normUsername(username))} /></Field>
                 <Field label={`Password (at least ${MIN_PASSWORD} characters)`}><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
                 <Field label="Password again"><input className="input" type="password" value={password2} onChange={(e) => setPassword2(e.target.value)} onKeyDown={enter(doSetup)} /></Field>

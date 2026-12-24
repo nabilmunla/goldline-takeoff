@@ -8,7 +8,8 @@ import type { Op } from '../../engine/types';
 import type { Box } from '../../engine/qto/geometry';
 import type { QtoModel, TItem } from '../../engine/qto/model';
 import { roomWorking, bulkheadUnderside, CAT_NAME, type FinCat, type Room, type RoomPart } from '../../engine/qto/rooms';
-import { setRoomOps, addFinishOps, setFinishPartOps, removeFinishOps, setCeilingModeOps, setShadowGapOps, setWaterproofingOps, linkToRoomOps, unlinkFromRoomOps, linkableTo, setFinishCodeOps, fromTemplate, soffitFirstOps, setOpeningSillOps, removeRoomOpeningOps, addBulkheadOps, addUpturnOps, setPartExtraOps, ceilingNoteOps, wallAreaOps, wallReplaceOps, addMiscOps, miscUnitOps, dupMiscOps, setMiscOps, MISC_UNIT_LABEL, setEdgeOps } from '../../engine/qto/roomops';
+import { partName } from '../../engine/qto/finishes';
+import { repeatLess, setRoomOps, addFinishOps, setFinishPartOps, removeFinishOps, setCeilingModeOps, setShadowGapOps, setWaterproofingOps, linkToRoomOps, unlinkFromRoomOps, linkableTo, setFinishCodeOps, fromTemplate, soffitFirstOps, setOpeningSillOps, removeRoomOpeningOps, addBulkheadOps, addUpturnOps, setPartExtraOps, ceilingNoteOps, wallAreaOps, wallReplaceOps, addMiscOps, miscUnitOps, dupMiscOps, setMiscOps, MISC_UNIT_LABEL, setEdgeOps } from '../../engine/qto/roomops';
 import { startRoomMode, onRoomModeDone, onRoomMode, roomModeDone, type RoomMode } from './roommode';
 import { CodeBox } from './CodeBox';
 import { Help } from './RoomHelp';
@@ -20,7 +21,10 @@ import { Modal } from './Dialogs';
 import { q as fq, useQtoFmt } from './numfmt';
 import { gt } from '../api';
 import { parseNum } from '../format';
-import { roomLines, roomWarnings, roomIsBlank, openEdgeCount, openEdgesOf, linkChoices, roomLabel, roomSelection, DEFAULT_ROOM_NAME, type FinLine } from './roomui';
+import { ofText, shownLines } from './listview';
+import type { FilterCtl } from './FilterBar';
+import { PopMenu } from './Sheets16';
+import { roomLines, roomWarnings, elsewhereOf, placeState, type OnSheet, roomIsBlank, openEdgeCount, openEdgesOf, linkChoices, roomLabel, roomSelection, floorArea, DEFAULT_ROOM_NAME, type FinLine } from './roomui';
 
 const f2 = (x: number) => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2);
 const unitQ = (x: number, unit: string) => fq(x, unit || 'm²');
@@ -63,9 +67,26 @@ function Picking({ rm, room, text }: { rm: RoomModeCtl; room: string; text?: str
   );
 }
 
+/** v0.24 "on A-201": drawn on another sheet than the room's outline - click: that place */
+function OnTag({ on, onGoTo }: { on?: OnSheet[]; onGoTo?: (dwg: string, pg: number, box?: Box) => void }) {
+  if (!on?.length) return null;
+  return <button type="button" className="ontag24" data-onsheet={on[0].sheet} title={`Drawn on ${on.map((x) => x.sheet).join(', ')} - open it there`} onClick={(e) => { e.stopPropagation(); onGoTo?.(on[0].dwg, on[0].pg, on[0].box); }}>on {on[0].sheet}{on.length > 1 ? ` +${on.length - 1}` : ''}</button>;
+}
+/** v0.24 the panel's main figure - of a room with Times: "16.74 m² each · × 8 = 133.92 m²", as the list shows it */
+function Big({ label, each, n, unit, title }: { label: ReactNode; each: number | null; n: number; unit: string; title?: string }) {
+  return (
+    <div className="qd-big rm-big" title={title}>
+      <span className="k">{label}</span>
+      <span className="v num">{!!each && n !== 1 && <span className="each24" data-each>{unitQ(each, unit)} {unit} each · × {n} = </span>}{each === null ? '—' : unitQ(each * n, unit)} <small>{unit}</small></span>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ the lines under a room row
-export function RoomLines({ model, roomId, pad, ro, sel, onLine, onPlus, onUnlink, onRemove, eyeOf, onEye, onDropLink }: {
+export function RoomLines({ model, flt, roomId, pad, ro, sel, onLine, onPlus, onUnlink, onRemove, eyeOf, onEye, onDropLink, onGoTo }: {
   model: QtoModel;
+  /** v0.24 which lines, how much of each; "Show only this" */
+  flt: FilterCtl;
   roomId: string;
   pad: number;
   ro: boolean;
@@ -80,20 +101,24 @@ export function RoomLines({ model, roomId, pad, ro, sel, onLine, onPlus, onUnlin
   onEye: (ti: string) => void;
   /** take-offs dragged onto a finish line */
   onDropLink: (ids: string[], to: string) => void;
+  onGoTo?: (dwg: string, pg: number, box?: Box) => void;
 }) {
   useQtoFmt();
-  const lines = useMemo(() => roomLines(model, roomId), [model, roomId]);
+  const soffit = !!model.fin.roomById.get(roomId)?.cs;
+  const lines = useMemo(() => shownLines(model, roomId, flt.f), [model, roomId, flt.f]);
+  const [menu, setMenu] = useState<{ key: string; label: string; x: number; y: number } | null>(null);
+  const only = (key: string) => flt.only(roomId + '/' + key);
   const [over, setOver] = useState<string | null>(null);
   return (
-    <div className="rm-lines" data-room-lines={roomId}>
+    <div className={'rm-lines' + (soffit ? ' soffit24' : '')} data-room-lines={roomId}>
       {lines.map((l) => {
         const dropTo = l.role === 'main' && (l.key === 'floor' || l.key === 'wall' || l.key === 'skirting' || l.key === 'ceiling') ? l.key : l.role === 'add' && model.fin.partById.has(l.key) && !model.fin.partById.get(l.key)!.ak ? l.key : null;
         return (
           <div
             key={l.key}
-            className={'frow' + (sel(l) ? ' picked' : '') + (l.depth ? ' sub' : '') + (l.role === 'wp' ? ' wp' : '') + (over === l.key ? ' drop-into' : '')}
+            className={'frow' + (sel(l) ? ' picked' : '') + (l.depth ? ' sub' : '') + (l.sof ? ' sof24' : '') + (l.role === 'wp' ? ' wp' : '') + (over === l.key ? ' drop-into' : '')}
             data-fin={l.key}
-            style={{ paddingLeft: pad + l.depth * 14 }}
+            style={{ paddingLeft: pad + l.depth * 8 }}
             onClick={(e) => { e.stopPropagation(); onLine(l); }}
             onDragOver={dropTo && !ro ? (e) => { if (!e.dataTransfer.types.includes(NODES_MIME)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'link'; if (over !== l.key) setOver(l.key); } : undefined}
             onDragLeave={() => over === l.key && setOver(null)}
@@ -105,16 +130,18 @@ export function RoomLines({ model, roomId, pad, ro, sel, onLine, onPlus, onUnlin
               try { ids = JSON.parse(e.dataTransfer.getData(NODES_MIME) || '[]'); } catch { ids = []; }
               if (ids.length) onDropLink(ids, dropTo);
             } : undefined}
-            title={l.note ?? (l.code ? '' : 'No code: not in the Finishes Summary')}
+            title={[l.label + (l.detail ? ' · ' + l.detail : ''), l.code || 'No code: not in the Finishes Summary', l.note, l.tip].filter(Boolean).join('\n')}
+            onContextMenu={(e) => { if (!model.fin.qty.get(roomId)?.byKey.has(l.key)) return; e.preventDefault(); e.stopPropagation(); setMenu({ key: l.key, label: l.label, x: e.clientX, y: e.clientY }); }}
           >
-            {l.part && l.role !== 'main' ? <EyeBtn state={eyeOf(l.part) ? 'none' : 'all'} onClick={() => onEye(l.part!)} /> : <span className="eyegap" />}
+            {l.part && l.role !== 'main' ? <EyeBtn state={eyeOf(l.part) ? 'none' : 'all'} onClick={() => onEye(l.part!)} onOnly={() => only(l.key)} /> : <span className={'eyegap' + (l.depth ? '' : ' main24')} />}
             <span className="fn">{l.role === 'link' && <span className="lk"><TIcon k="link" size={11} /></span>}{l.label}</span>
-            {l.detail && <span className="fd">{l.detail}</span>}
+            <OnTag on={l.on} onGoTo={onGoTo} />
+            {l.detail && !l.on && <span className="fd"><i /><span>{l.detail}</span></span>}
             {(l.over || l.note) && <span className="ib bad"><TIcon k="warn" size={12} /></span>}
             <span className={'fc' + (l.code ? '' : ' none')}>{l.code || '—'}</span>
-            <span className="fq num">{l.qty === null ? <span className="faint">—</span> : <>{unitQ(l.qty, l.unit)} <small>{l.unit}</small></>}</span>
+            <span className={'fq num' + (soffit && l.qty === 0 ? ' zero24' : '')}>{l.qty === null ? <span className="faint">—</span> : <>{ofText({ shown: l.shown ?? l.qty, all: l.qty }, (v) => unitQ(v, l.unit))} <small>{l.unit}</small></>}</span>
             {l.plus && !ro ? (
-              <button className="fplus" data-plus={l.plus} title={`Add an additional ${CAT_NAME[l.plus].toLowerCase()} (its own code; drawn on the drawing)`} onClick={(e) => { e.stopPropagation(); onPlus(l.plus!); }}>+</button>
+              <button className="fplus" data-plus={l.plus} title={`${soffit && l.plus === 'ceiling' ? 'Add a false ceiling' : 'Add an additional ' + CAT_NAME[l.plus].toLowerCase()} (its own code; drawn on the drawing)`} onClick={(e) => { e.stopPropagation(); onPlus(l.plus!); }}>+</button>
             ) : l.role === 'link' && !ro ? (
               <button className="fplus x" title="Unlink from the room (the take-off stays as it is)" onClick={(e) => { e.stopPropagation(); onUnlink(l.key); }}>×</button>
             ) : l.role === 'add' && !ro && onRemove && model.fin.partById.has(l.key) ? (
@@ -123,6 +150,12 @@ export function RoomLines({ model, roomId, pad, ro, sel, onLine, onPlus, onUnlin
           </div>
         );
       })}
+      {menu && (
+        <PopMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
+          <div className="mh">{menu.label}</div>
+          <button className="mi" data-onlythis title='On the drawing, in this list and in Finalize - until "Show all"' onClick={() => { setMenu(null); only(menu.key); }}><span className="ck">{flt.f.only?.has(roomId + '/' + menu.key) ? '✓' : <TIcon k="eye" size={13} />}</span><span className="lb">Show only this</span></button>
+        </PopMenu>
+      )}
     </div>
   );
 }
@@ -138,7 +171,7 @@ export interface RoomPropsP {
   ro: boolean;
   me: string;
   rm: RoomModeCtl;
-  onCommit: (ops: Op[], label: string) => void;
+  onCommit: (ops: Op[], label: string) => boolean;
   onPick: (ids: Set<string>) => void;
   onClose: () => void;
   onDelete: (id: string) => void;
@@ -149,6 +182,8 @@ export interface RoomPropsP {
   onToast?: (msg: string) => void;
   /** v0.18.1 open a sheet where something is drawn */
   onGoTo?: (dwg: string, pg: number, box?: Box) => void;
+  /** v0.24 "Put in place": lay the ceiling's sheet over the room's (asked once per pair of sheets) */
+  onPlaceRoom?: (room: string) => void;
 }
 
 export function RoomProps(p: RoomPropsP) {
@@ -184,8 +219,13 @@ export function RoomProps(p: RoomPropsP) {
   // the finish clicked in the list: shown
   useEffect(() => {
     if (!p.focus) return;
-    const el = bodyRef.current?.querySelector(`[data-blk="${CSS.escape(p.focus)}"], [data-sub="${CSS.escape(p.focus)}"]`) as HTMLElement | null;
-    el?.scrollIntoView?.({ block: 'nearest' });
+    const body = bodyRef.current, k = CSS.escape(p.focus);
+    const el = body?.querySelector(`[data-blk="${k}"], [data-sub="${k}"], [data-linepart="${k}"]`) as HTMLElement | null;
+    if (!body || !el) return;
+    // (v0.24 a bulkhead or a ceiling picked on the drawing opened the room at its top: now at that finish, marked for a second)
+    const b = body.getBoundingClientRect(), r = el.getBoundingClientRect();
+    if (r.top < b.top || r.top > b.bottom - Math.min(r.height, 90)) body.scrollTop += r.top - b.top - 8;
+    el.animate?.([{ boxShadow: '0 0 0 2px var(--accent)', background: 'var(--accent-soft)' }, { boxShadow: '0 0 0 2px var(--accent)', background: 'var(--accent-soft)', offset: 0.7 }, { boxShadow: '0 0 0 2px transparent' }], 1200);
   }, [p.focus, id]);
   // (Esc: the name as it was, nothing saved - the blur that follows saved the typed name, 0.23.2, DeepSeek #45)
   const escName = useRef(false);
@@ -203,14 +243,17 @@ export function RoomProps(p: RoomPropsP) {
     p.onCommit(has ? [...ops, ...t!.ops] : ops, has ? 'Named room (settings of the last ' + n + ')' : 'Renamed room');
     if (has) setFilled(n);
   };
-  const warns = roomWarnings(model, id);
+  const warns = roomWarnings(model, id), less = repeatLess(model, id);
   /** v0.18 the room has a Room height: measured by the ceiling over each stretch of wall */
   const zoned = (room.rmh ?? 0) > 0;
   /** v0.18.1 a false ceiling over some of the walls: only then the allowance above it and the walls above it matter */
   const hasFc = zoned && !!q && q.zones.some((z) => z.fc !== null);
   const fin = (k: string) => q?.byKey.get(k) ?? null;
+  const far = elsewhereOf(model, id);
+  /** a ceiling on another sheet, not put in place over the room: what can be done about it */
+  const place = q?.flags.includes('ceilElsewhere') ? placeState(model, id) : null;
   const qtyOf = (k: string) => { const f = fin(k); return f ? `${unitQ(f.qty, f.unit)} ${f.unit}` : '—'; };
-  const subs = (cat: FinCat) => parts.filter((x) => (x.rk === 'add' || x.rk === 'link') && x.cat === cat && !x.ak && !(x.rk === 'link' && x.under.startsWith('ti:')));
+  const subs = (cat: FinCat) => parts.filter((x) => (x.rk === 'add' || x.rk === 'link') && x.cat === cat && !x.ak && !(x.rk === 'link' && x.under.startsWith('ti:'))).sort((a, b) => (a.no?.n ?? 0) - (b.no?.n ?? 0));
   const linkedUnder = (pid: string) => parts.filter((x) => x.rk === 'link' && x.under === pid);
   const addPart = (cat: FinCat, wa = false) => {
     const r = addFinishOps(model, p.me, id, cat, { wa });
@@ -228,10 +271,10 @@ export function RoomProps(p: RoomPropsP) {
     return (
       <div className={'rf-sub' + (p.focus === x.id ? ' focus' : '')} data-sub={x.id} onClick={() => p.onPick(new Set([x.id]))} title={isLink ? 'A take-off linked to this room: it keeps its own shapes, code and quantity (click: its properties)' : 'Click to change it'}>
         <i className="sw" style={{ background: x.it.color }} />
-        <span className="fn">{isLink && <span className="lk"><TIcon k="link" size={11} /></span>}{x.it.name}</span>
+        <span className="fn">{isLink && <span className="lk"><TIcon k="link" size={11} /></span>}{partName(x)}</span>
         <span className={'fc' + (x.code ? '' : ' none')}>{x.code || 'no code'}</span>
         <span className="fq num">{f ? unitQ(f.qty, f.unit) + ' ' + f.unit : '—'}</span>
-        {room.cs && x.cat === 'ceiling' && x.rk === 'add' ? <span className="fd" title="Under the soffit: the soffit's finish stops where it is">under the soffit</span> : x.wr ? <span className="fd" title="Measured on its elevation: the wall finish is not taken along the plan edges picked for it">replaces the wall</span> : <label className="check tp" onClick={(e) => e.stopPropagation()} title="On: its quantity comes off the main finish. Off: added on top (the main finish stays as it is).">
+        {room.cs && x.cat === 'ceiling' && x.rk === 'add' ? far.has(x.id) ? <OnTag on={far.get(x.id)} onGoTo={p.onGoTo} /> : <span className="fd" title="Under the soffit: the soffit's finish stops where it is">under the soffit</span> : x.wr ? <span className="fd" title="Measured on its elevation: the wall finish is not taken along the plan edges picked for it">replaces the wall</span> : <label className="check tp" onClick={(e) => e.stopPropagation()} title="On: its quantity comes off the main finish. Off: added on top (the main finish stays as it is).">
           <input type="checkbox" disabled={ro} checked={x.ded} onChange={(e) => p.onCommit(setFinishPartOps(model, x.id, { deduct: e.target.checked }), e.target.checked ? 'Deducted from main finish' : 'Added on top of main finish')} /> deduct
         </label>}
         {isLink && !ro && <button className="linkbtn" onClick={(e) => { e.stopPropagation(); p.onCommit(unlinkFromRoomOps(model, x.id), 'Unlinked from room'); }}>Unlink</button>}
@@ -264,7 +307,7 @@ export function RoomProps(p: RoomPropsP) {
   const ceilChoices = [
     { id: '', label: room.cs ? 'The soffit' : 'The ceiling' },
     ...(ceil && room.cm === 'manual' && !room.cs ? [{ id: ceil.id, label: 'The ceiling areas' }] : []),
-    ...parts.filter((x) => x.rk === 'add' && x.cat === 'ceiling' && !x.ak).map((x) => ({ id: x.id, label: x.it.name })),
+    ...subs('ceiling').filter((x) => x.rk === 'add').map((x) => ({ id: x.id, label: partName(x) })),
   ];
   const lineRow = (x: RoomPart) => {
     const f = fin(x.id);
@@ -274,6 +317,7 @@ export function RoomProps(p: RoomPropsP) {
         <div className={'rf-sub' + (p.focus === x.id ? ' focus' : '')} onClick={() => p.onPick(new Set([x.id]))} title={f?.note ?? ''}>
           <i className="sw" style={{ background: x.it.color }} />
           <span className="fn">{f?.name ?? x.it.name}</span>
+          <OnTag on={far.get(x.id)} onGoTo={p.onGoTo} />
           <span className={'fc' + (f?.code ? '' : ' none')}>{f?.code || 'no code'}</span>
           <span className="fq num">{f ? unitQ(f.qty, f.unit) + ' ' + f.unit : '—'}</span>
           {f?.note && <span className="ib bad" title={f.note}><TIcon k="warn" size={12} /></span>}
@@ -360,6 +404,7 @@ export function RoomProps(p: RoomPropsP) {
     );
   };
   const cq = q?.ceil;
+  const floor = floorArea(model, id);
   const addBtn = (cat: FinCat) => !ro && <button className="linkbtn rf-add" data-add={cat} onClick={() => addPart(cat)}>+ Additional {CAT_NAME[cat].toLowerCase()}</button>;
   const lines = work ? roomWorking(model, id) : [];
 
@@ -393,20 +438,19 @@ export function RoomProps(p: RoomPropsP) {
           </div>
         </fieldset>
         {filled && <p className="hint rm-filled">Codes and heights filled in from the last <b>{filled}</b> — change any of them below.</p>}
-        <div className="qd-big rm-big">
-          <span className="k">Floor area (A)</span>
-          <span className="v num">{q ? unitQ(q.A, 'm²') : '—'} <small>m²</small></span>
-        </div>
+        <Big label="Floor area" each={floor.each} n={floor.n} unit="m²" title="A in the working" />
         <div className="qd-stats">
-          <span>wall perimeter (P) <b className="num">{q ? unitQ(q.P, 'm') : '—'} m</b></span>
+          <span title="P in the working">wall perimeter <b className="num">{q ? unitQ(q.P, 'm') : '—'} m</b>{room.times !== 1 ? ' each' : ''}</span>
           {q && q.open > 0 && <span>open edges {unitQ(q.open, 'm')} m (no wall)</span>}
           <span>{shapes} outline{shapes === 1 ? '' : 's'}</span>
-          {room.times !== 1 && <span>× {room.times} (Times)</span>}
           {!ro && <button className="linkbtn" data-drawoutline onClick={() => { p.onMeasure(id); rm.send({ k: 'outline', room: id }); }}>{shapes ? 'Draw another outline' : 'Draw its outline'}</button>}
         </div>
         <Picking rm={rm} room={id} />
-        {warns.length > 0 && (
-          <div className="warnbox rm-warns" data-roomwarn><TIcon k="warn" /><div>{warns.map((w) => <div key={w}>{w}</div>)}</div></div>
+        {warns.length + less.notes.length > 0 && (
+          <div className="warnbox rm-warns" data-roomwarn><TIcon k="warn" /><div>{[...warns, ...less.notes].map((w) => <div key={w}>{w}</div>)}
+            {!ro && place && (place.ops.length > 0 || p.onPlaceRoom) && <button className="btn sm" data-putinplace title={`Lay ${place.sheets.join(', ')} over the room's sheet: the walls then follow the ceiling`} onClick={() => (place.ops.length ? p.onCommit(place.ops, 'Put in place') : p.onPlaceRoom!(id))}>Put in place</button>}
+            {!ro && less.ops.length > 0 && <button className="btn sm" data-repeattoo title="Count it as often as the room" onClick={() => p.onCommit(less.ops, 'Repeated with the room')}>Repeat {less.ops.length > 1 ? 'them' : 'it'} too</button>}
+          </div></div>
         )}
 
         <fieldset className="qd-fields rm-fins" disabled={ro}>
@@ -480,7 +524,7 @@ export function RoomProps(p: RoomPropsP) {
                 {!ro && <button className="btn sm" data-soffitfirst title="The ceiling becomes a false ceiling under the soffit (same code, height and m²); then give the soffit its code" onClick={() => {
                   const r = soffitFirstOps(model, p.me, id);
                   if (!r.ops.length) return;
-                  p.onCommit(r.ops, 'Ceiling: soffit first');
+                  if (!p.onCommit(r.ops, 'Ceiling: soffit first')) return;
                   if (r.onTop.length) p.onToast?.(`${r.onTop.join(', ')} was “on top” of the ceiling: under the soffit it is a false ceiling — check its area.`);
                 }}>Convert: soffit + false ceiling</button>}
               </div>
@@ -497,8 +541,7 @@ export function RoomProps(p: RoomPropsP) {
                   <button type="button" className={room.cm === 'manual' ? 'on' : ''} title="Measure the ceiling as its own area(s): bulkheads, a ceiling that differs from the floor" onClick={() => {
                     if (room.cm === 'manual') return;
                     const r = setCeilingModeOps(model, p.me, id, 'manual');
-                    p.onCommit(r.ops, 'Ceiling manual');
-                    if (r.ceil) rm.start({ k: 'ceil', room: id, part: r.ceil });
+                    if (p.onCommit(r.ops, 'Ceiling manual') && r.ceil) rm.start({ k: 'ceil', room: id, part: r.ceil });
                   }}>Manual</button>
                 </span>
               </div>}
@@ -515,8 +558,8 @@ export function RoomProps(p: RoomPropsP) {
             ))}
             {ceilAsk !== null && !ro && (
               <div className="rf-ask" data-ceilask>
-                <input className="input sm" autoFocus placeholder="Why — e.g. open to the sky, no ceiling" value={ceilAsk} onChange={(e) => setCeilAsk(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setCeilAsk(null); } if (e.key === 'Enter' && ceilAsk.trim()) { p.onCommit(ceilingNoteOps(model, id, ceilAsk), 'Ceiling note'); setCeilAsk(null); } }} />
-                <button className="btn sm primary" data-ceilok disabled={!ceilAsk.trim()} onClick={() => { p.onCommit(ceilingNoteOps(model, id, ceilAsk), 'Ceiling note'); setCeilAsk(null); }}>Dismiss with this note</button>
+                <input className="input sm" autoFocus placeholder="Why — e.g. open to the sky, no ceiling" value={ceilAsk} onChange={(e) => setCeilAsk(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setCeilAsk(null); } if (e.key === 'Enter' && ceilAsk.trim() && p.onCommit(ceilingNoteOps(model, id, ceilAsk), 'Ceiling note')) setCeilAsk(null); }} />
+                <button className="btn sm primary" data-ceilok disabled={!ceilAsk.trim()} onClick={() => { if (p.onCommit(ceilingNoteOps(model, id, ceilAsk), 'Ceiling note')) setCeilAsk(null); }}>Dismiss with this note</button>
                 <button className="btn sm ghost" onClick={() => setCeilAsk(null)}>Cancel</button>
               </div>
             )}
@@ -530,7 +573,7 @@ export function RoomProps(p: RoomPropsP) {
               <label className="check tp">
                 <input type="checkbox" data-gap checked={!!room.gm || gapAsk} onChange={(e) => {
                   if (e.target.checked) setGapAsk(true);
-                  else { setGapAsk(false); p.onCommit(setShadowGapOps(model, id, 'off'), 'Shadow gap off'); }
+                  else if (p.onCommit(setShadowGapOps(model, id, 'off'), 'Shadow gap off')) setGapAsk(false);
                 }} />
                 Shadow gap {room.gm && <span className="num faint">{qtyOf('gap')}</span>}
               </label>
@@ -538,8 +581,8 @@ export function RoomProps(p: RoomPropsP) {
                 <div className="rf-f">
                   {!room.gm ? (
                     <div className="rf-ask">
-                      <button type="button" className="btn sm" data-gappick onClick={() => { setGapAsk(false); p.onCommit(setShadowGapOps(model, id, 'pick'), 'Shadow gap on picked edges'); rm.start({ k: 'gap', room: id }); }}>Pick the edges on the drawing</button>
-                      <button type="button" className="btn sm" data-gapall onClick={() => { setGapAsk(false); p.onCommit(setShadowGapOps(model, id, 'all'), 'Shadow gap all round'); }}title="Every wall edge where a ceiling meets it - not the free edges of a ceiling inside the room, nor walls with no false ceiling under a soffit">Entire perimeter</button>
+                      <button type="button" className="btn sm" data-gappick onClick={() => { if (!p.onCommit(setShadowGapOps(model, id, 'pick'), 'Shadow gap on picked edges')) return; setGapAsk(false); rm.start({ k: 'gap', room: id }); }}>Pick the edges on the drawing</button>
+                      <button type="button" className="btn sm" data-gapall onClick={() => { if (p.onCommit(setShadowGapOps(model, id, 'all'), 'Shadow gap all round')) setGapAsk(false); }}title="Every wall edge where a ceiling meets it - not the free edges of a ceiling inside the room, nor walls with no false ceiling under a soffit">Entire perimeter</button>
                     </div>
                   ) : (
                     <>
@@ -547,7 +590,7 @@ export function RoomProps(p: RoomPropsP) {
                       <div className="field">
                         <label>Where</label>
                         <span className="seg">
-                          <button type="button" className={room.gm === 'pick' ? 'on' : ''} onClick={() => { if (room.gm !== 'pick') p.onCommit(setShadowGapOps(model, id, 'pick'), 'Shadow gap on picked edges'); rm.start({ k: 'gap', room: id }); }} title="Pick the outline / ceiling edges on the drawing">Edges picked</button>
+                          <button type="button" className={room.gm === 'pick' ? 'on' : ''} onClick={() => { if (room.gm === 'pick' || p.onCommit(setShadowGapOps(model, id, 'pick'), 'Shadow gap on picked edges')) rm.start({ k: 'gap', room: id }); }} title="Pick the outline / ceiling edges on the drawing">Edges picked</button>
                           <button type="button" className={room.gm === 'all' ? 'on' : ''} title="Every wall edge where a ceiling meets it - not the free edges of a ceiling inside the room" onClick={() => room.gm !== 'all' && p.onCommit(setShadowGapOps(model, id, 'all'), 'Shadow gap all round')}>Entire perimeter</button>
                         </span>
                       </div>
@@ -684,14 +727,15 @@ export function RoomProps(p: RoomPropsP) {
 }
 
 // ------------------------------------------------------------------ an additional finish selected
-export function PartProps({ model, part, ro, rm, onCommit, onPick, onDelete }: {
+export function PartProps({ model, part, ro, rm, onCommit, onPick, onDelete, onGoTo }: {
   model: QtoModel;
   part: RoomPart;
   ro: boolean;
   rm: RoomModeCtl;
-  onCommit: (ops: Op[], label: string) => void;
+  onCommit: (ops: Op[], label: string) => boolean;
   onPick: (ids: Set<string>) => void;
   onDelete: (id: string) => void;
+  onGoTo?: (dwg: string, pg: number, box?: Box) => void;
 }) {
   useQtoFmt();
   const room = model.fin.roomById.get(part.room);
@@ -705,14 +749,16 @@ export function PartProps({ model, part, ro, rm, onCommit, onPick, onDelete }: {
   const edges = part.wa ? (model.shapesByItem.get(part.id) ?? []).filter((x) => x.k === 'line').length : 0;
   const drawn = (model.shapesByItem.get(part.id) ?? []).length - edges;
   const isLine = (part.cat === 'wall' && !part.wa) || part.cat === 'skirting';
-  const what = 'Additional ' + CAT_NAME[part.cat].toLowerCase() + (part.wa ? ' · an area' : '');
+  /** what it is, where its own name does not say it (the delete button, the tooltip) */
+  const what = part.cat === 'ceiling' && room.cs ? 'false ceiling' : 'additional ' + CAT_NAME[part.cat].toLowerCase();
+  const n = room.times, unit = f?.unit ?? (isLine && part.cat === 'skirting' ? 'm' : 'm²');
+  const drawing = rm.mode?.room === room.id;
   /** v0.16.5 an additional wall: along the walls (length × height) or an area (an elevation) - while nothing is drawn */
   const setWa = (on: boolean) => {
     const r = wallAreaOps(model, part.id, on);
     if ('error' in r) return;
     if (!r.length) return;
-    onCommit(r, on ? 'Drawn as an area' : 'Drawn along the walls');
-    if (rm.mode?.part === part.id) rm.start({ k: on ? 'addArea' : 'addLine', room: room.id, part: part.id });
+    if (onCommit(r, on ? 'Drawn as an area' : 'Drawn along the walls') && rm.mode?.part === part.id) rm.start({ k: on ? 'addArea' : 'addLine', room: room.id, part: part.id });
   };
   return (
     <div className="qto-detail rm-detail" data-cat="finish" data-partprops={part.id}>
@@ -722,12 +768,16 @@ export function PartProps({ model, part, ro, rm, onCommit, onPick, onDelete }: {
         <button className="btn icon ghost sm" title="Close" onClick={() => onPick(new Set())}><TIcon k="x" /></button>
       </div>
       <div className="qd-body">
-        <div className="qd-big">
-          <span className="k">{what}</span>
-          <span className="v num">{f ? unitQ(f.qty, f.unit) : '—'} <small>{f?.unit ?? (isLine && part.cat === 'skirting' ? 'm' : 'm²')}</small></span>
-        </div>
+        <Big label={<>{partName(part)} <OnTag on={elsewhereOf(model, room.id).get(part.id)} onGoTo={onGoTo} /></>} each={f ? f.qty / n : null} n={n} unit={unit} title={'An ' + what + (part.wa ? ', drawn as an area' : '')} />
         <Picking rm={rm} room={room.id} text={part.wa ? 'Draw its area on the drawing — on any sheet (its elevation).' : undefined} />
-        {f?.note && <div className="warnbox"><TIcon k="warn" /><div>{f.note}</div></div>}
+        {/* (one line says what is drawn and draws it - and none while it is being drawn: the step above says it) */}
+        {!part.full && !drawing && (
+          <div className="rf-line drawn24" data-drawnline>
+            <span className={drawn ? 'faint' : ''}>{drawn ? `${drawn} piece${drawn > 1 ? 's' : ''} drawn` : 'Not drawn yet'}</span>
+            {!ro && <button className="btn sm" data-drawpart onClick={() => rm.start({ k: isLine ? 'addLine' : 'addArea', room: room.id, part: part.id })}>{drawn ? 'Draw more' : 'Draw it'}</button>}
+          </div>
+        )}
+        {f?.note && !f.note.startsWith('Not drawn yet') && <div className="warnbox"><TIcon k="warn" /><div>{f.note}</div></div>}
         <fieldset className="qd-fields" disabled={ro}>
           {part.cat === 'wall' && (
             <div className="field l" data-wamode={part.wa ? 'area' : 'line'}>
@@ -782,15 +832,9 @@ export function PartProps({ model, part, ro, rm, onCommit, onPick, onDelete }: {
             <input type="checkbox" data-deduct checked={part.ded} onChange={(e) => set({ deduct: e.target.checked }, e.target.checked ? 'Deducted from main finish' : 'Added on top of main finish')} /> Deduct from the {CAT_NAME[part.cat].toLowerCase()}
           </label>)}
         </fieldset>
-        {!part.full && (
-          <div className="rf-line">
-            <span className="faint">{drawn ? `${drawn} piece${drawn > 1 ? 's' : ''} drawn` : 'Not drawn yet'}</span>
-            {!ro && <button className="btn sm" data-drawpart onClick={() => rm.start({ k: isLine ? 'addLine' : 'addArea', room: room.id, part: part.id })}>{drawn ? 'Draw more' : 'Draw it'}</button>}
-          </div>
-        )}
         {!ro && (
           <div className="qd-sec danger">
-            <button className="btn sm danger" onClick={() => onDelete(part.id)}>Delete this finish</button>
+            <button className="btn sm danger" onClick={() => onDelete(part.id)}>Delete this {what}{drawn > 0 ? ` and its ${drawn} piece${drawn > 1 ? 's' : ''}` : ''}</button>
           </div>
         )}
       </div>
@@ -813,7 +857,8 @@ export const deletePartOps = removeFinishOps;
 export function FinishCodeField({ model, it, ro, onCommit, onLinkRoom }: { model: QtoModel; it: TItem; ro: boolean; onCommit: (ops: Op[], label: string) => void; onLinkRoom?: (ids: string[]) => void }) {
   const room = it.rk === 'link' && it.rm ? model.fin.roomById.get(it.rm) : null;
   const part = model.fin.partById.get(it.id);
-  const under = part ? (part.under.startsWith('ti:') ? model.itemById.get(part.under)?.name ?? '' : CAT_NAME[part.cat]) : '';
+  const at = part && model.fin.partById.get(part.under);
+  const under = at ? partName(at) : part ? CAT_NAME[part.cat] : '';
   return (
     <div className="field l fincode" data-fincode>
       <label>Finish code <span className="faint">— in the Finishes Summary when set</span></label>
@@ -842,7 +887,7 @@ export function LinkRoomDialog({ model, ids, room0, to0, onClose, onCommit }: {
   room0?: string;
   to0?: string;
   onClose: () => void;
-  onCommit: (ops: Op[], label: string, room?: string) => void;
+  onCommit: (ops: Op[], label: string, room?: string) => boolean;
 }) {
   useQtoFmt();
   const items = ids.map((x) => model.itemById.get(x)).filter((it): it is TItem => !!it && it.kind !== 'room' && it.rk !== 'add' && it.rk !== 'ceil');
@@ -870,8 +915,7 @@ export function LinkRoomDialog({ model, ids, room0, to0, onClose, onCommit }: {
       else ops.push(...r.ops);
     }
     if (!ops.length) { setErr(bad[0] ?? 'Nothing to link.'); return; }
-    onCommit(ops, items.length > 1 ? `Linked ${items.length} take-offs to room` : 'Linked to room', room);
-    onClose();
+    if (onCommit(ops, items.length > 1 ? `Linked ${items.length} take-offs to room` : 'Linked to room', room)) onClose();
   };
   const title = items.length === 1 ? `Link “${items[0].name}” to a room` : `Link ${items.length} take-offs to a room`;
   return (
@@ -935,7 +979,7 @@ export function useRoomPanel(o: {
   onPick: (ids: Set<string>) => void;
   activeId: string | null;
   onActivate: (id: string | null) => void;
-  onCommit: (ops: Op[], label: string) => void;
+  onCommit: (ops: Op[], label: string) => boolean;
   onDeleteNodes: (ids: string[]) => void;
   onDuplicate: (id: string) => void;
   /** own eye state (this PC) and the eye */
@@ -944,6 +988,8 @@ export function useRoomPanel(o: {
   storageKey: string;
   onToast?: (msg: string) => void;
   onGoTo?: (dwg: string, pg: number, box?: Box) => void;
+  onPlaceRoom?: (room: string) => void;
+  flt: FilterCtl;
 }) {
   const { model, readOnly: ro } = o;
   const rm = useRoomMode(o.projectId);
@@ -972,7 +1018,7 @@ export function useRoomPanel(o: {
   const addPart = (roomId: string, cat: FinCat) => {
     const r = addFinishOps(model, o.me, roomId, cat);
     if (!r) return;
-    o.onCommit(r.ops, 'Additional ' + CAT_NAME[cat].toLowerCase());
+    if (!o.onCommit(r.ops, cat === 'ceiling' && model.fin.roomById.get(roomId)?.cs ? 'False ceiling' : 'Additional ' + CAT_NAME[cat].toLowerCase())) return;
     pickLine(new Set([r.id]), { room: roomId, key: r.id });
     ensureOpen(roomId);
     rm.start({ k: cat === 'wall' || cat === 'skirting' ? 'addLine' : 'addArea', room: roomId, part: r.id });
@@ -982,6 +1028,7 @@ export function useRoomPanel(o: {
   const lines = (roomId: string, pad: number) => (
     <RoomLines
       model={model}
+      flt={o.flt}
       roomId={roomId}
       pad={pad}
       ro={ro}
@@ -1002,6 +1049,7 @@ export function useRoomPanel(o: {
       eyeOf={(ti) => o.hiddenOwn.has(ti)}
       onEye={o.onEye}
       onDropLink={(ids, to) => setLinkDlg({ ids, room: roomId, to })}
+      onGoTo={o.onGoTo}
     />
   );
   let props: ReactNode = null;
@@ -1009,7 +1057,7 @@ export function useRoomPanel(o: {
     const room = model.fin.roomById.get(sel.room)!;
     const part = sel.focus ? model.fin.partById.get(sel.focus) : null;
     // (v0.16.4 a bulkhead / an upturn: the room's own panel, its row in focus - its settings are there)
-    if (part && part.rk === 'add' && !part.ak) props = <PartProps key={part.id} model={model} part={part} ro={ro} rm={rm} onCommit={o.onCommit} onPick={o.onPick} onDelete={(id) => { o.onCommit(removeFinishOps(model, id), 'Removed additional finish'); o.onPick(new Set([room.id])); }} />;
+    if (part && part.rk === 'add' && !part.ak) props = <PartProps key={part.id} model={model} part={part} ro={ro} rm={rm} onGoTo={o.onGoTo} onCommit={o.onCommit} onPick={o.onPick} onDelete={(id) => { o.onCommit(removeFinishOps(model, id), 'Removed additional finish'); o.onPick(new Set([room.id])); }} />;
     else {
       const f = sel.focus ?? (focus && focus.room === room.id ? focus.key : null);
       props = (
@@ -1029,11 +1077,12 @@ export function useRoomPanel(o: {
           onMeasure={(id) => o.onActivate(id)}
           onToast={o.onToast}
           onGoTo={o.onGoTo}
+          onPlaceRoom={o.onPlaceRoom}
         />
       );
     }
   }
-  const dialog = linkDlg ? <LinkRoomDialog model={model} ids={linkDlg.ids} room0={linkDlg.room} to0={linkDlg.to} onClose={() => setLinkDlg(null)} onCommit={(ops, label, room) => { o.onCommit(ops, label); const r = room ?? linkDlg.room; if (r) ensureOpen(r); }} /> : null; // (the room picked in the dialog - 0.23.2, DeepSeek #48)
+  const dialog = linkDlg ? <LinkRoomDialog model={model} ids={linkDlg.ids} room0={linkDlg.room} to0={linkDlg.to} onClose={() => setLinkDlg(null)} onCommit={(ops, label, room) => { if (!o.onCommit(ops, label)) return false; const r = room ?? linkDlg.room; if (r) ensureOpen(r); return true; }} /> : null; // (the room picked in the dialog - 0.23.2, DeepSeek #48)
   return {
     rm,
     /** for ItemTree's `rooms` */

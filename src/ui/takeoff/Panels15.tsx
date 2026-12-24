@@ -9,7 +9,9 @@ import { LINE_WIDTHS } from './numfmt';
 import { m1, m2, m3, q as fq } from './numfmt';
 import { parseNum } from '../format';
 import { TIcon } from './ticons';
+import { pickSegs, type SegAnchor } from './segpick';
 import { mmOf } from './Dialogs15';
+import { wallTimes } from '../../engine/qto/doorcount';
 import type { MemberCat } from '../../engine/qto/beamsched';
 
 type Set1 = (f: string, v: string | number | boolean | null, label?: string) => void;
@@ -289,6 +291,19 @@ export function ElementBox({ model, it, shapes, ro, onCommit }: { model: QtoMode
   );
 }
 
+/** v0.24 a wall's doors × its Times are not what the door schedule has: said under its figures, with the change that makes them so */
+export function WallTimes({ model, it, ro, onCommit }: { model: QtoModel; it: TItem; ro: boolean; onCommit: (ops: Op[], label: string) => void }) {
+  const t = wallTimes(model, it);
+  if (!t) return null;
+  const { repeat } = t;
+  return (
+    <p className="hint" data-walltimes>
+      In the door schedule: {fq(t.doors, 'cnt')} door{t.doors === 1 ? '' : 's'}. Times ×{it.x} is not counted there.
+      {repeat && !ro && <> Typical floors? <button type="button" className="linkbtn" title="Times goes into the repeat of its shapes: every figure of the wall stays, and the door schedule counts its doors on every floor. For both faces of one wall leave it as it is." onClick={() => onCommit(repeat, `Times ×${it.x} as the wall's repeat`)}>Repeat the wall {it.x} times instead</button></>}
+    </p>
+  );
+}
+
 /** what a wall / beam adds to the big number */
 export function QtyExtras({ it, qty }: { it: TItem; qty: ItemQty }) {
   if (it.kind === 'wall' && !it.sk) {
@@ -397,7 +412,7 @@ export function SegTable({ model, it, ro, onCommit, onGoTo, segHi, onSegHi, onEd
   const shapes = useMemo(() => [...allShapes].filter((s) => !isShown || isShown(s)).sort((a, b) => (a.dwg + '#' + a.pg).localeCompare(b.dwg + '#' + b.pg) || a.box.y0 - b.box.y0 || a.box.x0 - b.box.x0), [model, it.id, isShown]);
   const byOthers = allShapes.length - shapes.length;
   const [open, setOpen] = useState<string | null>(null);
-  const [anchor, setAnchor] = useState<number | null>(null);
+  const [anchor, setAnchor] = useState<SegAnchor | null>(null);
   const [tagIn, setTagIn] = useState('');
   const [more, setMore] = useState(false);
   const line = isLineKind(it.kind);
@@ -420,15 +435,9 @@ export function SegTable({ model, it, ro, onCommit, onGoTo, segHi, onSegHi, onEd
     onGoTo(s.dwg, s.pg, s.box);
   };
   const clickSeg = (s: Shape, i: number, e: React.MouseEvent) => {
-    let segs = new Set(picked);
-    if (e.shiftKey && anchor !== null) {
-      const [a, b] = anchor < i ? [anchor, i] : [i, anchor];
-      for (let k = a; k <= b; k++) segs.add(k);
-    } else if (e.ctrlKey || e.metaKey || (e.target as HTMLElement).tagName === 'INPUT') {
-      segs.has(i) ? segs.delete(i) : segs.add(i);
-    } else segs = segs.has(i) && segs.size === 1 ? new Set() : new Set([i]);
-    setAnchor(i);
-    onSegHi({ shape: s.id, segs: [...segs].sort((a, b) => a - b) });
+    const r = pickSegs(anchor, s.id, picked, i, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey || (e.target as HTMLElement).tagName === 'INPUT' });
+    setAnchor(r.anchor);
+    onSegHi({ shape: s.id, segs: r.segs });
   };
   const applyTag = (s: Shape, tag: string | null) => {
     const segs = [...picked];

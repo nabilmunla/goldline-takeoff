@@ -41,6 +41,9 @@
 //   op:<id>            an opening placed on a wall (v0.15): sh (shape), x, y (where on the sheet), k (door|open),
 //                      door (ds:<id>, for a door from the schedule), w, h (other openings: size, m), tag, lint
 //                      (false = no lintel), del. Its segment is the shape's nearest to (x, y).
+//   ti: kind area      ah (v0.24): height, m - perimeter × height = its wall area; aq: 'area' = it counts as its plan area
+//                      all the same (null = as its wall area): its main figure, what a new link to m² takes, and what
+//                      its openings come off (countsAs)
 //   lk:<id>            link take-off -> BOQ line: ti, to ('b:<boq id>' or 'dm:<id>'), q (measure), f (factor), del
 //   dm:<id>            dummy BOQ line made by the QS before the real BOQ exists: ref, desc, unit, grp, map, ord, del
 //   b:<boq id>         price-free copy of the estimator's BOQ line: bt, par, ord, ref, desc, unit, qty, page, del
@@ -70,18 +73,21 @@ import { arcPoints, bbox, centroid, flatten, pathArea, pathLengthY, polyArea, po
 import { unitFactor } from './units';
 import { buildFinishes, needsFormatFinishes, type FinModel } from './finishes';
 import { pageSheetId } from './revisions';
+import { subframeTotal } from './subframe';
 
 export type Kind = 'area' | 'line' | 'count' | 'wall' | 'beam' | 'room';
 export type ShapeKind = 'poly' | 'line' | 'pt';
 /** what a link takes from a take-off item */
 // (v0.18.1 substructure: waterproofing horizontal (bottom) / vertical (sides), blinding (m³), polythene (m²))
-export type Measure = 'area' | 'len' | 'perim' | 'vol' | 'cnt' | 'form' | 'kg' | 'lvol' | 'llen' | 'lcnt' | 'wph' | 'wpv' | 'blv' | 'pea';
+// (v0.24 warea: the wall area of an area take-off with a height, perimeter × height; sfr: the subframe of a door-schedule
+//  row's doors, subframe.ts - only on a door's link)
+export type Measure = 'area' | 'len' | 'perim' | 'vol' | 'cnt' | 'form' | 'kg' | 'lvol' | 'llen' | 'lcnt' | 'wph' | 'wpv' | 'blv' | 'pea' | 'warea' | 'sfr';
 
 export const KIND_LABEL: Record<Kind, string> = { area: 'Area', line: 'Length', count: 'Count', wall: 'Wall', beam: 'Beam', room: 'Room' };
-export const MEASURE_LABEL: Record<Measure, string> = { area: 'Area', len: 'Length', perim: 'Perimeter', vol: 'Volume', cnt: 'Count', form: 'Formwork', kg: 'Steel', lvol: 'Lintels (volume)', llen: 'Lintels (length)', lcnt: 'Lintels (number)', wph: 'WP horizontal', wpv: 'WP vertical', blv: 'Blinding', pea: 'Polythene' };
-export const MEASURE_UNIT: Record<Measure, string> = { area: 'm²', len: 'm', perim: 'm', vol: 'm³', cnt: 'nr', form: 'm²', kg: 'kg', lvol: 'm³', llen: 'm', lcnt: 'nr', wph: 'm²', wpv: 'm²', blv: 'm³', pea: 'm²' };
+export const MEASURE_LABEL: Record<Measure, string> = { area: 'Area', len: 'Length', perim: 'Perimeter', vol: 'Volume', cnt: 'Count', form: 'Formwork', kg: 'Steel', lvol: 'Lintels (volume)', llen: 'Lintels (length)', lcnt: 'Lintels (number)', wph: 'WP horizontal', wpv: 'WP vertical', blv: 'Blinding', pea: 'Polythene', warea: 'Wall area', sfr: 'Subframe' };
+export const MEASURE_UNIT: Record<Measure, string> = { area: 'm²', len: 'm', perim: 'm', vol: 'm³', cnt: 'nr', form: 'm²', kg: 'kg', lvol: 'm³', llen: 'm', lcnt: 'nr', wph: 'm²', wpv: 'm²', blv: 'm³', pea: 'm²', warea: 'm²', sfr: 'm' };
 /** what a measure is, for unit checks and decimals: formwork is an area, lintel volume a volume... */
-export const MEASURE_BASE: Record<Measure, 'area' | 'len' | 'vol' | 'cnt' | 'kg'> = { area: 'area', len: 'len', perim: 'len', vol: 'vol', cnt: 'cnt', form: 'area', kg: 'kg', lvol: 'vol', llen: 'len', lcnt: 'cnt', wph: 'area', wpv: 'area', blv: 'vol', pea: 'area' };
+export const MEASURE_BASE: Record<Measure, 'area' | 'len' | 'vol' | 'cnt' | 'kg'> = { area: 'area', len: 'len', perim: 'len', vol: 'vol', cnt: 'cnt', form: 'area', kg: 'kg', lvol: 'vol', llen: 'len', lcnt: 'cnt', wph: 'area', wpv: 'area', blv: 'vol', pea: 'area', warea: 'area', sfr: 'len' };
 /** kinds measured with a line (and its segments) */
 export const LINE_KINDS: Kind[] = ['line', 'wall', 'beam'];
 export const isLineKind = (k: Kind) => k === 'line' || k === 'wall' || k === 'beam';
@@ -232,6 +238,12 @@ export interface TItem {
   sr?: number | null;
   /** v0.17 beams: upstands (inverted beams, above the slab: no slab off the depth, formwork both sides, no soffit) */
   up?: boolean;
+  /** v0.24 a plain area take-off: its height (m) - perimeter × height is its wall area (a shaft's walls drawn on the plan).
+   *  A field of its own, never `h`: that is the height of walls and lengths. Read only where it means something (not on
+   *  slabs, rafts, stairs, rooms and a room's own finishes: undefined there, whatever is stored) */
+  ah?: number;
+  /** v0.24 with `ah`: 'area' = it counts as its plan area all the same; not there = as its wall area. Ask countsAs() */
+  aq?: 'area';
 }
 
 /** v0.17 structural elements measured with a base kind */
@@ -285,6 +297,8 @@ export interface DoorRow {
   sh: number | null;
   cw: number | null;
   ch: number | null;
+  /** v0.24 subframe chosen on the row; absent: by its description (subframe.ts) */
+  sf?: 'on' | 'off';
   ord: string;
   /** added in the app (from the door picker or the schedule table) rather than from an Excel file */
   app: boolean;
@@ -376,6 +390,9 @@ export interface Shape {
   xw?: number; xd?: number; xt?: number; xh?: number; xr?: number; xn?: number;
   /** v0.18 a stair's area that is a landing ('l'; else a flight) */
   sp?: 'l';
+  /** v0.24 a room's part (ceiling, bulkhead, shadow gap) drawn on another sheet than the room: the id of the outline
+   *  shape it was drawn for (crosssheet.ts). Not there on ceilings drawn before 0.24: they count as they did. */
+  xo?: string;
 }
 /** has this shape figures of its own (v0.18) */
 export const shapeOverridden = (s: Pick<Shape, 'xw' | 'xd' | 'xt' | 'xh' | 'xr' | 'xn'>) => s.xw !== undefined || s.xd !== undefined || s.xt !== undefined || s.xh !== undefined || s.xr !== undefined || s.xn !== undefined;
@@ -392,12 +409,14 @@ export interface Link {
   by?: string;
 }
 
-/** is this take-off already linked to that line (directly, or through a temporary line matched to it)? */
-export function alreadyLinked(m: Pick<QtoModel, 'linksByItem' | 'dummyById'>, ti: string, to: string): boolean {
+/** is this take-off already linked to that line (directly, or through a temporary line matched to it)?
+ *  q (v0.24): what is being linked - a door's number and its subframe are two things, neither counts the other twice */
+export function alreadyLinked(m: Pick<QtoModel, 'linksByItem' | 'dummyById'>, ti: string, to: string, q?: Measure): boolean {
   // (a temporary line not matched counts to its own line in the estimate: qx_<id>)
   const realOf = (t: string) => { if (t.startsWith('b:')) return t.slice(2); const d = m.dummyById.get(t); return d ? dummyReal(d) : null; };
   const want = realOf(to);
-  return (m.linksByItem.get(ti) ?? []).some((l) => l.to === to || (!!want && realOf(l.to) === want));
+  const other = (l: Link) => !!q && ti.startsWith('ds:') && (l.q === 'sfr') !== (q === 'sfr');
+  return (m.linksByItem.get(ti) ?? []).some((l) => !other(l) && (l.to === to || (!!want && realOf(l.to) === want)));
 }
 
 export interface Dummy {
@@ -487,7 +506,7 @@ export interface ItemQty {
   cnt: number;
   len: number;
   area: number;
-  /** area before openings from other items were deducted */
+  /** area before openings from other items were deducted (v0.24 one that counts as wall area: the wall area) */
   gross: number;
   perim: number;
   vol: number;
@@ -515,6 +534,11 @@ export interface ItemQty {
   wpv: number;
   blv: number;
   pea: number;
+  /** v0.24 an area take-off with a height: perimeter × height (m²), less its openings when it counts as wall area (they
+   *  come off the plan area otherwise, never off both); not there = no height */
+  warea?: number;
+  /** v0.24 a door-schedule row's subframe, m (doorQty) */
+  sfr?: number;
   /** v0.18.1 a stair: its steps (all its flights) */
   steps: number;
   /** v0.18.1 a slab: soffit formwork taken off where drop panels and beams are under it (m²) */
@@ -693,7 +717,7 @@ export function parseJson<T>(v: Value | undefined, fallback: T): T {
 }
 
 const KINDS: Kind[] = ['area', 'line', 'count', 'wall', 'beam', 'room'];
-const MEASURES: Measure[] = ['area', 'len', 'perim', 'vol', 'cnt', 'form', 'kg', 'lvol', 'llen', 'lcnt', 'wph', 'wpv', 'blv', 'pea'];
+const MEASURES: Measure[] = ['area', 'len', 'perim', 'vol', 'cnt', 'form', 'kg', 'lvol', 'llen', 'lcnt', 'wph', 'wpv', 'blv', 'pea', 'warea', 'sfr'];
 export const ITEM_COLORS = ['#e8590c', '#1c7ed6', '#2b8a3e', '#c2255c', '#7048e8', '#0c8599', '#e67700', '#5c940d', '#d6336c', '#364fc7', '#a61e4d', '#087f5b'];
 
 /** The scale (metres per sheet point) that applies at a point of a page. */
@@ -994,7 +1018,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
         const kind = KINDS.includes(g('kind') as Kind) ? (g('kind') as Kind) : 'area';
         const it: TItem = {
           id, name: str(g('name')) || 'Untitled', kind, color: str(g('color')) || ITEM_COLORS[0], grp: str(g('grp')), owner: str(g('owner')),
-          priv: g('priv') === true, h: pos(g('h')), d: pos(g('d')), x: pos(g('x')) ?? 1, waste: Math.max(0, num(g('waste')) ?? 0),
+          priv: g('priv') === true, h: pos(g('h')), ah: pos(g('ah')) ?? undefined, aq: g('aq') === 'area' ? 'area' : undefined, d: pos(g('d')), x: pos(g('x')) ?? 1, waste: Math.max(0, num(g('waste')) ?? 0),
           dmin: num(g('dmin')), ded: dedOf(ent), ow: pos(g('ow')), oh: pos(g('oh')), note: str(g('note')), ord: str(g('ord')), par: '',
           lb: num(g('lb')) !== null && num(g('lb'))! >= 0 ? num(g('lb')) : null, ld: pos(g('ld')), lw: pos(g('lw')), bt: str(g('bt')), st: num(g('st')) !== null && num(g('st'))! >= 0 ? num(g('st')) : null,
           sw: pos(g('sw')), fill: (['solid', 'hatch', 'none'] as const).find((v) => v === g('fill')) ?? '', lab: (['hover', 'always', 'never'] as const).find((v) => v === g('lab')) ?? '',
@@ -1008,6 +1032,8 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
           sr: num(g('sr')) !== null && num(g('sr'))! >= 0 ? num(g('sr')) : null, up: kind === 'beam' && g('up') === true,
         };
         if (!it.rm) it.rk = '';
+        // (v0.24 a height: plain areas only)
+        if (it.kind !== 'area' || it.sk || it.rk === 'add' || it.rk === 'ceil') it.ah = it.aq = undefined;
         itemPar.set(id, str(g('par')));
         // (a room's own finishes are as private as their room - below - never on their own)
         if (it.priv && viewer && !viewer.seeAll && it.owner !== viewer.username && it.rk !== 'add' && it.rk !== 'ceil') { hiddenItems.add(id); break; }
@@ -1038,6 +1064,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
       case 'ds': {
         if (!g('tag')) break;
         const d: DoorRow = { id, tag: str(g('tag')), desc: str(g('desc')), loc: str(g('loc')), sw: pos(g('sw')), sh: pos(g('sh')), cw: pos(g('cw')), ch: pos(g('ch')), ord: str(g('ord')), app: g('src') === 'a' };
+        if (g('sf') === 'on' || g('sf') === 'off') d.sf = g('sf') as 'on' | 'off';
         m.doors.push(d);
         m.doorById.set(id, d);
         break;
@@ -1134,9 +1161,20 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     splitCache.set(key, to);
     return to;
   };
-  for (const x of [...m.regions, ...m.notes]) {
+  for (const x of [...m.regions, ...m.notes, ...m.images]) {
     const to = x.dwg ? splitTo(x.dwg, x.pg ?? 0) : null;
     if (to) { x.dwg = to[0]; x.pg = to[1]; }
+  }
+  // (v0.24 where one sheet lies over another: the pair of the pages' sheets. Placed on both sides of the split: the later one)
+  if (goneDwg.size) {
+    const side = (key: string): string => { const dot = key.lastIndexOf('.'), to = splitTo(key.slice(0, dot), Number(key.slice(dot + 1)) || 0); return to ? pageKey(to[0], to[1]) : key; };
+    const when = (o: OverAlign) => store.cell(o.id, 'm')?.s ?? '';
+    for (const o of [...m.overAligns.values()]) {
+      const pair = o.pair.split('|').map(side).join('|');
+      if (pair === o.pair) continue;
+      const have = m.overAligns.get(pair);
+      if (!have || when(have) < when(o)) m.overAligns.set(pair, { ...o, pair });
+    }
   }
   // private notes are only for their writer
   if (viewer) m.notes = m.notes.filter((n) => n.to !== 'me' || n.by === viewer.username);
@@ -1213,6 +1251,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
       m: pos(g('m')) ?? 1, box: geo.box, by: str(g('by')), rv: str(g('rv')), door: str(g('door')) || undefined, mt: str(g('mt')) || undefined,
       xw: pos(g('xw')) ?? undefined, xd: pos(g('xd')) ?? undefined, xt: pos(g('xt')) ?? undefined, xh: pos(g('xh')) ?? undefined,
       xr: num(g('xr')) !== null && num(g('xr'))! >= 0 ? num(g('xr'))! : undefined, xn: pos(g('xn')) ?? undefined, sp: g('sp') === 'l' ? 'l' : undefined,
+      xo: str(g('xo')) || undefined,
       // (the page of an earlier revision it was measured on, counted from its sheet's page - as the split does)
       opg: num(g('opg')) === null ? undefined : num(g('opg'))! - (moved ? Math.max(0, Math.floor(num(g('pg')) ?? 0)) - moved[1] : 0),
       sg: geo.sg,
@@ -1397,7 +1436,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     if (kReal) countedReal.add(kReal);
     // a BOQ line in feet / square feet / cubic feet gets the measured metres converted
     const unit = l.to.startsWith('b:') ? m.boqById.get(l.to.slice(2))?.unit ?? '' : m.dummyById.get(l.to)?.unit ?? '';
-    const v = (l.ti.startsWith('ds:') ? (l.q === 'cnt' ? m.doorCount.get(l.ti) ?? 0 : 0) : measureOf(m.qty.get(it.id)!, l.q)) * l.f * unitFactor(unit, l.q);
+    const v = measureOf(l.ti.startsWith('ds:') ? doorQty(m, l.ti) : m.qty.get(it.id)!, l.q) * l.f * unitFactor(unit, l.q);
     const t = m.targets.get(l.to) ?? m.targets.set(l.to, { total: 0, parts: [] }).get(l.to)!;
     t.total += v;
     t.parts.push({ link: l, item: it, v });
@@ -1428,12 +1467,19 @@ export function measureOf(q: ItemQty, ms: Measure): number {
     case 'wpv': return q.wpv;
     case 'blv': return q.blv;
     case 'pea': return q.pea;
+    case 'warea': return q.warea ?? 0;
+    case 'sfr': return q.sfr ?? 0;
   }
   return 0;
 }
 
+/** v0.24 which of its m² figures an area take-off counts as: its wall area once it has a height, unless its plan area is chosen */
+export const countsAs = (it: Pick<TItem, 'ah' | 'aq'>): 'warea' | 'area' => (it.ah && it.aq !== 'area' ? 'warea' : 'area');
+
 /** Measures that make sense for an item, the main one first. */
 export function measuresFor(it: TItem): Measure[] {
+  // a door of the door schedule: its number, its subframe
+  if (it.id.startsWith('ds:')) return ['cnt', 'sfr'];
   // v0.17 structural elements: concrete, formwork, steel first
   if (it.sk === 'slab' || it.sk === 'drop') return ['vol', 'area', 'form', 'kg', 'perim', 'cnt'];
   // (v0.18.1 substructure: its waterproofing, blinding, polythene when it has them)
@@ -1449,7 +1495,8 @@ export function measuresFor(it: TItem): Measure[] {
   if (it.kind === 'wall') return [...(it.h ? ['area'] as Measure[] : []), 'len', ...(it.h && it.d ? ['vol'] as Measure[] : []), 'lvol', 'llen', 'lcnt', 'cnt'];
   if (it.kind === 'beam') return ['vol', 'len', 'form', 'kg', 'cnt'];
   if (it.kind === 'room') return ['area', 'perim', 'cnt'];
-  return it.d ? ['area', 'vol', 'perim', 'cnt'] : ['area', 'perim', 'cnt'];
+  const two: Measure[] = !it.ah ? ['area'] : countsAs(it) === 'warea' ? ['warea', 'area'] : ['area', 'warea'];
+  return it.d ? [...two, 'vol', 'perim', 'cnt'] : [...two, 'perim', 'cnt'];
 }
 export const mainMeasure = (it: TItem): Measure => measuresFor(it)[0];
 
@@ -1796,7 +1843,10 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
     q.area = 0;
     for (const e of q.byTag.values()) { q.vol += e.vol; q.form += e.form; q.kg += e.kg; }
   }
-  q.gross = q.area;
+  // v0.24 an area with a height: its wall area (cut-outs' walls are in the perimeter)
+  const asWall = countsAs(it) === 'warea';
+  if (it.ah) q.warea = q.perim * it.ah;
+  q.gross = asWall ? q.warea! : q.area;
   // walls: the doors and other openings placed on them, and a lintel over each (unless taken off)
   /** v0.17 a shear wall: the openings placed on it by type (its segment's), each off its own thickness */
   const placed = new Map<string, number>();
@@ -1893,7 +1943,9 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
   q.lvol *= x; q.llen *= x; q.lcnt *= x; q.doors *= x; q.opens *= x;
   if (it.kind === 'line' && !it.h) q.len = Math.max(0, q.len - q.dedLen);
   if (it.kind !== 'beam') {
-    q.area = Math.max(0, q.area - q.dedArea);
+    // (v0.24 openings come off what it counts as: a door in a shaft's wall is no hole in its floor)
+    if (asWall) q.warea = Math.max(0, q.warea! - q.dedArea);
+    else q.area = Math.max(0, q.area - q.dedArea);
     if (isConcWall(it.sk)) {
       // (the take-off's Times: on the openings as on the faces)
       q.wpv = Math.max(0, q.wpv - wpOff * x);
@@ -1946,6 +1998,7 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
     if (it.kind === 'count') q.cnt *= f;
     q.len *= f; q.area *= f; q.perim *= f; q.vol *= f; q.form *= f; q.kg *= f;
     q.wph *= f; q.wpv *= f; q.blv *= f; q.pea *= f;
+    if (q.warea !== undefined) q.warea *= f;
     // (and the figures by type, which the Structure summary's type rows show: they no longer added up to
     // their element - 0.23.2, DeepSeek #10)
     for (const e of q.byTag.values()) { e.len *= f; e.vol *= f; e.form *= f; e.kg *= f; }
@@ -1976,6 +2029,9 @@ export function nearestSeg(s: Pick<Shape, 'k' | 'pts'> & { b?: number[] }, p: Pt
   }
   return best;
 }
+
+/** what the doors of a schedule row give: their number and (v0.24) their subframe - all a link from it can take */
+export const doorQty = (m: Pick<QtoModel, 'doorById' | 'doorCount'>, id: string): ItemQty => ({ ...emptyQty(), cnt: m.doorCount.get(id) ?? 0, sfr: subframeTotal(m, id) });
 
 /** a door of the schedule as a take-off (a count) - what a link from it shows */
 export function doorItem(m: Pick<QtoModel, 'doorById'>, id: string): TItem | null {

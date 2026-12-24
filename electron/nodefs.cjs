@@ -221,6 +221,9 @@ module.exports = {
     }
   },
 
+  // (0.24.0, A7-1: the old folder's file is renamed, then copied, then removed - a late write is never lost)
+  async rename(a, b) { await retry(() => fsp.rename(a, b), 2); },
+
   /** an empty folder removed (a folder with anything in it stays) */
   async rmdir(p) {
     try {

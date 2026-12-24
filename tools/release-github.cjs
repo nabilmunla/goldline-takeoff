@@ -4,9 +4,12 @@
 // <out folder> gets:
 //   app-v<version>.zip   the app files (package.json, dist\..., electron\*.cjs) - what installed copies
 //                        download into %LOCALAPPDATA%\Goldline Takeoff\app\<version>
-//   latest.json          what they read first: version, runtime, notes, the zip's size + SHA-256 (and
-//                        the setup's / source's if given), signed with the publisher's key
+//   latest.json          what they read first: version, runtime, notes, the notes of the versions before
+//                        it (history), the zip's size + SHA-256 (and the setup's / source's if given),
+//                        signed with the publisher's key
 //   the setup and source zip, if given (made by the release tooling of the installer)
+// The notes: tools/release-notes.json, what each version brought ({ "<version>": [lines] }); --notes or
+// --notes-file replaces this version's own.
 // The key is checked FIRST (it must be the one whose public half is in electron/updsig.cjs: else the
 // PCs would refuse the release), and at the end latest.json is read back the way the app reads it:
 // signature, sizes and SHA-256 of the files beside it, and the zip unpacked as the app unpacks it.
@@ -51,7 +54,15 @@ const runtime = JSON.parse(fs.readFileSync(path.join(ROOT, 'node_modules', 'elec
 for (const f of [setup, source]) if (f && !fs.existsSync(f)) fail('Not found: ' + f);
 if (setup && !/\.exe$/i.test(setup)) fail('--setup must be the setup .exe');
 if (source && !/\.zip$/i.test(source)) fail('--source must be a .zip');
-const notes = (notesFile ? fs.readFileSync(notesFile, 'utf8') : notesText || '').split(/\r?\n|\\n/).map((x) => x.replace(/^\s*[-*]\s*/, '').trim()).filter(Boolean);
+const NOTES = path.join(__dirname, 'release-notes.json');
+let allNotes;
+try { allNotes = JSON.parse(fs.readFileSync(NOTES, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { fail('tools/release-notes.json: ' + e.message); }
+for (const [v, xs] of Object.entries(allNotes)) if (!V.VERSION_NAME.test(v) || !Array.isArray(xs) || !xs.every((x) => typeof x === 'string' && x.trim())) fail(`tools/release-notes.json: "${v}" is not a version with its lines`);
+const given = notesFile ? fs.readFileSync(notesFile, 'utf8') : notesText;
+const notes = given === null ? allNotes[version] || [] : given.split(/\r?\n|\\n/).map((x) => x.replace(/^\s*[-*]\s*/, '').trim()).filter(Boolean);
+if (!allNotes[version]) console.warn(`tools/release-notes.json has nothing for ${version}: add it, or someone who skips this version never sees what it brought.`);
+// (what a copy that skipped versions shows as well: the last ten before this one - updater.cjs notesSince)
+const history = Object.fromEntries(Object.keys(allNotes).filter((v) => V.newer(version, v)).sort((a, b) => V.cmpVersion(b, a)).slice(0, 10).map((v) => [v, allNotes[v]]));
 
 // 2. the app files: exactly what tools/make-payload.cjs puts in the bridge payload (same checks)
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gt-release-'));
@@ -84,6 +95,7 @@ try {
     runtime,
     published: new Date().toISOString().slice(0, 10),
     notes,
+    history,
     app: meta(zip),
     ...(setup ? { setup: meta(path.join(out, path.basename(setup))) } : {}),
     ...(source ? { source: meta(path.join(out, path.basename(source))) } : {}),

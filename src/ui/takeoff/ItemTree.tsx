@@ -4,9 +4,13 @@
 // heading = into it.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Op } from '../../engine/types';
-import { MEASURE_UNIT, mainMeasure, measureOf, type Kind, type QtoModel, type TreeNode, type TreeView } from '../../engine/qto/model';
-import { descendants, moveNodesOps, newHeadingOps, removeHeadingOps, renameHeadingOps, type DropAt } from '../../engine/qto/headings';
+import { MEASURE_UNIT, type Kind, type QtoModel, type TreeNode, type TreeView } from '../../engine/qto/model';
+import { descendants, newHeadingOps, removeHeadingOps, renameHeadingOps } from '../../engine/qto/headings';
+import { dropOps } from './droptarget';
+import { headFigure, headSums, ofText, rowQty } from './listview';
+import type { FilterCtl } from './FilterBar';
 import { deleteItemOps } from '../../engine/qto/ops';
+import { repeatLess } from '../../engine/qto/roomops';
 import { installPointerDrag } from './pdrag';
 
 if (typeof document !== 'undefined') installPointerDrag(document);
@@ -43,7 +47,14 @@ type Row = { t: 'h' | 'i'; id: string; depth: number; par: string };
 type Drop = { id: string; pos: 'before' | 'after' | 'into' } | { id: '__end'; pos: 'after' };
 
 export interface TreeListProps {
+  /** as on screen (the drawings can be sorted by name) */
   tv: TreeView;
+  /** the order that is kept, when `tv` is sorted: rows dropped take their place in this one */
+  realTv?: TreeView;
+  /** v0.24 rows are left out by `filter` (the filter above the drawing), but the headings open and close as always */
+  hiding?: boolean;
+  /** v0.24 make a heading there now (a new token each time) and let it be named */
+  addHead?: { par: string; token: number } | null;
   readOnly: boolean;
   /** where the open/closed headings are remembered (per PC) */
   storageKey: string;
@@ -68,6 +79,8 @@ export interface TreeListProps {
   afterLeaf?: (id: string, pad: number) => ReactNode;
   leafTitle?: (id: string) => string;
   headTotals?: (hid: string) => string;
+  /** the tooltip of that figure, when it says more than the figure */
+  headTip?: (hid: string) => string;
   headCount?: (hid: string) => number;
   headMenuExtra?: (hid: string, close: () => void) => ReactNode;
   /** enables "delete heading and everything in it" */
@@ -160,7 +173,7 @@ export function TreeList(p: TreeListProps) {
   const rows = useMemo(() => {
     const out: Row[] = [];
     const visible = (n: TreeNode): boolean => {
-      if (!p.filtering) return true;
+      if (!p.filtering && !p.hiding) return true;
       if (n.t === 'i') return p.filter(n.id);
       return (tv.tree.get(n.id) ?? []).some(visible) || p.filter(n.id);
     };
@@ -174,7 +187,7 @@ export function TreeList(p: TreeListProps) {
     };
     walk('', 0);
     return out;
-  }, [tv, closed, p.filtering, p.filter]);
+  }, [tv, closed, p.filtering, p.hiding, p.filter]);
   const order = useMemo(() => rows.map((r) => r.id), [rows]);
 
   const click = (e: React.MouseEvent, r: Row) => {
@@ -217,20 +230,10 @@ export function TreeList(p: TreeListProps) {
     if (dragging && p.leafInto?.(r.id, dragging)) return f < 0.25 ? 'before' : f > 0.75 ? 'after' : 'into';
     return f < 0.5 ? 'before' : 'after';
   };
-  const target = (d: Drop): DropAt | null => {
-    if (d.id === '__end') return { par: '', before: null };
-    const r = rows.find((x) => x.id === d.id);
-    if (!r) return null;
-    if (d.pos === 'into') return { par: r.id, before: null };
-    if (d.pos === 'before') return { par: r.par, before: r.id };
-    const sib = tv.tree.get(r.par) ?? [];
-    const i = sib.findIndex((n) => n.id === r.id);
-    return { par: r.par, before: sib[i + 1]?.id ?? null };
-  };
   const doDrop = (ids: string[], d: Drop) => {
-    const to = target(d);
-    if (!to) return;
-    const ops = moveNodesOps(tv, ids, to);
+    const on = rows.find((x) => x.id === d.id);
+    if (!on && d.id !== '__end') return;
+    const { to, ops } = dropOps(p.realTv ?? tv, ids, d, on?.par ?? '');
     if (!ops.length) return;
     p.onCommit(ops, ids.length > 1 ? `Moved ${ids.length} rows` : 'Moved in the list');
     if (to.par && closed.has(to.par)) { const n = new Set(closed); n.delete(to.par); saveClosed(n); }
@@ -301,6 +304,7 @@ export function TreeList(p: TreeListProps) {
     setPicked(new Set([r.id]));
     p.onCurHead?.(r.id);
   };
+  useEffect(() => { if (p.addHead) addHeading(p.addHead.par); }, [p.addHead?.token]);
   const onKey = (e: React.KeyboardEvent) => {
     if (edit) return;
     const t = e.target as HTMLElement;
@@ -369,7 +373,7 @@ export function TreeList(p: TreeListProps) {
                 <span className="hn" title={h.name}>{h.name}</span>
               )}
               <span className="hcnt">{cnt || ''}</span>
-              {tot && <span className="htot num">{tot}</span>}
+              {tot && <span className={'htot num' + (tot.includes(' of ') ? ' part24' : '')} title={p.headTip?.(r.id) || tot}>{tot}</span>}
               {!ro && (
                 <button className="hmore" title="Heading menu" onClick={(e) => { e.stopPropagation(); setPicked(new Set([r.id])); setMenu({ id: r.id, x: e.clientX, y: e.clientY }); }}>⋯</button>
               )}
@@ -404,7 +408,7 @@ export function TreeList(p: TreeListProps) {
         </div>
       )}
       {!ro && !p.filtering && (
-        <button className="tree-add" onClick={() => addHeading('')}><TIcon k="plus" size={12} /> Heading</button>
+        <button className="tree-add" data-addheading onClick={() => addHeading('')}><TIcon k="plus" size={12} /> Heading</button>
       )}
       {menu && (!!menuHead || !!p.leafMenu) && (
         // (on a see-through cover, as the drawing's menus: a click anywhere else closes it - not the pointer
@@ -473,6 +477,10 @@ function NewHere({ onNew, close }: { onNew: (k: Kind) => void; close: () => void
 /** The take-off list */
 export function ItemTree(p: {
   model: QtoModel;
+  /** v0.24 the filter above the drawing: how much of each is shown; "Show only this" */
+  flt: FilterCtl;
+  hiding: boolean;
+  addHead?: { par: string; token: number } | null;
   me: string;
   readOnly: boolean;
   activeId: string | null;
@@ -510,22 +518,10 @@ export function ItemTree(p: {
   const tv = model.itemTree;
   const ro = p.readOnly;
   const [rename, setRename] = useState<{ id: string; token: number } | null>(null);
-  // totals per heading, by unit
-  const totals = useMemo(() => {
-    const t = new Map<string, Map<string, number>>();
-    for (const it of model.items) {
-      // (a room is a set of finishes in m² and m: its quantities are in its own lines and the Finishes Summary,
-      // not in the heading's totals - its floor area would be added to the area take-offs' m²)
-      if (it.priv || it.kind === 'room' || it.dc) continue;
-      const ms = mainMeasure(it);
-      const v = measureOf(model.qty.get(it.id)!, ms);
-      for (let h = it.par; h; h = model.headingById.get(h)?.par ?? '') {
-        const m = t.get(h) ?? t.set(h, new Map()).get(h)!;
-        m.set(MEASURE_UNIT[ms], (m.get(MEASURE_UNIT[ms]) ?? 0) + v);
-      }
-    }
-    return t;
-  }, [model]);
+  // per heading: how many take-offs and their totals by unit - of what is shown (v0.24)
+  const all = !p.filtering && !p.hiding;
+  const sums = useMemo(() => headSums(model, p.flt.f, all ? () => true : p.filter), [model, p.flt.f, all, p.filter]);
+  const isOnly = (id: string) => !!p.flt.f.only?.has(id);
   return (
     <TreeList
       tv={tv}
@@ -537,6 +533,10 @@ export function ItemTree(p: {
       onCurHead={p.onCurHead}
       filter={p.filter}
       filtering={p.filtering}
+      hiding={p.hiding}
+      addHead={p.addHead}
+      // (with rooms under it the figure says how many rooms: a second count beside it read as one number)
+      headCount={(hid) => { const s = sums.get(hid); return s && !s.rooms ? s.n : 0; }}
       picked={p.picked}
       onPick={p.onPick}
       // a click only selects (rule 1): measuring starts with the row's ▶
@@ -546,7 +546,8 @@ export function ItemTree(p: {
       afterLeaf={p.rooms ? (id, pad) => (p.rooms!.open.has(id) && model.fin.roomById.has(id) ? p.rooms!.lines(id, pad) : null) : undefined}
       leafInto={p.rooms?.onLinkRoom ? (leaf, drag) => model.fin.roomById.has(leaf) && drag.every((x) => { const t = model.itemById.get(x); return !!t && (t.kind === 'area' || t.kind === 'line' || t.kind === 'wall') && t.rk !== 'add' && t.rk !== 'ceil'; }) : undefined}
       onLeafInto={p.rooms?.onLinkRoom ? (leaf, drag) => p.rooms!.onLinkRoom!(drag, leaf) : undefined}
-      headTotals={(hid) => { const tot = totals.get(hid); return tot ? [...tot.entries()].filter(([, v]) => v > 0).map(([u, v]) => `${fq(v, u)} ${u}`).join(' · ') : ''; }}
+      headTotals={(hid) => { const s = sums.get(hid); return s ? headFigure(s, fq).text : ''; }}
+      headTip={(hid) => { const s = sums.get(hid); return s ? headFigure(s, fq).title : ''; }}
       headPre={(hid) => <EyeBtn state={headEye(tv, hid, p.hidden)} faded={underHidden(tv, hid, p.hidden)} onClick={() => p.onEye(hid)} />}
       headMenuExtra={(hid, close) => (
         <>
@@ -581,6 +582,7 @@ export function ItemTree(p: {
           ...(toBoq.length ? [{ label: 'Link to BOQ item…' + (toBoq.length > 1 ? ` (${toBoq.length})` : ''), icon: <TIcon k="link" size={13} />, disabled: ro || !p.onLink, on: () => p.onLink?.(toBoq) }] : []),
           // (only in a project with rooms: nothing to link to otherwise)
           ...(p.rooms?.onLinkRoom && model.fin.rooms.length && toRoom.length === ids.length ? [{ label: 'Link to room…' + many, icon: <RoomIcon size={13} />, disabled: ro, title: 'Show it under a room’s Floor, Wall, Skirting or Ceiling (it keeps its own shapes, code and quantity)', on: () => p.rooms!.onLinkRoom!(toRoom.map((x) => x!.id)) }] : []),
+          { label: 'Show only this', key: 'only', icon: isOnly(id) ? '✓' : <TIcon k="eye" size={13} />, kb: 'Alt+eye', disabled: ids.length > 1, title: 'On the drawing, in this list and in Finalize - until "Show all"', on: () => p.flt.only(id) },
           { label: 'Go to sheet…', icon: <TIcon k="file" size={13} />, disabled: !p.onGoToSheet || ids.length > 1, on: (at) => p.onGoToSheet?.(id, at) },
           { label: 'Duplicate…', icon: <TIcon k="copy" size={13} />, disabled: ro || !p.onDuplicate, on: () => p.onDuplicate?.(id) },
           { sep: true },
@@ -603,21 +605,22 @@ export function ItemTree(p: {
       }}
       renderLeaf={(id, nameEdit) => {
         const it = model.itemById.get(id)!;
-        if (it.kind === 'room') return <RoomRow model={model} id={id} me={p.me} ro={ro} on={id === p.activeId} nameEdit={nameEdit} open={!!p.rooms?.open.has(id)} onToggle={() => p.rooms?.toggle(id)} eye={p.hidden.items.has(id) ? 'none' : 'all'} eyeFaded={underHidden(tv, id, p.hidden)} onEye={() => p.onEye(id)} onPlay={() => p.onActivate(id === p.activeId ? null : id)} />;
+        if (it.kind === 'room') return <RoomRow model={model} id={id} me={p.me} ro={ro} on={id === p.activeId} nameEdit={nameEdit} open={!!p.rooms?.open.has(id)} onToggle={() => p.rooms?.toggle(id)} eye={p.hidden.items.has(id) ? 'none' : 'all'} eyeFaded={underHidden(tv, id, p.hidden)} onEye={() => p.onEye(id)} onOnly={() => p.flt.only(id)} onPlay={() => p.onActivate(id === p.activeId ? null : id)} />;
         const qty = model.qty.get(it.id)!;
-        const ms = mainMeasure(it);
+        const v = rowQty(model, it.id, p.flt.f), ms = v.ms;
+        const txt = ofText(v, (x) => fq(x, ms));
         const links = model.linksByItem.get(it.id)?.length ?? 0;
         const on = id === p.activeId;
         return (
           <>
-            <EyeBtn state={p.hidden.items.has(id) ? 'none' : 'all'} faded={underHidden(tv, id, p.hidden)} onClick={() => p.onEye(id)} />
+            <EyeBtn state={p.hidden.items.has(id) ? 'none' : 'all'} faded={underHidden(tv, id, p.hidden)} onClick={() => p.onEye(id)} onOnly={() => p.flt.only(id)} />
             <i className="sw" style={{ background: it.color }} />
             {nameEdit ?? <span className="in" title={it.name}>{it.name}</span>}
             {it.priv && <span className="ib" title="Private: only you see it, not counted in the BOQ"><TIcon k="lock" size={12} /></span>}
             {qty.unscaled > 0 && <span className="ib bad" title={`${qty.unscaled} shape(s) on sheets without a scale`}><TIcon k="warn" size={12} /></span>}
             <LinkMark model={model} ti={it.id} />
             {it.owner && it.owner !== p.me && <span className="avatar xs" style={{ background: colorFor(it.owner) }} title={'By ' + it.owner}>{initials(it.owner)}</span>}
-            <span className="iq num">{fq(measureOf(qty, ms), ms)} <small>{MEASURE_UNIT[ms]}</small></span>
+            <span className={'iq num' + (txt.includes(' of ') ? ' part24' : '')} title={txt.includes(' of ') ? 'Shown of the whole: ' + p.flt.words : undefined}>{txt} <small>{MEASURE_UNIT[ms]}</small></span>
             {!ro && <PlayBtn on={on} onClick={() => p.onActivate(on ? null : id)} />}
           </>
         );
@@ -627,23 +630,28 @@ export function ItemTree(p: {
 }
 
 /** v0.16 (g2): a room's row - ▸ (its finishes), 👁, colour, "Room name — description", ×N, ▶/■ */
-function RoomRow({ model, id, me, ro, on, nameEdit, open, onToggle, eye, eyeFaded, onEye, onPlay }: {
+function RoomRow({ model, id, me, ro, on, nameEdit, open, onToggle, eye, eyeFaded, onEye, onOnly, onPlay }: {
   model: QtoModel; id: string; me: string; ro: boolean; on: boolean; nameEdit?: ReactNode; open: boolean; onToggle: () => void;
-  eye: 'all' | 'none'; eyeFaded: boolean; onEye: () => void; onPlay: () => void;
+  eye: 'all' | 'none'; eyeFaded: boolean; onEye: () => void; onOnly: () => void; onPlay: () => void;
 }) {
   const it = model.itemById.get(id)!;
   const r = model.fin.roomById.get(id);
   const warns = r ? roomWarnings(model, id).filter((w) => !/no code/.test(w) && !/No outline/.test(w)) : [];
+  // (what is counted less often than the room: a note, it may be meant so - not in the colour of a warning)
+  const notes = r ? repeatLess(model, id).notes : [];
   const label = r ? roomLabel(r) : it.name;
+  // (review 2 S6: its heading's own name is not said again on the row; the tooltip has it)
+  const plain = (t: string) => t.replace(/\s+/g, '').toLowerCase();
+  const desc = r?.desc && plain(r.desc) !== plain(model.headingById.get(it.par)?.name ?? '') ? r.desc : '';
   return (
     <>
       <button className={'chev rchev' + (open ? '' : ' closed')} data-roomchev={id} title={open ? 'Hide its finishes' : 'Show its finishes'} onClick={(e) => { e.stopPropagation(); onToggle(); }}><TIcon k="chev" size={12} /></button>
-      <EyeBtn state={eye} faded={eyeFaded} onClick={onEye} />
+      <EyeBtn state={eye} faded={eyeFaded} onClick={onEye} onOnly={onOnly} />
       <i className="sw" style={{ background: it.color }} />
-      {nameEdit ?? <span className="in" data-roomrow={r?.name ?? it.name} title={label + (r?.times && r.times !== 1 ? ' × ' + r.times : '')}>{r?.name ?? it.name}{r?.desc ? <span className="rdesc"> — {r.desc}</span> : null}</span>}
+      {nameEdit ?? <span className="in" data-roomrow={r?.name ?? it.name} title={label + (r?.times && r.times !== 1 ? ' × ' + r.times : '')}>{r?.name ?? it.name}{desc ? <span className="rdesc"> — {desc}</span> : null}</span>}
       {r && r.times !== 1 && <span className="rtimes num" title="Times: every quantity of the room × this">×{r.times}</span>}
       {it.priv && <span className="ib" title="Private: only you see it, not counted in the BOQ"><TIcon k="lock" size={12} /></span>}
-      {warns.length > 0 && <span className="ib bad" title={warns.join('\n')}><TIcon k="warn" size={12} /></span>}
+      {warns.length + notes.length > 0 && <span className={'ib' + (warns.length ? ' bad' : '')} data-roomnote={notes.length || undefined} title={[...warns, ...notes].join('\n')}><TIcon k="warn" size={12} /></span>}
       {it.owner && it.owner !== me && <span className="avatar xs" style={{ background: colorFor(it.owner) }} title={'By ' + it.owner}>{initials(it.owner)}</span>}
       <span className="rkind" title="Room: its finishes are under it (▸), they reach the BOQ through the Finishes Summary"><RoomIcon size={13} /></span>
       {!ro && <PlayBtn on={on} onClick={onPlay} />}

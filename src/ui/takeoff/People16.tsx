@@ -1,17 +1,19 @@
 // v0.16 (group e, item 27): each person's measurements on a shared drawing.
-//  - People ▾ on the sheet bar: a QS has one switch (show other people's take-offs, to look at only);
-//    estimators and administrators tick whose shapes are shown, and can switch on "Edit other people's shapes".
+//  - People ▾ on the sheet bar and in Finalize: a QS has one switch (show other people's take-offs, to look at only);
+//    estimators and administrators tick whose are shown, and can switch on "Edit other people's shapes".
 //  - "Also in use by <name>" for the sheet open.
 //  - In the properties of a take-off: who drew the selected shape (and who edited it since), and the split of
 //    a total the shapes on screen don't explain.
-// What is counted never changes: every total, the BOQ and the estimate are everyone's.
+// What is counted never changes: the BOQ, the estimate and every file are everyone's. v0.24: the figures on screen follow
+// People ▾, and the sign says so (FilterBar.tsx).
 import { useRef, useState } from 'react';
 import type { PresenceInfo } from '../../engine/types';
 import { MEASURE_UNIT, type QtoModel, type Shape, type TItem } from '../../engine/qto/model';
 import { isMine, ownerSplit, ownerText } from '../../engine/qto/owners';
 import { colorFor } from '../../engine/ids';
 import { initials } from '../format';
-import { useDismiss } from './Aids16';
+import { Popover } from './Popover';
+import type { FilterCtl } from './FilterBar';
 import { q as fq, useQtoFmt } from './numfmt';
 
 const Ico = () => (
@@ -21,99 +23,86 @@ const Ico = () => (
   </svg>
 );
 
-/** the choice of whose shapes are shown, said in two words on the button */
-function stateText(p: { qs: boolean; me: string; showOthers: boolean; pick: ReadonlySet<string> | null; people: { username: string }[] }) {
-  if (p.qs) return p.showOthers ? "everyone's" : 'mine';
-  if (!p.pick) return 'everyone';
-  if (p.pick.size === 1 && p.pick.has(p.me)) return 'mine';
-  const n = p.people.filter((x) => p.pick!.has(x.username)).length;
-  return `${n} of ${p.people.length}`;
+/** whose is shown, said in a word or two on the button */
+function stateText(pick: ReadonlySet<string> | null, me: string, nameOf: (u: string) => string) {
+  if (!pick) return 'everyone';
+  if (pick.size !== 1) return pick.size + ' people';
+  return pick.has(me) ? 'mine' : nameOf([...pick][0]);
 }
 
-export function PeopleButton(p: {
-  qs: boolean;
-  me: string;
-  nameOf: (u: string) => string;
-  /** people with shapes in this take-off (and how many) */
-  people: { username: string; n: number }[];
-  /** QS: other people's take-offs shown (view only) */
-  showOthers: boolean;
-  onShowOthers: (v: boolean) => void;
-  /** estimators / administrators: whose shapes are shown (null = everyone's) */
-  pick: ReadonlySet<string> | null;
-  onPick: (v: Set<string> | null) => void;
-  editOthers: boolean;
-  /** null: may not edit other people's shapes (a QS, view only) */
-  onEditOthers: ((v: boolean) => void) | null;
+/** People ▾: whose take-offs are shown - on the drawing, in the list, in the BOQ tab and in Finalize (v0.24: the one filter,
+ *  FilterBar.tsx). On the sheet bar it has the switch for editing other people's shapes too */
+export function PeopleButton({ ctl, editOthers, onEditOthers, hiddenHere }: {
+  ctl: FilterCtl;
+  editOthers?: boolean;
+  /** not given / null: no such switch here (a QS, view only, Finalize) */
+  onEditOthers?: ((v: boolean) => void) | null;
   /** shapes on this sheet not shown because of the choice */
-  hiddenHere: number;
+  hiddenHere?: number;
 }) {
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useDismiss(open, () => setOpen(false), box);
-  const notDefault = p.qs ? p.showOthers : !!p.pick;
-  const people = p.people.some((x) => x.username === p.me) ? p.people : [{ username: p.me, n: 0 }, ...p.people];
+  const btn = useRef<HTMLButtonElement>(null);
+  const { me, qs, nameOf } = ctl, pick = ctl.f.people;
+  const people = ctl.people.some((x) => x.username === me) ? ctl.people : [{ username: me, n: 0 }, ...ctl.people];
   // me first, then the others as listed (most shapes first)
-  const list = [...people.filter((x) => x.username === p.me), ...people.filter((x) => x.username !== p.me)];
-  const ticked = (u: string) => !p.pick || p.pick.has(u);
-  const tick = (u: string, on: boolean) => {
-    const n = new Set(p.pick ?? list.map((x) => x.username));
-    on ? n.add(u) : n.delete(u);
-    // everyone ticked: everyone's (people who measure later are shown too)
-    p.onPick(list.every((x) => n.has(x.username)) ? null : n);
+  const list = [...people.filter((x) => x.username === me), ...people.filter((x) => x.username !== me)];
+  const mine = !!pick && pick.size === 1 && pick.has(me);
+  // (as in What ▾: from "Everyone" the first tick is that person alone; the last one off, or everyone on, is everyone again -
+  //  people who measure later are shown too)
+  const tick = (u: string) => {
+    const n = new Set(pick ?? []);
+    n.has(u) ? n.delete(u) : n.add(u);
+    ctl.set({ people: !n.size || list.every((x) => n.has(x.username)) ? null : n });
   };
   return (
-    <div className="tplwrap" ref={box}>
+    <>
       <button
-        className={'btn sm ghost peoplebtn' + (notDefault ? ' on' : '') + (open ? ' open' : '')}
+        ref={btn}
+        className={'btn sm ghost peoplebtn fltbtn' + (pick ? ' on' : '') + (open ? ' open' : '')}
         data-people-btn
-        title={(p.qs ? "Whose take-offs are on the drawing: yours; other people's can be shown to look at" : 'Whose take-offs are on the drawing') + (p.hiddenHere ? ` — ${p.hiddenHere} shape${p.hiddenHere === 1 ? '' : 's'} of other people not shown on this sheet (still counted)` : '')}
+        title={"Whose take-offs are shown: on the drawing, in the list, in the BOQ tab and in Finalize" + (hiddenHere ? ` — ${hiddenHere} shape${hiddenHere === 1 ? '' : 's'} of other people not shown on this sheet` : '')}
         onClick={() => setOpen((x) => !x)}
       >
         <Ico />
         <span>People</span>
-        <span className="pst">{stateText({ ...p, people: list })}</span>
+        <span className="pst">{stateText(pick, me, nameOf)}</span>
         <span className="car">▾</span>
       </button>
-      {open && (
-        <div className="peoplemenu" data-people-menu>
-          {p.qs ? (
-            <>
-              <label className="pm-row check tp" data-people-others>
-                <input type="checkbox" checked={p.showOthers} onChange={(e) => p.onShowOthers(e.target.checked)} />
-                <span className="lb"><b>Show other people's take-offs</b><span className="d">To look at only — they can't be changed. Remembered on this PC.</span></span>
-              </label>
-              <div className="pm-note">Totals always count everyone's take-offs.</div>
-            </>
+      <Popover anchor={btn} open={open} onClose={() => setOpen(false)} width={320} className="fltmenu">
+        <div data-people-menu>
+          {qs ? (
+            <label className="pm-row check tp" data-people-others>
+              <input type="checkbox" checked={!pick} onChange={(e) => ctl.setOthers(e.target.checked)} />
+              <span className="lb"><b>Show other people's take-offs</b><span className="d">To look at only — they can't be changed. Remembered on this PC.</span></span>
+            </label>
           ) : (
             <>
-              <div className="msec">Shown on the drawing</div>
-              <button className={'mi' + (!p.pick ? ' on' : '')} data-people-all onClick={() => p.onPick(null)}><span className="ck">{!p.pick ? '✓' : ''}</span><span className="lb">Everyone</span></button>
-              <button className={'mi' + (p.pick && p.pick.size === 1 && p.pick.has(p.me) ? ' on' : '')} data-people-mine onClick={() => p.onPick(new Set([p.me]))}><span className="ck">{p.pick && p.pick.size === 1 && p.pick.has(p.me) ? '✓' : ''}</span><span className="lb">Only mine</span></button>
+              <button className={'mi' + (!pick ? ' on' : '')} data-people-all onClick={() => ctl.set({ people: null })}><span className="ck">{!pick ? '✓' : ''}</span><span className="lb">Everyone</span></button>
+              <button className={'mi' + (mine ? ' on' : '')} data-people-mine onClick={() => ctl.set({ people: new Set([me]) })}><span className="ck">{mine ? '✓' : ''}</span><span className="lb">Only mine</span></button>
               <div className="msep" />
               {list.map((x) => (
                 <label key={x.username} className="pm-row check tp" data-people-user={x.username}>
-                  <input type="checkbox" checked={ticked(x.username)} onChange={(e) => tick(x.username, e.target.checked)} />
-                  <span className="avatar xs" style={{ background: colorFor(x.username) }}>{initials(p.nameOf(x.username))}</span>
-                  <span className="lb">{p.nameOf(x.username)}{x.username === p.me ? ' (you)' : ''}</span>
+                  <input type="checkbox" checked={!!pick?.has(x.username)} onChange={() => tick(x.username)} />
+                  <span className="avatar xs" style={{ background: colorFor(x.username) }}>{initials(nameOf(x.username))}</span>
+                  <span className="lb">{nameOf(x.username)}{x.username === me ? ' (you)' : ''}</span>
                   <span className="faint num">{x.n} shape{x.n === 1 ? '' : 's'}</span>
                 </label>
               ))}
-              {p.onEditOthers && (
+              {onEditOthers && (
                 <>
                   <div className="msep" />
-                  <label className={'pm-row check tp editsw' + (p.editOthers ? ' on' : '')} data-people-edit>
-                    <input type="checkbox" checked={p.editOthers} onChange={(e) => p.onEditOthers!(e.target.checked)} />
+                  <label className={'pm-row check tp editsw' + (editOthers ? ' on' : '')} data-people-edit>
+                    <input type="checkbox" checked={!!editOthers} onChange={(e) => onEditOthers(e.target.checked)} />
                     <span className="lb"><b>Edit other people's shapes</b><span className="d">Off: theirs are view only. On (until the project is closed): a change keeps the shape theirs and adds you as a joint owner, in its history.</span></span>
                   </label>
                 </>
               )}
-              <div className="pm-note">Totals always count everyone's take-offs.</div>
             </>
           )}
+          <div className="pm-note">The totals on screen follow this. Links, the filled BOQ and Export always count everyone.</div>
         </div>
-      )}
-    </div>
+      </Popover>
+    </>
   );
 }
 
@@ -173,7 +162,7 @@ export function OwnerBits({ model, it, me, nameOf, selected, shown, qs, locked }
         </div>
       )}
       {split && (
-        <div className="ob-split" data-owner-split title={qs ? "The total counts everyone's shapes. Other people's are not on your drawing (People ▾ shows them)." : 'The total counts everyone’s shapes, also those not on the drawing now (People ▾).'}>
+        <div className="ob-split" data-owner-split title={'Everyone’s shapes count in the BOQ and in every file, also those not shown now (People ▾ shows them).'}>
           <span>{qs ? 'Yours' : 'Shown'} <b className="num">{fq(split.mine, split.ms)}</b> {MEASURE_UNIT[split.ms]}</span>
           <span className="sep">·</span>
           <span>{qs ? 'others' : 'not shown'} <b className="num">{fq(split.others, split.ms)}</b> {MEASURE_UNIT[split.ms]}</span>

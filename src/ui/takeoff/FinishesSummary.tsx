@@ -3,13 +3,18 @@
 // subtotals at every level, down to the rooms and take-offs. Any row links to a BOQ item (a portion link:
 // it remembers what it covers, so it follows the rooms); a quantity is linked once, never twice. Live: it
 // is worked out from the model on every change. The figures are the engine's (finishes.ts).
-import { finishesSheets } from './finexport';
+import { finishesSheets, finView, excelName, shownWords } from './finexport';
+import { isOn, type ShowFilter } from '../../engine/qto/showfilter';
+import { WhatButton, FilterSign, type FilterCtl } from './FilterBar';
+import { PeopleButton } from './People16';
+import { Popover } from './Popover';
 import { gt } from '../api';
+import { writeExport } from './exported';
 import { writeXlsx } from '../../engine/xlsxwrite';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Op } from '../../engine/types';
 import { flattenMirror, mirrorPath, type QtoModel } from '../../engine/qto/model';
-import { summarize, summarizeByType, portionLinkOps, removePortionLinkOps, rowPredicate, linkCheck, saveBreakdownOps, removeBreakdownOps, atomLinkText, type FinFilter, type FinPred, type FinRow, type GroupKey } from '../../engine/qto/finishes';
+import { summarize, summarizeByType, miscSummary, portionLinkOps, removePortionLinkOps, rowPredicate, linkCheck, saveBreakdownOps, removeBreakdownOps, atomLinkText, type FinFilter, type FinPred, type FinRow, type GroupKey } from '../../engine/qto/finishes';
 import type { FinishType } from '../../engine/qto/rooms';
 import { dummyOps } from '../../engine/qto/ops';
 import { additionalItemOps, billLabel, hasBoq, linkTarget } from '../../engine/qto/additional';
@@ -20,6 +25,8 @@ import { q as fq, useQtoFmt } from './numfmt';
 import { TIcon } from './ticons';
 import { useDismiss } from './ListBits';
 import { ElementSummary, MiscSummary, HeadsFilter, LinkBtn } from './StructSummary';
+import { DoorLinkDialog, DoorsSummary } from './Doors24';
+import type { DoorMeasure } from '../../engine/qto/doorsum';
 import type { Measure } from '../../engine/qto/model';
 import { Modal } from './Dialogs';
 import { AddDialog } from './BoqTab';
@@ -31,17 +38,22 @@ const uq = (x: number, unit: string) => fq(x, unit);
 type Toast = (t: ReactNode, opts?: { action?: { label: string; fn: () => void } }) => void;
 interface View { by: GroupKey[]; flt: FinFilter }
 
-export type FinalizeTab = 'fin' | 'block' | 'struct' | 'misc';
-export function FinishesSummary({ model, projectId, projectName, readOnly: ro, onClose, onCommit, toast, me, onGoTo, onLinkItems }: {
+export type FinalizeTab = 'fin' | 'block' | 'doors' | 'struct' | 'misc';
+export function FinishesSummary({ model, filter, filterCtl, projectId, projectName, readOnly: ro, noLink, onClose, onCommit, toast, me, onGoTo, onLinkItems }: {
+  /** v0.24 the one filter (What, People, Headings): the drawing's own, for every tab here and the Excel */
+  filter: ShowFilter;
+  filterCtl: FilterCtl;
   /** v0.17.1 the Blockwork / Structure tabs: the take-offs of a row linked to a BOQ item with that quantity */
   onLinkItems?: (ids: string[], ms: Measure) => void;
+  /** why these take-offs / door marks can't be linked by this person ('' = they can) */
+  noLink: (ids: string[]) => string;
   /** v0.16.2 for the export's title and file name */
   projectName?: string;
   model: QtoModel;
   projectId: string;
   readOnly: boolean;
   onClose: () => void;
-  onCommit: (ops: Op[], label: string) => void;
+  onCommit: (ops: Op[], label: string) => boolean;
   toast: Toast;
   me: { username: string; name: string };
   /** a room / take-off: shown in the take-off list (the summary closes) */
@@ -50,17 +62,20 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
   useQtoFmt();
   const key = 'qto.finview.' + projectId;
   const [view, setView0] = useState<View>(() => {
-    try { const v = JSON.parse(localStorage.getItem(key) || 'null'); if (v && Array.isArray(v.by)) return { by: v.by.filter((x: unknown) => typeof x === 'string'), flt: v.flt ?? {} }; } catch { /* */ }
+    try { const v = JSON.parse(localStorage.getItem(key) || 'null'); if (v && Array.isArray(v.by)) return { by: v.by.filter((x: unknown) => typeof x === 'string'), flt: { types: v.flt?.types, q: v.flt?.q } }; } catch { /* */ }
     return { by: [], flt: {} };
   });
   const setView = (v: View) => { setView0(v); try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* */ } };
   // v0.16.4 (Nabil, his Excel layout): the list (links to the BOQ) or by finish type - a column each, the same filters
   // v0.17.1 (Feedback 3) Finalize has a tab each for finishes, blockwork and structure
-  const [tab, setTab0] = useState<FinalizeTab>(() => { try { const t = localStorage.getItem(key + ':tab'); return t === 'block' || t === 'struct' || t === 'misc' ? t : 'fin'; } catch { return 'fin'; } });
+  const [tab, setTab0] = useState<FinalizeTab>(() => { try { const t = localStorage.getItem(key + ':tab'); return t === 'block' || t === 'doors' || t === 'struct' || t === 'misc' ? t : 'fin'; } catch { return 'fin'; } });
   const setTab = (t: FinalizeTab) => { setTab0(t); try { localStorage.setItem(key + ':tab', t); } catch { /* */ } };
   const nMisc = useMemo(() => [...model.fin.partById.values()].filter((x) => x.ak === 'misc').length, [model]);
   const nStruct = useMemo(() => model.items.filter((it) => it.kind === 'beam' || !!it.sk).length, [model]);
   const nBlock = useMemo(() => model.items.filter((it) => it.kind === 'wall' && !it.sk).length, [model]);
+  const nDoors = useMemo(() => model.doors.filter((d) => model.doorCount.get(d.id)).length, [model]);
+  /** the doors, or the subframe, of these schedule rows being linked */
+  const [linkDoors, setLinkDoors] = useState<{ ids: string[]; ms: DoorMeasure } | null>(null);
   const [lay, setLay0] = useState<'list' | 'type'>(() => { try { return localStorage.getItem(key + ':lay') === 'type' ? 'type' : 'list'; } catch { return 'list'; } });
   const setLay = (l: 'list' | 'type') => { setLay0(l); try { localStorage.setItem(key + ':lay', l); } catch { /* */ } };
   /** a code clicked in the by-type columns: that row of the list, brought into view */
@@ -71,43 +86,62 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
     if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400); }
     setJump(null);
   }, [lay, jump]);
-  const { by, flt } = view;
+  const { by } = view;
+  /** this view's own filter with the headings of the one filter: what a saved breakdown keeps and a link covers
+   *  (People, What and "Show only this" are on screen only: a link never takes them) */
+  const flt: FinFilter = { types: view.flt.types, q: view.flt.q, heads: filter.heads.length ? filter.heads : undefined };
+  const on = isOn(filter);
+  /** what is shown of every part */
+  const shown = useMemo(() => finView(model, filter), [model, filter]);
   const keys = groupKeys(model);
   // (a level this project no longer has - its headings went - is left out)
   const byOk = by.filter((k) => keys.some((x) => x.k === k));
-  const s = useMemo(() => summarize(model, byOk, flt), [model, JSON.stringify(byOk), JSON.stringify(flt)]);
-  const cols = useMemo(() => (lay === 'type' ? summarizeByType(model, flt) : []), [model, lay, JSON.stringify(flt)]);
+  const s = useMemo(() => ({ ...summarize(model, byOk, flt, shown.atoms), uncoded: shown.uncoded, noCode: shown.uncoded.length }), [model, shown, JSON.stringify(byOk), JSON.stringify(flt)]);
+  const cols = useMemo(() => (lay === 'type' ? summarizeByType(model, flt, shown.atoms) : []), [model, shown, lay, JSON.stringify(flt)]);
+  // (the same rows with nothing filtered: "66.00 of 133.92 m²" where less is shown)
+  const own = JSON.stringify([view.flt.types, view.flt.q]);
+  const whole = useMemo(() => {
+    const out = new Map<string, number>();
+    if (!on) return out;
+    const all: FinFilter = { types: view.flt.types, q: view.flt.q };
+    const walk = (rows: FinRow[]) => { for (const r of rows) { out.set(r.id, r.qty); walk(r.children); } };
+    walk(summarize(model, byOk, all).rows);
+    for (const c of summarizeByType(model, all)) {
+      for (const t of c.totals) out.set('t|' + c.type + '|' + t.unit, t.qty);
+      for (const r of c.rows) out.set('t|' + c.type + '|' + r.key + '|' + r.unit, r.qty);
+    }
+    return out;
+  }, [model, on, JSON.stringify(byOk), own]);
+  const less = (id: string, qty: number) => { const all = whole.get(id); return all !== undefined && all - qty > EPS ? all : null; };
   /** v0.16.4 links made on a waterproofing code before it was split into horizontal / vertical */
   const splitLinks = model.fin.links.filter((l) => l.split);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [atomsOpen, setAtomsOpen] = useState<Set<string>>(new Set());
-  const lines = summaryLines(s, closed, atomsOpen, model.fin.atomById);
+  const lines = summaryLines(s, closed, atomsOpen, shown.atomById);
   const [linking, setLinking] = useState<FinRow | null>(null);
+  const [about, setAbout] = useState(false);
+  const [typesOpen, setTypesOpen] = useState(false);
+  const typesBtn = useRef<HTMLButtonElement>(null);
+  const aboutBtn = useRef<HTMLButtonElement>(null);
   /** v0.17.1 a code of one finish type linked from the By finish type columns (a portion link on code + type) */
-  const [linkType, setLinkType] = useState<{ pred: FinPred; label: string; qty: number; unit: string } | null>(null);
+  const [linkType, setLinkType] = useState<{ pred: FinPred; label: string; qty: number; shown: number; unit: string } | null>(null);
   const [noCodeOpen, setNoCodeOpen] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
   const [saveAs, setSaveAs] = useState<string | null>(null);
   const [addLvl, setAddLvl] = useState(false);
   const addRef = useRef<HTMLDivElement>(null);
   useDismiss(addLvl, () => setAddLvl(false), addRef);
-  const esc = useEscClose(onClose, !!linking || !!linkType);
+  const esc = useEscClose(onClose, !!linking || !!linkType || !!linkDoors);
   const drag = useRef<number | null>(null);
   const cur = sameBreakdown(model.fin.breakdowns, byOk, flt);
   const exportXlsx = async () => {
     const proj = projectName || 'Take-off';
-    const name = (proj + ' - finishes summary' + (cur ? ' - ' + cur.name : '')).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() + '.xlsx';
+    const name = excelName(proj + ' - finishes summary' + (cur ? ' - ' + cur.name : ''), shownWords(filterCtl.words, flt.q));
     const p = await gt().saveFile({ title: 'Export the Finishes Summary', name, filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }] });
     if (!p) return;
-    try {
-      await gt().files.writeBytes(p, writeXlsx(finishesSheets(model, byOk, flt, { project: proj, breakdown: cur?.name ?? null, byType: lay === 'type' })));
-    } catch (e) {
-      // (most often: that file is open in Excel)
-      toast(<span>Could not save it: {String((e as Error)?.message ?? e)}. Is the file open in Excel? Close it, or save under another name.</span>);
-      return;
-    }
-    toast(<span>Exported the Finishes Summary{cur ? <> (“{cur.name}”)</> : ''}.</span>);
-    gt().openPath(p);
+    const written = await writeExport(toast, p, () => writeXlsx(finishesSheets(model, byOk, flt, { project: proj, breakdown: cur?.name ?? null, byType: lay === 'type', words: filterCtl.words, view: shown })),
+      { text: <span>Exported the Finishes Summary{cur ? <> (“{cur.name}”)</> : ''}.</span> });
+    if (written) gt().openPath(p);
   };
   const types = flt.types ?? [];
   // (v0.16.4 "None": a type no finish has - nothing shown until some are picked; no types = all)
@@ -122,7 +156,8 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
     setView({ by, flt: { ...flt, types: next.length ? next : undefined } });
   };
   const allTypes = (on: boolean) => setView({ by, flt: { ...flt, types: on ? undefined : [NO_TYPE] } });
-  const heads = flt.heads ?? [];
+  const picked = FILTER_TYPES.filter((t) => types.includes(t.t));
+  const typeWords = !types.length ? 'all' : none ? 'none' : picked.length <= 2 ? picked.map((t) => t.label).join(', ') : picked.length + ' picked';
   const unlink = (id: string, what: string) => onCommit(id.startsWith('fl:') ? removePortionLinkOps(id) : [[id, 'del', true]], 'Unlinked ' + what);
   const toggleRow = (r: FinRow) => {
     if (r.children.length) { const n = new Set(closed); n.has(r.id) ? n.delete(r.id) : n.add(r.id); setClosed(n); }
@@ -146,30 +181,54 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
     );
   };
   const goto = (id: string) => { onGoTo(id); onClose(); };
+  // a link is made on a part of the summary, not on what the screen shows of it: its quantity is worked out with nothing
+  // filtered but the headings and types it keeps
+  const find = (rows: FinRow[], id: string): FinRow | null => { for (const r of rows) { if (r.id === id) return r; const c = find(r.children, id); if (c) return c; } return null; };
+  const covered = linking && (on ? find(summarize(model, byOk, flt).rows, linking.id) ?? linking : linking);
+  const linkByType = (type: FinishType, r: { code: string; key: string; unit: string; qty: number; linked: number }) => {
+    const all = (on ? summarizeByType(model, flt).find((c) => c.type === type)?.rows.find((x) => x.key === r.key && x.unit === r.unit) : null) ?? r;
+    setLinkType({ pred: rowPredicate({ code: r.code, unit: r.unit, g: [['type', type]] } as unknown as FinRow, flt), label: `${r.code} › ${FILTER_TYPES.find((t) => t.t === type)?.label ?? type}`, qty: all.qty - all.linked, shown: r.qty - r.linked, unit: r.unit });
+  };
+  const linkMisc = (r: ReturnType<typeof miscSummary>['rows'][number], q: string) => {
+    const f: FinFilter = { heads: flt.heads, q };
+    const all = (on ? miscSummary(model, f).rows.find((x) => x.key === r.key && x.item === r.item && x.mfin === r.mfin && x.unit === r.unit) : null) ?? r;
+    setLinkType({ pred: rowPredicate({ code: r.code, unit: r.unit, g: [['type', 'Miscellaneous'], ['item', r.item], ['mfin', r.mfin]] } as unknown as FinRow, f), label: `${r.code} › ${r.descs[0] ?? ''}${r.fins[0] ? ' (' + r.fins[0] + ')' : ''}`, qty: all.qty - all.linked, shown: r.qty - r.linked, unit: r.unit });
+  };
 
   return (
     <>
       <div className="scrim" onKeyDown={esc.onKeyDown} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         <div ref={esc.box} tabIndex={-1} className="modal finsum" data-finsum>
-          <div className="imp-head">
-            <div>
+          <div className="imp-head fin-head">
+            <div className="fin-top">
               <h2>Finalize</h2>
               <div className="seg fin-tabs" data-fintabs>
                 <button className={tab === 'fin' ? 'on' : ''} data-fintab="fin" onClick={() => setTab('fin')}>Finishes</button>
                 <button className={tab === 'block' ? 'on' : ''} data-fintab="block" onClick={() => setTab('block')}>Blockwork{nBlock ? <small> {nBlock}</small> : null}</button>
+                <button className={tab === 'doors' ? 'on' : ''} data-fintab="doors" onClick={() => setTab('doors')}>Doors{nDoors ? <small> {nDoors}</small> : null}</button>
                 <button className={tab === 'struct' ? 'on' : ''} data-fintab="struct" onClick={() => setTab('struct')}>Structure{nStruct ? <small> {nStruct}</small> : null}</button>
                 <button className={tab === 'misc' ? 'on' : ''} data-fintab="misc" onClick={() => setTab('misc')} title="The rooms’ miscellaneous items: kitchen cabinets, wardrobes, vanities, mirrors…">Miscellaneous{nMisc ? <small> {nMisc}</small> : null}</button>
               </div>
-              <p className="sub">{tab === 'fin'
-                ? 'Totals by finish code from every room and every take-off with a code — always up to date. Break a code down by the levels below, then link each part to its BOQ item.'
-                : tab === 'misc' ? 'The rooms’ miscellaneous items by code — always up to date. The link button links a code to its BOQ item.'
-                : tab === 'block'
-                  ? 'Blockwork walls by thickness: area, length, volume and lintels — always up to date. The link button next to a figure links those take-offs to its BOQ item.'
-                  : 'Structural elements: concrete, formwork and steel — always up to date. The link button next to a figure links those take-offs to its BOQ item (concrete, formwork and steel each to their own).'}</p>
+              <span className="grow" />
+              <WhatButton ctl={filterCtl} model={model} />
+              <PeopleButton ctl={filterCtl} />
+              <HeadsFilter model={model} heads={filter.heads} onChange={(h) => filterCtl.set({ heads: h })} />
+              <button ref={aboutBtn} className="btn sm ghost fin-help" data-finhelp aria-expanded={about} title="What this tab shows" onClick={() => setAbout((x) => !x)}>?</button>
+              <Popover anchor={aboutBtn} open={about} onClose={() => setAbout(false)} width={360} align="end" className="fin-about">
+                <p data-finabout>{tab === 'fin'
+                  ? 'Totals by finish code from every room and every take-off with a code — always up to date. Break a code down by the levels below, then link each part to its BOQ item.'
+                  : tab === 'misc' ? 'The rooms’ miscellaneous items by code — always up to date. The link button links a code to its BOQ item.'
+                  : tab === 'doors' ? 'The doors counted, by the marks of the door schedule, and their subframe: two sides and the top of the opening, for every door that is not metal (or as set in the door schedule). The link button next to a figure links it to its BOQ item.'
+                  : tab === 'block'
+                    ? 'Blockwork walls by thickness: area, length, volume and lintels — always up to date. The link button next to a figure links those take-offs to its BOQ item.'
+                    : 'Structural elements: concrete, formwork and steel — always up to date. The link button next to a figure links those take-offs to its BOQ item (concrete, formwork and steel each to their own).'}</p>
+              </Popover>
             </div>
           </div>
-          {tab === 'misc' && <MiscSummary model={model} readOnly={ro} onLink={(r, f) => setLinkType({ pred: rowPredicate({ code: r.code, unit: r.unit, g: [['type', 'Miscellaneous'], ['item', r.item], ['mfin', r.mfin]] } as unknown as FinRow, f), label: `${r.code} › ${r.descs[0] ?? ''}${r.fins[0] ? ' (' + r.fins[0] + ')' : ''}`, qty: r.qty - r.linked, unit: r.unit })} />}
-          {(tab === 'block' || tab === 'struct') && <ElementSummary key={tab} model={model} mode={tab} projectId={projectId} projectName={projectName} readOnly={ro} onLink={(ids, ms) => onLinkItems?.(ids, ms)} onGoTo={goto} toast={toast} />}
+          <FilterSign ctl={filterCtl} model={model} where="finalize" />
+          {tab === 'misc' && <MiscSummary model={model} filter={filter} atoms={shown.atoms} uncoded={shown.uncoded} readOnly={ro} onLink={linkMisc} />}
+          {tab === 'doors' && <DoorsSummary model={model} filter={filter} words={filterCtl.words} projectName={projectName} readOnly={ro} noLink={noLink} onLink={(ids, ms) => setLinkDoors({ ids, ms })} toast={toast} />}
+          {(tab === 'block' || tab === 'struct') && <ElementSummary key={tab} model={model} mode={tab} filter={filter} words={filterCtl.words} projectId={projectId} projectName={projectName} readOnly={ro} noLink={noLink} onLink={(ids, ms) => onLinkItems?.(ids, ms)} onGoTo={goto} toast={toast} />}
           {tab === 'fin' && <>
           <div className="fs-bar fs-laybar">
             <span className="lbl">View</span>
@@ -177,9 +236,8 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
               <button className={lay === 'list' ? 'on' : ''} data-lay="list" onClick={() => setLay('list')} title="Codes with their parts - link each to its BOQ item">List</button>
               <button className={lay === 'type' ? 'on' : ''} data-lay="type" onClick={() => setLay('type')} title="A column for each finish type - floors, walls, skirting, ceilings... - its codes and totals; a code used for two types is in both">By finish type</button>
             </span>
-          </div>
-          {lay === 'list' && <div className="fs-bar">
-            <span className="lbl">Group by</span>
+          {lay === 'list' && <>
+            <span className="lbl fs-grouplbl">Group by</span>
             <span className="chip fixed" title="Always the first level">Code + unit</span>
             {byOk.map((k, i) => (
               <span
@@ -207,8 +265,27 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
                 </div>
               )}
             </div>
+          </>}
+            <button ref={typesBtn} className={'chip fs-tybtn' + (types.length ? ' on' : '')} data-typesbtn title="Which finish types this breakdown counts. A link made here keeps them. (What, above, only changes what you see.)" onClick={() => setTypesOpen((x) => !x)}>Finish types: {typeWords} ▾</button>
+            <Popover anchor={typesBtn} open={typesOpen} onClose={() => setTypesOpen(false)} width={230} className="fltmenu">
+              <div className="fs-tymenu">
+                <span className="fs-allnone">
+                  <button className="linkbtn" data-typesall disabled={!types.length} onClick={() => allTypes(true)} title="Show every finish type">All</button>
+                  <button className="linkbtn" data-typesnone disabled={none} onClick={() => allTypes(false)} title="Show none - then pick the ones wanted">None</button>
+                </span>
+                <div className="msep" />
+                {FILTER_TYPES.map((t) => (
+                  <label key={t.t} className={'pm-row check tp' + (typeOn(t.t) ? ' on' : '')} data-type={t.t}>
+                    <input type="checkbox" checked={typeOn(t.t)} onChange={() => toggleType(t.t)} />
+                    <span className="lb">{t.label}</span>
+                  </label>
+                ))}
+              </div>
+            </Popover>
             <span className="grow" />
-            <select className="input sm fs-saved" data-saved value={cur?.id ?? ''} onChange={(e) => { const b = model.fin.breakdowns.find((x) => x.id === e.target.value); if (b) setView({ by: b.by, flt: b.flt }); }} title="Saved breakdowns: a grouping and filters, by name">
+            <input className="input sm fs-q" data-finq placeholder="Find a room or description" value={flt.q ?? ''} onChange={(e) => setView({ by, flt: { ...flt, q: e.target.value || undefined } })} onKeyDown={(e) => { if (e.key === 'Escape' && flt.q) { e.stopPropagation(); setView({ by, flt: { ...flt, q: undefined } }); } }} />
+          {lay === 'list' && <>
+            <select className="input sm fs-saved" data-saved value={cur?.id ?? ''} onChange={(e) => { const b = model.fin.breakdowns.find((x) => x.id === e.target.value); if (b) { setView({ by: b.by, flt: { types: b.flt.types, q: b.flt.q } }); filterCtl.set({ heads: b.flt.heads ?? [] }); } }} title="Saved breakdowns: a grouping and filters, by name">
               <option value="">{cur ? '' : model.fin.breakdowns.length ? 'Saved breakdowns…' : 'No saved breakdowns'}</option>
               {model.fin.breakdowns.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
@@ -221,24 +298,13 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
                   const name = saveAs.trim();
                   const same = model.fin.breakdowns.find((b) => b.name.trim().toLowerCase() === name.toLowerCase());
                   const r = saveBreakdownOps(model, { name, by: byOk, filter: flt }, same?.id);
-                  onCommit(r.ops, same ? 'Changed saved breakdown' : 'Saved breakdown');
-                  setSaveAs(null);
+                  if (onCommit(r.ops, same ? 'Changed saved breakdown' : 'Saved breakdown')) setSaveAs(null);
                 }}>Save</button>
                 <button className="btn sm ghost" onClick={() => setSaveAs(null)}>Cancel</button>
               </span>
             ))}
             {!ro && cur && <button className="btn sm ghost" data-delsaved title={`Delete the saved breakdown “${cur.name}” (links made are not changed)`} onClick={() => onCommit(removeBreakdownOps(cur.id), 'Deleted saved breakdown')}>Delete</button>}
-          </div>}
-          <div className="fs-bar">
-            <span className="lbl">Show</span>
-            <span className="fs-allnone">
-              <button className="linkbtn" data-typesall disabled={!types.length} onClick={() => allTypes(true)} title="Show every finish type">All</button>
-              <button className="linkbtn" data-typesnone disabled={none} onClick={() => allTypes(false)} title="Show none - then pick the ones wanted">None</button>
-            </span>
-            {FILTER_TYPES.map((t) => <button key={t.t} className={'chip sm' + (typeOn(t.t) ? ' on' : '')} data-type={t.t} onClick={() => toggleType(t.t)}>{t.label}</button>)}
-            <HeadsFilter model={model} heads={heads} onChange={(n) => setView({ by, flt: { ...flt, heads: n.length ? n : undefined } })} />
-            <span className="grow" />
-            <input className="input sm fs-q" data-finq placeholder="Find a room or description" value={flt.q ?? ''} onChange={(e) => setView({ by, flt: { ...flt, q: e.target.value || undefined } })} onKeyDown={(e) => { if (e.key === 'Escape' && flt.q) { e.stopPropagation(); setView({ by, flt: { ...flt, q: undefined } }); } }} />
+          </>}
           </div>
           {(s.warnings.length > 0 || s.noCode > 0 || splitLinks.length > 0) && (
             <div className="fs-notes">
@@ -268,7 +334,7 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
                 {cols.map((c) => (
                   <div key={c.type} className={'fs-tcol t-' + c.type.replace(/\s+/g, '-').toLowerCase()} data-tcol={c.type}>
                     <div className="fs-th"><span>{FILTER_TYPES.find((t) => t.t === c.type)?.label ?? c.type}</span><span>Qty</span></div>
-                    <div className="fs-ttot" data-ttot>{c.totals.map((t) => <span key={t.unit} className="num">{uq(t.qty, t.unit)} <small>{t.unit}</small></span>)}</div>
+                    <div className="fs-ttot" data-ttot>{c.totals.map((t) => { const all = less('t|' + c.type + '|' + t.unit, t.qty); return <span key={t.unit} className="num">{uq(t.qty, t.unit)} <small>{all !== null ? `of ${uq(all, t.unit)} ` : ''}{t.unit}</small></span>; })}</div>
                     {c.rows.map((r) => (
                       <div key={r.key + '|' + r.unit} className={'fs-trow' + (r.qty - r.linked > EPS ? ' open' : '')} data-tcode={r.code}>
                         <button
@@ -277,7 +343,7 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
                           onClick={() => { setLay('list'); setJump(r.key + '|' + r.unit); }}
                         >
                           <span className="c">{r.code}</span>
-                          <span className="q num">{uq(r.qty, r.unit)}{c.totals.length > 1 ? ' ' + r.unit : ''}</span>
+                          <span className="q num">{uq(r.qty, r.unit)}{less('t|' + c.type + '|' + r.key + '|' + r.unit, r.qty) !== null && <small className="fs-of" data-of> of {uq(whole.get('t|' + c.type + '|' + r.key + '|' + r.unit)!, r.unit)}</small>}{c.totals.length > 1 ? ' ' + r.unit : ''}</span>
                         </button>
                         {/* v0.17.1 the link button next to each code: this code of this finish type → its BOQ item */}
                         <LinkBtn
@@ -285,7 +351,7 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
                           state={r.linked <= EPS ? 'none' : r.qty - r.linked > EPS ? 'some' : 'all'}
                           disabled={ro || r.qty - r.linked <= EPS}
                           title={r.qty - r.linked <= EPS ? 'All of it is linked to the BOQ (the list shows where)' : `Link ${uq(r.qty - r.linked, r.unit)} ${r.unit} of ${r.code} (${FILTER_TYPES.find((t) => t.t === c.type)?.label ?? c.type}) to a BOQ item${r.linked > EPS ? ' — the rest is linked already' : ''}`}
-                          onClick={() => setLinkType({ pred: rowPredicate({ code: r.code, unit: r.unit, g: [['type', c.type]] } as unknown as FinRow, flt), label: `${r.code} › ${FILTER_TYPES.find((t) => t.t === c.type)?.label ?? c.type}`, qty: r.qty - r.linked, unit: r.unit })}
+                          onClick={() => linkByType(c.type, r)}
                         />
                       </div>
                     ))}
@@ -313,7 +379,7 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
                     return (
                       <tr key={ln.row.id + '/' + a.id} className="fs-atom" data-atom={a.id} onClick={() => goto(a.room || a.src[a.src.length - 1])} title="Show it in the take-off list">
                         <td style={{ paddingLeft: 14 + ln.depth * 18 }}><span className="fs-an">{tx.main}</span> <span className="faint">{tx.sub}</span>{a.flags.includes('over') && <span className="bad" title="Deductions larger than the finish: shown as 0"> ⚠</span>}</td>
-                        <td className="r num">{uq(a.qty, a.unit)} <small>{a.unit}</small></td>
+                        <td className="r num">{uq(a.qty, a.unit)} <small>{(model.fin.atomById.get(a.id)?.qty ?? a.qty) - a.qty > EPS && <span className="fs-of" data-of>of {uq(model.fin.atomById.get(a.id)!.qty, a.unit)} </span>}{a.unit}</small></td>
                         <td className="r num">{lk ? uq(a.qty, a.unit) : ''}</td>
                         <td className="r num">{lk ? '' : uq(a.qty, a.unit)}</td>
                         <td className="fs-boqt">{lt ? <span className="fs-lt"><TIcon k="link" size={11} /> {lt}</span> : <span className="faint">not linked</span>}{a.flags.includes('twoLinks') && <span className="bad" title="It falls under two links: counted in the older one"> ⚠ two links</span>}</td>
@@ -332,12 +398,12 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
                         {r.over && <span className="bad" title="A room in it has deductions larger than a finish (shown as 0)"> ⚠</span>}
                         <span className="faint fs-n">{r.atoms.length}</span>
                       </td>
-                      <td className="r num"><b>{uq(r.qty, r.unit)}</b> <small>{r.unit}</small></td>
+                      <td className="r num"><b>{uq(r.qty, r.unit)}</b> <small>{less(r.id, r.qty) !== null && <span className="fs-of" data-of>of {uq(less(r.id, r.qty)!, r.unit)} </span>}{r.unit}</small></td>
                       <td className="r num">{r.linked > EPS ? uq(r.linked, r.unit) : <span className="faint">—</span>}</td>
                       <td className={'r num' + (r.unlinked > EPS ? ' fs-un' : '')}>{r.unlinked > EPS ? uq(r.unlinked, r.unit) : <span className="okc">✓</span>}</td>
                       <td className="fs-boqt" onClick={(e) => e.stopPropagation()}>
                         {boqCell(r)}
-                        {can && <button className="btn sm fs-link" data-linkrow onClick={() => setLinking(r)}><TIcon k="link" size={12} /> Link to BOQ item…</button>}
+                        {can && <button className="btn sm fs-link" data-linkrow title={on ? 'The link takes the whole line, whatever is filtered' : undefined} onClick={() => setLinking(r)}><TIcon k="link" size={12} /> Link to BOQ item…</button>}
                       </td>
                     </tr>
                   );
@@ -375,14 +441,16 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
         </div>
       </div>
       {linkType && (
-        <BoqPicker model={model} pred={linkType.pred} label={linkType.label} qty={linkType.qty} unit={linkType.unit} projectId={projectId} me={me} onClose={() => setLinkType(null)} onCommit={onCommit} toast={toast} />
+        <BoqPicker model={model} pred={linkType.pred} label={linkType.label} qty={linkType.qty} shown={linkType.shown} unit={linkType.unit} projectId={projectId} me={me} onClose={() => setLinkType(null)} onCommit={onCommit} toast={toast} />
       )}
+      {linkDoors && <DoorLinkDialog model={model} ids={linkDoors.ids} measure={linkDoors.ms} readOnly={ro} onClose={() => setLinkDoors(null)} onCommit={onCommit} toast={toast} by={me} projectId={projectId} />}
       {linking && (
         <BoqPicker
           model={model}
           pred={rowPredicate(linking, flt)}
           label={rowPathLabel(s.rows, linking)}
-          qty={linking.unlinked}
+          qty={covered!.unlinked}
+          shown={linking.unlinked}
           unit={linking.unit}
           projectId={projectId}
           me={me}
@@ -397,16 +465,18 @@ export function FinishesSummary({ model, projectId, projectName, readOnly: ro, o
 
 /** pick the BOQ item a part of the summary goes to: the BOQ lines, additional items, temporary lines (as the
  *  take-off's link dialog). Refused when part of it is linked already: those links are listed to unlink. */
-function BoqPicker({ model, pred, label, qty, unit, projectId, me, onClose, onCommit, toast }: {
+function BoqPicker({ model, pred, label, qty, shown, unit, projectId, me, onClose, onCommit, toast }: {
   model: QtoModel;
   pred: FinPred;
   label: string;
   qty: number;
+  /** filtered: what the screen showed of it - said when the link takes more */
+  shown: number;
   unit: string;
   projectId: string;
   me: { username: string; name: string };
   onClose: () => void;
-  onCommit: (ops: Op[], label: string) => void;
+  onCommit: (ops: Op[], label: string) => boolean;
   toast: Toast;
 }) {
   const [q, setQ] = useState('');
@@ -430,7 +500,7 @@ function BoqPicker({ model, pred, label, qty, unit, projectId, me, onClose, onCo
     }
     // (what it covers now: the whole part, also what was linked elsewhere before and unlinked here)
     const now = linkCheck(model, pred).atoms.reduce((t, a) => t + a.qty, 0);
-    onCommit([...extra, ...r.ops], 'Linked finishes to BOQ');
+    if (!onCommit([...extra, ...r.ops], 'Linked finishes to BOQ')) return;
     // (the row's own unit says what it is - m, m2, nr, m3...: it was guessed as length or area, and a matching
     // unit was said to be wrong - 0.23.2, DeepSeek #33)
     const want = measureForUnit(unit) ?? (unit === 'm' ? 'len' : 'area');
@@ -439,7 +509,7 @@ function BoqPicker({ model, pred, label, qty, unit, projectId, me, onClose, onCo
     onClose();
   };
   return (
-    <Modal wide title={`Link “${label}” to the BOQ`} onClose={onClose} sub={<>{fq(qty, unit)} {unit} not linked yet. The link covers this part of the summary, not a fixed number: rooms added or changed under it follow.</>}>
+    <Modal wide title={`Link “${label}” to the BOQ`} onClose={onClose} sub={<>{fq(qty, unit)} {unit} not linked yet. The link covers this part of the summary, not a fixed number: rooms added or changed under it follow.{Math.abs(qty - shown) > EPS && <span data-linkwhole> The link takes all of it, not only the {fq(shown, unit)} {unit} shown under the filter.</span>}</>}>
       {refused ? (
         <div className="warnbox fs-refused" data-refused>
           <TIcon k="warn" />

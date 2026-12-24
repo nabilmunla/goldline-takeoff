@@ -16,15 +16,17 @@ Run anyway. Once installed, Goldline Takeoff tells you when a new version is out
 
 ### 1. Area, length, count
 
-The standard measures. Open a PDF drawing, set its scale and measure on it. Every change is saved in the
-project as you make it.
+The standard measures. Open a PDF drawing, type its scale (1:75) or measure a known dimension, and measure on it.
+An area can have a thickness (volume) and a height (perimeter × height, for the walls of a shaft). Every change is
+saved in the project as you make it.
 
 ![Measuring areas on a plan](assets/readme/takeoff.png)
 
 ### 2. Rooms and finishes
 
 Draw a room once and give it its finishes: floor, skirting, walls and ceiling. The quantities are kept per
-room. A typical room is measured once and counted as many times as it occurs.
+room. A typical room is measured once and counted as many times as it occurs. False ceilings, bulkheads and shadow
+gaps can be drawn on another sheet, such as the reflected ceiling plan, and still belong to the room.
 
 ![Rooms and finishes](assets/readme/rooms.png)
 
@@ -42,11 +44,11 @@ quantity and the measured quantity stand side by side.
 ![BOQ tab with linked items](assets/readme/boq.png)
 
 **Filled copy** puts the quantities back into the client's own file. Pick that file (.xlsx or .xlsm): the app
-writes it again as a new file, "&lt;name&gt; - Filled Copy", with two columns added after the last used one:
-**Measured Qty** and **Difference (QS - BOQ)**. The client's file is never changed. Items that are not in the
-BOQ go on an **Added lines** sheet.
+writes it again as a new file, "&lt;name&gt; - Filled Copy", with columns added after the last used one: a quantity
+for each person who measured, their total (an administrator can name that column), and the difference from the BOQ. The client's file is never changed.
+Items that are not in the BOQ go on an **Added lines** sheet.
 
-![A filled copy: the client's sheet with the two columns added](assets/readme/filled.png)
+![A filled copy: the client's sheet with the columns added](assets/readme/filled.png)
 
 ### 5. Live teamwork
 
@@ -65,6 +67,23 @@ the file on the server changes. It is never loaded whole into memory: only the p
 a bound set of 350 MB costs a few MB of memory. A sheet made of millions of separate little line pieces
 (4 million or more) has its line work simplified on that working copy, drawn the same, so it opens at all.
 
+### 8. Doors
+
+Import the door schedule from Excel, or type it. Count the doors on the drawings: the app gives the number, the
+openings to take off the walls, the lintels and the metres of subframe (none for metal doors, and it can be switched
+off for any door).
+
+### 9. Show only what you want to check
+
+Show only floors, false ceilings, bulkheads, shadow gaps, one take-off or one person's work. Rooms that lack what you
+picked are hatched. The lists, the BOQ tab and the Finalize tables follow the same choice, and say so.
+
+### 10. Search and copy from drawings
+
+Find a word, such as a door mark, on all sheets of the take-off. Box a part of a sheet and copy it as a picture, or a
+table on it as an Excel table. The search and the table read the text in the PDF: a scanned
+drawing has none.
+
 ## Teams and the shared folder
 
 A shared folder (a Windows file share that everyone can reach) holds the accounts, projects and backups.
@@ -78,7 +97,8 @@ There are two roles:
 - **Quantity surveyor**
 
 Whoever starts a take-off imports its first BOQ. Later BOQ updates (a new issue of the BOQ, more bills)
-are made by an administrator. They reach everyone's copy automatically, live.
+are made by an administrator, who can also replace the BOQ, delete it and put it back. They reach everyone's copy
+automatically, live. Administrators can rename a project, delete it and restore it.
 
 Several take-offs can share one BOQ. A **combined filled copy** adds all of them up into the client's BOQ file.
 

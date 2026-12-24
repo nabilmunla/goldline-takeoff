@@ -2,15 +2,15 @@
 // not affected; not visible to other users unless allowed") - images on a sheet: the menu that adds one, lists those
 // here (put it somewhere else / another size, share it, remove it) and the viewer's images on other sheets (copy or
 // move one here). Where it goes is drawn as a rectangle on the sheet (TakeoffView).
-import { useMemo, useRef } from 'react';
+import type { RefObject } from 'react';
 import type { QtoModel, SheetImage } from '../../engine/qto/model';
 import { sheetLabel } from './Panels';
-import { useDismiss } from './ListBits';
+import { Popover } from './Popover';
 import { TIcon } from './ticons';
 
 export type ImagePlace = { k: 'new' | 'again' | 'copy' | 'move'; id?: string; file: string; name: string; ar: number };
 
-export function ImagesMenu({ model, cur, me, readOnly, onAdd, onPlace, onShare, onRemove, onHover, onClose }: {
+export function ImagesMenu({ model, cur, me, readOnly, onAdd, onPlace, onShare, onRemove, onHover, anchor, onClose }: {
   model: QtoModel;
   cur: { dwg: string; pg: number };
   me: string;
@@ -20,16 +20,13 @@ export function ImagesMenu({ model, cur, me, readOnly, onAdd, onPlace, onShare, 
   onShare: (im: SheetImage, on: boolean) => void;
   onRemove: (im: SheetImage) => void;
   onHover: (id: string | null) => void;
+  anchor: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
-  const box = useRef<HTMLDivElement>(null);
-  // (its own button keeps it: the press closed it and the click opened it again - 0.23.2, DeepSeek #44)
-  const button = useMemo(() => ({ get current() { return (box.current?.ownerDocument.querySelector('[data-images]') ?? null) as HTMLElement | null; } }), []);
-  useDismiss(true, onClose, box, button);
   const here = model.images.filter((x) => x.dwg === cur.dwg && x.pg === cur.pg);
   const mineElsewhere = model.images.filter((x) => x.by === me && !(x.dwg === cur.dwg && x.pg === cur.pg));
   return (
-    <div className="tplmenu img-menu" ref={box} data-imgmenu>
+    <Popover anchor={anchor} open onClose={onClose} align="end" width={380} className="menu24 img-menu"><div data-imgmenu>
       <div className="mh">Images on this sheet</div>
       {here.map((x) => (
         <div key={x.id} className="img-row" data-imgrow={x.name} onMouseEnter={() => onHover(x.id)} onMouseLeave={() => onHover(null)}>
@@ -60,6 +57,6 @@ export function ImagesMenu({ model, cur, me, readOnly, onAdd, onPlace, onShare, 
         </>
       )}
       <div className="faint ovr-foot">A picture over the sheet: the PDF is never changed. Only you see yours until you share it.</div>
-    </div>
+    </div></Popover>
   );
 }

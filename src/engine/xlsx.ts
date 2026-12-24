@@ -192,7 +192,8 @@ export function shiftFormula(f: string, dr: number, dc: number): string {
 export interface ReadOptions {
   /** keep each cell's formula in XCell.f (default false: formula text is not even looked at) */
   formulas?: boolean;
-  /** (review M5 R13) refuse a workbook that unpacks to more than this (bytes, as its zip says): in all, and per part */
+  /** (review M5 R13) refuse a workbook that unpacks to more than this (bytes, as its zip says): in all, and per part.
+   *  Without it: UNPACKED_LIMIT (0.24.0, C3-4: no caller asked, so nothing was ever refused) */
   maxUnpacked?: { total: number; entry: number };
 }
 
@@ -258,7 +259,9 @@ function parseSheet(name: string, state: XSheet['state'], xml: string, shared: s
         v = is !== undefined ? textOf(is) : null;
       } else {
         const raw = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(inner)?.[1];
-        if (raw !== undefined) {
+        // an empty <v></v> (a formula written without its result, as openpyxl does) is no value, not 0 -
+        // only a text formula can give empty text (0.24.0, S4-3)
+        if (raw !== undefined && (t === 'str' || raw.trim() !== '')) {
           if (t === 's') v = shared[Number(raw)] ?? '';
           else if (t === 'str' || t === 'e') v = decodeXml(raw);
           else if (t === 'b') v = raw === '1';
@@ -384,26 +387,27 @@ function resolvePath(base: string, target: string): string {
   return parts.join('/');
 }
 
+/** no BOQ or schedule is near this; a part over ~512 MB could not be read as text at all */
+export const UNPACKED_LIMIT = { total: 1024 * 1048576, entry: 500 * 1048576 };
+
 export function readXlsx(bytes: Uint8Array, opts?: ReadOptions): XWorkbook {
   const withF = opts?.formulas === true;
   let files: Record<string, Uint8Array>;
-  const cap = opts?.maxUnpacked;
+  const cap = opts?.maxUnpacked ?? UNPACKED_LIMIT;
   let total = 0, over = '';
   try {
     files = unzipSync(bytes, {
       filter: (f) => {
         if (!(f.name.endsWith('.xml') || f.name.endsWith('.rels'))) return false;
-        if (cap) {
-          total += f.originalSize;
-          if (f.originalSize > cap.entry || total > cap.total) { over ||= f.name; return false; }
-        }
+        total += f.originalSize;
+        if (f.originalSize > cap.entry || total > cap.total) { over ||= f.name; return false; }
         return !over;
       },
     });
   } catch {
     throw new Error('This is not an .xlsx file (or it is damaged). Old .xls files must be saved as .xlsx first.');
   }
-  if (over && cap) throw new TooBigUnpacked(`This workbook unpacks to more than ${Math.round((total > cap.total ? cap.total : cap.entry) / 1048576)} MB of sheets (${over.split('/').pop()}). A Prelims workbook is a few MB inside too: it is not opened here. Save a copy without the oversized sheet, or check the file.`);
+  if (over) throw new TooBigUnpacked(`This workbook unpacks to more than ${Math.round((total > cap.total ? cap.total : cap.entry) / 1048576)} MB (${over.split('/').pop()}): too much to open. Save a copy without the oversized sheet, or check the file.`);
   const text = (p: string) => (files[p] ? unprefix(strFromU8(files[p])) : null);
   const wbXml = text('xl/workbook.xml');
   if (!wbXml) throw new Error('This file has no workbook inside. Is it really an Excel workbook?');

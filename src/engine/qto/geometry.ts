@@ -365,13 +365,32 @@ export function whereIn(p: Pt, poly: Pt[], tol = 0.02): 'in' | 'on' | 'out' {
 }
 /** test points of an outline: its corners and the middles of its sides */
 const probes = (p: Pt[]): Pt[] => [...p, ...edges(p, true).map(([a, b]) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Pt)];
+/**
+ * Points strictly inside an outline: the middles of what some level lines cut out of it. For two
+ * outlines whose corners and sides all lie on each other (the same outline twice) - a centroid will
+ * not do: the one of a U or a C lies outside it.
+ */
+function insidePoints(p: Pt[]): Pt[] {
+  let ys = [...new Set(p.map((v) => v[1]))].sort((a, b) => a - b);
+  // a traced curve has a level per corner: a few evenly spaced ones then
+  if (ys.length > 33) { const y0 = ys[0], h = ys[ys.length - 1] - y0; ys = Array.from({ length: 33 }, (_, i) => y0 + (h * i) / 32); }
+  const out: Pt[] = [];
+  for (let i = 1; i < ys.length; i++) {
+    const y = (ys[i - 1] + ys[i]) / 2;
+    const xs: number[] = [];
+    for (const [a, b] of edges(p, true)) if (a[1] > y !== b[1] > y) xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) if (xs[k + 1] - xs[k] > 0.04) out.push([(xs[k] + xs[k + 1]) / 2, y]);
+  }
+  return out;
+}
 /** inner lies wholly inside outer (touching its sides is fine: a shaft against a wall) */
 export function polyInside(inner: Pt[], outer: Pt[]): boolean {
   if (inner.length < 3 || outer.length < 3) return false;
   if (probes(inner).some((p) => whereIn(p, outer) === 'out')) return false;
   if (inner.length * outer.length <= 4e6 && anyCross(inner, outer)) return false;
-  // all on the sides (the same outline twice): its middle must be inside
-  if (inner.every((p) => whereIn(p, outer) === 'on')) return whereIn(centroid(inner), outer) !== 'out';
+  // all on the sides (the same outline twice, or a notch of the outer one): its inside must be inside
+  if (inner.every((p) => whereIn(p, outer) === 'on')) return insidePoints(inner).every((p) => whereIn(p, outer) !== 'out');
   return true;
 }
 /** two outlines share some area (side by side, touching, is not overlapping; the same outline twice is) */
@@ -380,5 +399,7 @@ export function polysOverlap(a: Pt[], b: Pt[]): boolean {
   if (a.length * b.length <= 4e6 && anyCross(a, b)) return true;
   if (probes(a).some((p) => whereIn(p, b) === 'in') || probes(b).some((p) => whereIn(p, a) === 'in')) return true;
   // every corner and middle on the other's sides: the same outline (or one inside the other edge to edge)
-  return whereIn(centroid(a), b) === 'in' || whereIn(centroid(b), a) === 'in';
+  const p = bbox(a), q = bbox(b);
+  if (p.x1 <= q.x0 || q.x1 <= p.x0 || p.y1 <= q.y0 || q.y1 <= p.y0) return false; // apart: the usual case, no more work
+  return insidePoints(a).some((v) => whereIn(v, b) === 'in') || insidePoints(b).some((v) => whereIn(v, a) === 'in');
 }

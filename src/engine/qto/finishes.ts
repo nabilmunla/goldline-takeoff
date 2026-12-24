@@ -38,6 +38,29 @@ export interface FinFilter {
   q?: string;
 }
 
+/** 0.24.0 ceilings of one room with one name ("False ceiling" on two sheets) are told apart by a number, the oldest
+ *  first: a new one never renumbers those there. Only shown: the names stay as they are stored. `twin`: another of
+ *  them has the same code too - the rows of a file, told apart by their codes otherwise, need the number. */
+export interface PartNo { n: number; twin: boolean }
+function ceilingNumbers(fin: Pick<FinModel, 'partsByRoom'>, born: (id: string) => string): Map<string, PartNo> {
+  const out = new Map<string, PartNo>();
+  for (const parts of fin.partsByRoom.values()) {
+    const by = new Map<string, RoomPart[]>();
+    for (const p of parts) if (p.rk === 'add' && p.cat === 'ceiling' && !p.ak) { const k = p.it.name.trim().toLowerCase(); (by.get(k) ?? by.set(k, []).get(k)!).push(p); }
+    for (const l of by.values()) {
+      if (l.length < 2) continue;
+      l.sort((a, b) => (born(a.id) < born(b.id) ? -1 : born(a.id) > born(b.id) ? 1 : a.id < b.id ? -1 : 1));
+      l.forEach((p, i) => out.set(p.id, { n: i + 1, twin: l.some((q) => q !== p && codeKey(q.code) === codeKey(p.code)) }));
+    }
+  }
+  return out;
+}
+/** a name with its number: "False ceiling (2)" */
+export const numbered = (name: string, no: PartNo | undefined) => (no ? `${name} (${no.n})` : name);
+export const partName = (p: Pick<RoomPart, 'it' | 'no'>) => numbered(p.it.name, p.no);
+/** an atom's name in a file */
+export const fileLabel = (a: FinAtom) => numbered(a.label, a.no?.twin ? a.no : undefined);
+
 export interface FinAtom {
   id: string;
   /** canonical spelling of the code ('' = none: not in the summary, see `uncoded`), and its key (case ignored) */
@@ -62,6 +85,8 @@ export interface FinAtom {
   flags: string[];
   /** v0.18 a miscellaneous item's finish (a note) */
   fin?: string;
+  /** 0.24.0 one of several ceilings of its room with this name (see ceilingNumbers) */
+  no?: PartNo;
   /** v0.16.4 a waterproofing code split into horizontal / vertical: the bare code's key (a link made on it before) */
   base?: string;
   /** lk: links of its take-off (it then counts as linked already) */
@@ -224,6 +249,7 @@ export function buildFinishes(m: QtoModel, store: Store, raw: [string, Map<strin
     }
   }
   for (const p of [...fin.partById.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) (fin.partsByRoom.get(p.room) ?? fin.partsByRoom.set(p.room, []).get(p.room)!).push(p);
+  for (const [id, no] of ceilingNumbers(fin, (id) => store.cell(id, 'kind')?.s ?? '')) fin.partById.get(id)!.no = no;
   for (const r of fin.rooms) fin.qty.set(r.id, roomQty({ m, room: r, parts: fin.partsByRoom.get(r.id) ?? [] }));
 
   // ---- the code list (every code anywhere; private take-offs left out - every PC keeps the same spelling)
@@ -264,7 +290,7 @@ export function buildFinishes(m: QtoModel, store: Store, raw: [string, Map<strin
     if (wm) at.base = codeKey(wm[1]);
     if (!code) {
       const what = a.role === 'add' ? ` (additional ${CAT_LOWER[a.type] ?? 'finish'})` : a.role === 'link' ? ' (linked take-off)' : '';
-      at.reason = `${a.label}${what} has no code`;
+      at.reason = `${fileLabel(at)}${what} has no code`;
       fin.uncoded.push(at);
     } else atoms.push(at);
     return at;
@@ -276,7 +302,7 @@ export function buildFinishes(m: QtoModel, store: Store, raw: [string, Map<strin
     const heads = headsOf(m, r.par);
     for (const f of q.finishes) {
       const role = f.role;
-      const x = add({ id: r.id + '/' + f.key, code: f.code, unit: f.unit, qty: f.qty, type: f.type, role, label: f.name, room: r.id, roomName: r.name, desc: r.desc, head: r.par, heads, src: f.src, flags: f.over ? ['over'] : [], fin: f.fin });
+      const x = add({ id: r.id + '/' + f.key, code: f.code, unit: f.unit, qty: f.qty, type: f.type, role, label: f.name, room: r.id, roomName: r.name, desc: r.desc, head: r.par, heads, src: f.src, flags: f.over ? ['over'] : [], fin: f.fin, no: fin.partById.get(f.key)?.no });
       // a linked take-off that is linked to the BOQ itself: counts as linked already
       const d = role === 'link' ? directOf(f.key) : [];
       if (d.length) { x.direct = d; x.flags.push('direct'); }
@@ -473,12 +499,12 @@ export interface TypeCol { type: FinishType; rows: TypeRow[]; totals: { unit: st
 /**
  * v0.16.4 the Finishes Summary by finish type: a column each - Floor, Wall, Skirting, Ceiling ... - with its codes and
  * their totals, and the column's total on top (per unit). A code used for two types is in both, each with its own
- * quantity (never added together); the filters (Show, headings, search) as in the list.
+ * quantity (never added together); the filters (Show, headings, search) as in the list. `shown`: as in summarize.
  */
-export function summarizeByType(m: QtoModel, filter?: FinFilter): TypeCol[] {
+export function summarizeByType(m: QtoModel, filter?: FinFilter, shown: FinAtom[] = m.fin.atoms): TypeCol[] {
   const flt = cleanFilter(filter);
   const cols = new Map<FinishType, Map<string, TypeRow>>();
-  for (const a of m.fin.atoms) {
+  for (const a of shown) {
     if (!filterOk(a, flt)) continue;
     const t = a.type as FinishType;
     let c = cols.get(t);
@@ -498,10 +524,12 @@ export function summarizeByType(m: QtoModel, filter?: FinFilter): TypeCol[] {
   });
 }
 
-export function summarize(m: QtoModel, by: GroupKey[] = [], filter?: FinFilter): FinSummary {
+// (v0.24 `shown`: the atoms on the screen with their shown quantity, showfilter.ts shownAtoms - rows and totals are made
+//  of these; what a link covers is still worked out on the model's own)
+export function summarize(m: QtoModel, by: GroupKey[] = [], filter?: FinFilter, shown: FinAtom[] = m.fin.atoms): FinSummary {
   const fin = m.fin;
   const flt = cleanFilter(filter);
-  const atoms = fin.atoms.filter((a) => filterOk(a, flt));
+  const atoms = shown.filter((a) => filterOk(a, flt));
   const headOrder = new Map(m.headings.map((h, i) => [h.id, i]));
   // the spelling shown for a room name / description: the first atom's (id order) with that value
   const spelled = new Map<string, string>();
@@ -627,12 +655,13 @@ export { CAT_TYPE };
 // ---------------------------------------------------------------- v0.18 miscellaneous items (Finalize › Miscellaneous)
 export interface MiscRow { code: string; key: string; unit: string; qty: number; linked: number; descs: string[]; fins: string[]; rooms: number; atoms: string[]; item: string; mfin: string }
 /** the rooms' miscellaneous items by code and unit (Feedback 3, F): their descriptions and finishes, how many
- *  rooms, the total, what is linked; `uncoded` = items with no code (not in the totals). Filtered by headings / text. */
-export function miscSummary(m: QtoModel, filter?: FinFilter): { rows: MiscRow[]; uncoded: number } {
+ *  rooms, the total, what is linked; `uncoded` = items with no code (not in the totals). Filtered by headings / text.
+ *  `shown`: as in summarize. */
+export function miscSummary(m: QtoModel, filter?: FinFilter, shown: FinAtom[] = m.fin.atoms): { rows: MiscRow[]; uncoded: number } {
   // (v0.18.1 Feedback 3, F: grouped by Code, Description, Finish and Unit - each row linked on all four)
   const flt: FinFilter = { heads: filter?.heads?.length ? filter.heads : undefined, q: filter?.q };
   const by = new Map<string, MiscRow & { rs: Set<string> }>();
-  for (const a of m.fin.atoms) {
+  for (const a of shown) {
     if (a.type !== 'Miscellaneous' || !filterOk(a, flt)) continue;
     const k = a.key + '|' + groupVal(a, 'item') + '|' + groupVal(a, 'mfin') + '|' + a.unit;
     let r = by.get(k);

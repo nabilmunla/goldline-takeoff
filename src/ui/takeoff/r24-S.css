@@ -1,0 +1,21 @@
+/* 0.24.0 lane S: the bar under the drawing, and hint text on dark.
+   Each rule one class stronger than the one of styles.css it takes the place of: which file comes first in the build is not certain */
+/* (one step stronger than #6f8a87: 4.5 : 1 and more on every dark surface) */
+html:root[data-theme='dark'] { --text-3: #8ea6a2; }
+/* the hint is never cut and never hidden: the bar takes a second line instead; a long message wraps */
+.sheetcanvas .qto-bar { overflow: visible; }
+.sheetcanvas .qto-bar .msg { flex: 0 1 auto; min-width: 0; overflow: visible; text-overflow: clip; white-space: normal; }
+.sheetcanvas .qto-bar .msg.dim { flex: none; white-space: nowrap; }
+.sheetcanvas .qto-bar .segmode button { white-space: nowrap; }
+@container (max-width: 900px) { .sheetcanvas .qto-bar:has(.modestrip) .msg.dim { display: inline; } .sheetcanvas .qto-bar .modestrip kbd { display: inline-block; } }
+/* the bar stays on one line where it can, clear of the drawing: Straight, Arc, Undo node by their signs and keys (the words are the tooltips),
+   and while drawing the hint only where there is room - it was there whole before the first click, and is in "?" */
+@container (max-width: 1180px) { .sheetcanvas .qto-bar { gap: 4px 5px; padding-left: 8px; } .sheetcanvas .qto-bar .segmode button { padding: 0 7px; } .sheetcanvas .qto-bar .w, .sheetcanvas .qto-bar.on .msg.go { display: none; } }
+/* (a wall being drawn on a 1600 px window: one line, as before; Finish and Undo say their keys in the tooltip) */
+@container (max-width: 1180px) { .sheetcanvas .qto-bar.on .bb kbd { display: none; } }
+/* what a wall is, is chosen before it is drawn; how it is drawn, also while drawing */
+.sheetcanvas .qto-bar.on .walltype { display: none; }
+.bar-more { position: relative; }
+.sheetcanvas .qto-bar .bar-more .bb { width: 26px; padding: 0; justify-content: center; }
+.bar-keys { position: absolute; right: 0; bottom: 34px; display: grid; gap: 4px; padding: 9px 12px; border-radius: 10px; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); box-shadow: var(--shadow); font-size: 12px; white-space: nowrap; }
+.sheetcanvas .qto-bar .bb.primary:hover:not(:disabled), .sheetcanvas .qto-bar.on .bb.primary:hover:not(:disabled) { background: var(--gold-300); filter: brightness(1.06); }

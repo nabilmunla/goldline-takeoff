@@ -43,6 +43,9 @@ function arg(name) {
 }
 
 const profile = (arg('profile') || 'default').replace(/[^\w-]/g, '');
+const { watchHang, allowCallStacks } = require('./hang.cjs');
+const { watchRedraw } = require('./redraw.cjs');
+const { parseDefaults } = require('./defaults.cjs');
 // developer tools only with --dev (no environment variable switches them on). The packaged exe also
 // has Electron's "fuses" set so it can't be run as plain Node or opened to a debugger (--inspect);
 // none of this is a lock against someone who can already change the shared folder with Explorer:
@@ -60,13 +63,9 @@ function readDefaults() {
   for (const dir of [...new Set([path.dirname(process.execPath), BASE_DIR, APP_DIR, ...installed])]) {
     const file = path.join(dir, 'defaults.json');
     let text;
-    try { text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); } catch (_) { continue; }
-    for (const t of [text, text.replace(/\\(?![\\"\/bfnrtu])/g, '\\\\')]) {
-      try {
-        const j = JSON.parse(t);
-        if (j && typeof j === 'object') return j;
-      } catch (_) { /* try the repaired text */ }
-    }
+    try { text = fs.readFileSync(file, 'utf8'); } catch (_) { continue; }
+    const j = parseDefaults(text);
+    if (j) return j;
     defaultsProblems.push(file + ': not readable (check it is plain JSON like {"dataRoot": "X:\\\\Folder"})');
   }
   return {};
@@ -413,8 +412,7 @@ function createWindow() {
     if (healthy || watchdog || BASE_DIR === APP_DIR) return;
     watchdog = setTimeout(() => { if (!healthy) offerRollback('did not start properly'); }, Number(process.env.GT_HEALTH_MS) || 90000);
   });
-  win.webContents.on('unresponsive', () => log('window not responding'));
-  win.webContents.on('responsive', () => log('window responding again'));
+  watchHang(win, log, { user: os.userInfo().username, pc: os.hostname() });
 
   win.on('close', (e) => {
     // (writeSettings never throws: a size that can't be saved must not skip the flush below)
@@ -516,7 +514,10 @@ ipcMain.on('app:healthy', () => {
 // v0.16.4 the main window's drawing area on the screen (a sheet window's tab dragged back onto the tab strip)
 ipcMain.handle('win:content', () => (win && !win.isDestroyed() ? win.getContentBounds() : null));
 
-ipcMain.on('clipboard:write', (_e, text) => { try { clipboard.writeText(String(text)); } catch (e) { log('clipboard: ' + e.message); } });
+// (asked with sendSync: the window hears whether the copy was made)
+ipcMain.on('clipboard:write', (e, text) => {
+  try { clipboard.writeText(String(text)); e.returnValue = true; } catch (err) { log('clipboard: ' + err.message); e.returnValue = false; }
+});
 
 // ---------- problem report: what is needed to look into a problem from another PC ----------
 /** the end of the app's log: the last 400 lines */
@@ -607,7 +608,8 @@ ipcMain.handle('shell:openPath', async (_e, p) => {
   if (typeof p !== 'string' || !p || p.includes('\0')) return 'not allowed';
   const full = path.resolve(p);
   let st = null;
-  try { st = fs.statSync(full); } catch (_) { return 'not found'; }
+  // never synchronous: a share that has gone away would freeze the whole app
+  try { st = await fs.promises.stat(full); } catch (_) { return 'not found'; }
   if (st.isDirectory()) return shell.openPath(full);
   if (!OPENABLE.test(full)) { log('refused to open ' + full); return 'This kind of file is not opened from Goldline Takeoff.'; }
   return shell.openPath(full);
@@ -1048,6 +1050,14 @@ if (process.platform === 'win32') app.setAppUserModelId(BOOT.legacy ? legacy.OLD
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   readDrives();
+  try {
+    const { session, powerMonitor } = require('electron');
+    // spellcheck is off, and Chromium must not fetch a dictionary for it from the internet either
+    // (a sheet's own window does not take over the main window's setting)
+    session.defaultSession.setSpellCheckerDictionaryDownloadURL('file:///nowhere/');
+    allowCallStacks(session.defaultSession);
+    watchRedraw({ app, powerMonitor, send: toWindow, log });
+  } catch (e) { log('start: ' + (e && e.message ? e.message : e)); }
   try {
     createWindow();
   } catch (e) {

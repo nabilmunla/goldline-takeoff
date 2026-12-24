@@ -34,6 +34,15 @@ export function isMine(m: ItemsOnly, s: Pick<Shape, 'by' | 'ti' | 'co'>, me: str
   return !o || o === me || !!s.co?.includes(me);
 }
 
+/** The take-offs and door schedule rows with somebody else's shapes in them, each with one such shape: a QS may not link these to the
+ * BOQ (ownership below refuses it), and the link buttons say so (v0.24) */
+export function notMineIn(m: Pick<QtoModel, 'itemById' | 'shapes' | 'openings' | 'roomOpenings'>, me: string): Map<string, Shape> {
+  const out = new Map<string, Shape>(), other = new Map<string, Shape>();
+  for (const s of m.shapes) if (!isMine(m, s, me)) { other.set(s.id, s); out.set(s.ti, s); if (s.door) out.set(s.door, s); }
+  for (const o of [...m.openings, ...m.roomOpenings]) { const s = other.get(o.sh); if (s && o.door) out.set(o.door, s); }
+  return out;
+}
+
 /** may this person change it: theirs, or other people's while they may edit those (estimators / admins, switched on) */
 export const mayEdit = (m: ItemsOnly, s: Pick<Shape, 'by' | 'ti' | 'co'>, me: string, editOthers: boolean) => editOthers || isMine(m, s, me);
 
@@ -68,7 +77,9 @@ export function peopleWithShapes(m: Pick<QtoModel, 'itemById' | 'shapes'>): { us
 /** the fields that are a shape's measurement: changing one changes the shape */
 // (v0.18.3 an element's own figures, its own type, a stair landing, a counted door are its measurement too:
 //  someone else changing them is refused or made joint owner like any change - BUG-006)
-const CONTENT = new Set(['p', 'b', 'holes', 'sg', 'k', 'del', 'ti', 'm', 'xw', 'xd', 'xt', 'xh', 'xr', 'xn', 'sp', 'mt', 'door']);
+const CONTENT = new Set(['p', 'b', 'holes', 'sg', 'k', 'del', 'ti', 'm', 'xw', 'xd', 'xt', 'xh', 'xr', 'xn', 'sp', 'mt', 'door',
+  // (v0.24 the outline a ceiling on another sheet is for: the room it is compared with)
+  'xo']);
 
 const byIdCache = new WeakMap<object, Map<string, Shape>>();
 const shapeIndex = (m: Pick<QtoModel, 'shapes'>) => {
@@ -102,7 +113,7 @@ const ITEM_FREE = new Set(['ord', 'par', 'color', 'fill', 'lab', 'priv', 'del'])
 /** a BOQ link of a take-off (lk:) made, changed or removed: the take-off's quantity goes elsewhere (v0.16.2) */
 const LINK_ENT = 'lk:';
 
-export function shapesChanged(m: Pick<QtoModel, 'shapes' | 'openings'> & Partial<Pick<QtoModel, 'itemById' | 'links' | 'regions' | 'doorById' | 'fin'>>, ops: Op[], linksToo = true): Shape[] {
+export function shapesChanged(m: Pick<QtoModel, 'shapes' | 'openings'> & Partial<Pick<QtoModel, 'itemById' | 'links' | 'regions' | 'doorById' | 'fin' | 'roomOpenings'>>, ops: Op[], linksToo = true): Shape[] {
   // (a room's settings, its own finishes and the take-offs linked to it change its quantities as much as its
   // outline does: they count as a change of its outline - who drew it decides, as for a door put on it)
   const rooms = new Set<string>();
@@ -183,13 +194,15 @@ export function shapesChanged(m: Pick<QtoModel, 'shapes' | 'openings'> & Partial
   const goneItems = new Set(ops.filter((o) => o[0].startsWith('ti:') && o[1] === 'del' && o[2] === true).map((o) => o[0]));
   const out = new Map<string, Shape>();
   const add = (s: Shape | undefined, f: string) => { if (s && !(f === 'del' && goneItems.has(s.ti)) && !goneItems.has(s.ti)) out.set(s.id, s); };
+  // (v0.24, A2-1: those in rooms and on plain lengths as well as on walls)
+  const openings = [...m.openings, ...(m.roomOpenings ?? [])];
   let opIdx: Map<string, string> | null = null;
   const newOn = new Map<string, string>();
   for (const [e, f, v] of ops) if (e.startsWith('op:') && f === 'sh' && typeof v === 'string') newOn.set(e, v);
   for (const [e, f] of ops) {
     if (e.startsWith('sh:')) { if (CONTENT.has(f)) add(idx.get(e), f); continue; }
     if (!e.startsWith('op:')) continue;
-    opIdx ??= new Map(m.openings.map((o) => [o.id, o.sh]));
+    opIdx ??= new Map(openings.map((o) => [o.id, o.sh]));
     const on = newOn.get(e) ?? opIdx.get(e);
     if (on) add(idx.get(on), f);
   }
@@ -197,7 +210,7 @@ export function shapesChanged(m: Pick<QtoModel, 'shapes' | 'openings'> & Partial
   if (whole.size) for (const s of m.shapes) if (whole.has(s.ti)) add(s, 'p');
   if (pages.size || dwgs.size) for (const s of m.shapes) if (dwgs.has(s.dwg) || pages.has(s.dwg + '.' + s.pg)) add(s, 'p');
   if (doors.size) {
-    const walls = new Set(m.openings.filter((o) => o.door && doors.has(o.door)).map((o) => o.sh));
+    const walls = new Set(openings.filter((o) => o.door && doors.has(o.door)).map((o) => o.sh));
     for (const s of m.shapes) if (walls.has(s.id) || (s.door && doors.has(s.door))) add(s, 'p');
   }
   return [...out.values()];
@@ -218,7 +231,7 @@ export interface Ownership {
  * owners of what they were made from - their own `by` (pieceOps keeps the first one's) and the others as joint owners,
  * this person too when what they were made from was not theirs.
  */
-export function ownership(m: Pick<QtoModel, 'shapes' | 'openings' | 'itemById'> & Partial<Pick<QtoModel, 'links' | 'regions' | 'doorById' | 'fin'>>, ops: Op[], me: string, editOthers: boolean, opts: { boq?: boolean } = {}): Ownership {
+export function ownership(m: Pick<QtoModel, 'shapes' | 'openings' | 'itemById'> & Partial<Pick<QtoModel, 'links' | 'regions' | 'doorById' | 'fin' | 'roomOpenings'>>, ops: Op[], me: string, editOthers: boolean, opts: { boq?: boolean } = {}): Ownership {
   // (opts.boq: an estimator / administrator - they keep the BOQ: linking a take-off to it is theirs to do, whoever
   // measured it; a QS links only his own measurements)
   const changed = shapesChanged(m, ops, !opts.boq);

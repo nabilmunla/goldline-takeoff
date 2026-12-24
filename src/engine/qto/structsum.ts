@@ -3,7 +3,10 @@
 // Steel ratio, Steel, Formwork; ... group by subheading: all columns under subheading GF calculated together").
 // The Structure and Blockwork summaries: read only - totals of the take-offs as they stand, by element (or heading),
 // each row with the take-offs behind it, and which of them are linked to the BOQ for each quantity.
-import { itemKindLabel, tagBase, tagOwn, type SegOwn, colTypeOf, segLensAt, shapeOverridden, type Measure, type QtoModel, type Shape, type TItem } from './model';
+import { itemKindLabel, itemQty, tagBase, tagOwn, type SegOwn, colTypeOf, segLensAt, shapeOverridden, type Measure, type QtoModel, type Shape, type TagQty, type TItem } from './model';
+import { ownerOf } from './owners';
+import { shareOut } from './peoplesplit';
+import { isOn, itemPasses, shownQty, type ShowFilter } from './showfilter';
 
 import { segOwnOps, shapeOverrideOps } from './ops';
 import type { Op } from '../types';
@@ -11,7 +14,8 @@ import type { Op } from '../types';
 export type SumMode = 'struct' | 'block';
 /** el: by element › take-off; type: by element › type; h0: top heading › element; head: own heading › element */
 export type SumGroup = 'el' | 'type' | 'h0' | 'head';
-export interface SumFilter { heads?: string[]; q?: string }
+/** `show` (0.24.0): the one filter on screen: which take-offs pass, and with People the picked ones' share of every figure */
+export interface SumFilter { heads?: string[]; q?: string; show?: ShowFilter }
 export interface SumCol { ms: Measure; label: string; unit: string; link: boolean }
 export interface SumRow {
   id: string;
@@ -92,9 +96,41 @@ function typeName(m: QtoModel, t: string): string {
   return (m.beamTypeById.get(t) ?? m.colTypeById.get(t) ?? m.wallTypeById.get(t) ?? m.swTypeById.get(t) ?? m.ftgTypeById.get(t) ?? m.rwTypeById.get(t) ?? m.stairTypeById.get(t))?.name ?? (t.includes(':') ? '(type removed)' : t);
 }
 
+/** a schedule type's figures in one take-off under People: the picked ones' share of each (and what nobody is known to
+ *  have drawn), shared as the take-off's own figures are (peoplesplit.ts): each person's shapes measured alone */
+function typeShares(m: QtoModel, it: TItem, people: ReadonlySet<string>): (t: string, e: TagQty) => TagQty {
+  const shapes = m.shapesByItem.get(it.id) ?? [];
+  const who = [...new Set(shapes.map((s) => ownerOf(m, s)))];
+  const picked = (u: string) => !u || people.has(u);
+  if (who.every(picked)) return (_t, e) => e;
+  const alone = who.map((u) => [u, itemQty({ ...m, shapesByItem: new Map(m.shapesByItem).set(it.id, shapes.filter((s) => ownerOf(m, s) === u)) }, it, 2)] as const);
+  return (t, e) => {
+    const part = (f: keyof TagQty) => {
+      let v = 0;
+      for (const [u, x] of shareOut(e[f], new Map(alone.map(([u, q]) => [u, q.byTag.get(t)?.[f] ?? 0])), it.owner)) if (picked(u)) v += x;
+      return v;
+    };
+    return { len: part('len'), segs: part('segs'), vol: part('vol'), form: part('form'), kg: part('kg') };
+  };
+}
+
+/** of a wall's openings (doors and others), the part on walls the picked people drew */
+function openingsShare(m: QtoModel, it: TItem, people: ReadonlySet<string>): number {
+  const on = new Map((m.shapesByItem.get(it.id) ?? []).map((s) => [s.id, ownerOf(m, s)]));
+  let all = 0, mine = 0;
+  for (const o of m.openings) { const u = on.get(o.sh); if (u === undefined) continue; all++; if (!u || people.has(u)) mine++; }
+  return all ? mine / all : !it.owner || people.has(it.owner) ? 1 : 0;
+}
+
 export function structSummary(m: QtoModel, mode: SumMode, group: SumGroup = 'el', flt: SumFilter = {}): { rows: SumRow[]; total: SumRow; cols: SumCol[] } {
   const q = (flt.q ?? '').trim().toLowerCase();
-  const items = m.items.filter((it) => inSummary(it, mode) && underHeads(m, it.par, flt.heads) && (!q || it.name.toLowerCase().includes(q) || elementOf(it, mode).toLowerCase().includes(q)));
+  const show = flt.show && isOn(flt.show) ? flt.show : null, people = show?.people ?? null;
+  /** with People: only a take-off with a share of theirs in a column or in its own measure (review 2 M3: a 0 is not listed) */
+  const theirs = (it: TItem) => !people || [...sumCols(mode).map((c) => c.ms), ...(mode === 'struct' ? [elMeas(it)] : [])].some((ms) => !!shownQty(m, it.id, ms, show!).shown);
+  const items = m.items.filter((it) => inSummary(it, mode) && underHeads(m, it.par, flt.heads) && (!q || it.name.toLowerCase().includes(q) || elementOf(it, mode).toLowerCase().includes(q))
+    && (!show || (itemPasses(m, it.id, show) && theirs(it))));
+  /** a take-off's figure as shown: the whole, or with People their share (showfilter.ts, the list's own) */
+  const figure = (it: TItem, ms: Measure, all: number) => (people ? shownQty(m, it.id, ms, show!).shown : all);
   // (the mesh column only when a slab in view has mesh)
   const has: Partial<Record<Measure, boolean>> = { area: items.some((it) => it.mesh), wph: items.some((it) => it.wb), wpv: items.some((it) => it.wsd), blv: items.some((it) => it.bln), pea: items.some((it) => it.pe) }; // (retaining walls' blinding and polythene too - 0.23.2, DeepSeek #9)
   const cols = sumCols(mode).filter((c) => mode !== 'struct' || !(c.ms in has) || has[c.ms]);
@@ -107,15 +143,15 @@ export function structSummary(m: QtoModel, mode: SumMode, group: SumGroup = 'el'
     if (!iq) return r;
     const links = m.linksByItem.get(it.id) ?? [];
     for (const c of cols) {
-      const v = mode === 'struct' && c.ms === 'area' && !it.mesh ? 0 : (iq as unknown as Record<string, number>)[c.ms] ?? 0;
+      const v = mode === 'struct' && c.ms === 'area' && !it.mesh ? 0 : figure(it, c.ms, (iq as unknown as Record<string, number>)[c.ms] ?? 0);
       r.qty[c.ms] = v;
       if (v > 1e-9) {
         r.give[c.ms] = [it.id];
         if (links.some((l) => l.q === c.ms && !l.dup)) r.linked[c.ms] = [it.id];
       }
     }
-    if (mode === 'struct') { const ms = elMeas(it); r.meas = { qty: (iq as unknown as Record<string, number>)[ms] ?? 0, unit: UNIT[ms] ?? '' }; }
-    else r.meas = { qty: iq.doors + iq.opens, unit: 'openings' };
+    if (mode === 'struct') { const ms = elMeas(it); r.meas = { qty: figure(it, ms, (iq as unknown as Record<string, number>)[ms] ?? 0), unit: UNIT[ms] ?? '' }; }
+    else r.meas = { qty: (iq.doors + iq.opens) * (people ? openingsShare(m, it, people) : 1), unit: 'openings' };
     r.ratio = (r.qty.vol ?? 0) > 1e-9 && mode === 'struct' ? (r.qty.kg ?? 0) / r.qty.vol! : null;
     return r;
   };
@@ -144,7 +180,11 @@ export function structSummary(m: QtoModel, mode: SumMode, group: SumGroup = 'el'
     if (group === 'type' && mode === 'struct') {
       // by type: the take-offs' types added up (a type's own figures: no links - those are per take-off)
       const iq = m.qty.get(it.id);
-      for (const [t, e] of iq?.byTag ?? []) {
+      const shares = people ? typeShares(m, it, people) : null;
+      for (const [t, whole] of iq?.byTag ?? []) {
+        const e = shares ? shares(t, whole) : whole;
+        // (none of this type is theirs)
+        if (shares && !(e.len || e.segs || e.vol || e.form || e.kg) && (whole.len || whole.segs || whole.vol || whole.form || whole.kg)) continue;
         const id = g.id + '|' + t;
         let tr = g.children.find((x) => x.id === id);
         if (!tr) { tr = blank(id, typeName(m, t)); tr.type = true; g.children.push(tr); }

@@ -1,0 +1,23 @@
+/* 0.24.0 task 2D: marks with several sizes, rows off the headings, the subframe in the door table, the Doors tab */
+.spanel-off { margin: 0 0 8px; padding: 6px 10px; }
+.spanel-off .linkbtn { margin-left: 4px; }
+.spanel-from select.input.sm.spanel-file { max-width: 380px; }
+.msize-h { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; }
+.msize-h .linkish { border: 0; background: none; padding: 0; cursor: pointer; color: var(--accent-strong); font: inherit; font-weight: 500; }
+.msize-h .linkish:hover { text-decoration: underline; }
+.msize > b { min-width: 74px; }
+.modal .msize label { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text); cursor: pointer; white-space: nowrap; }
+.msize input { accent-color: var(--accent); margin: 0; }
+
+/* the subframe in the door table: wider, its total row stays in sight */
+.modal.wide.doorsched { width: 1180px; }
+.dsched tr > td:first-child .cellin { min-width: 168px; }
+.dsched tr > td:nth-child(2) .cellin { min-width: 130px; }
+.dsched .dsub { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.dsched .dsub select.input.sm { width: 188px; height: 26px; }
+.dsched input[type='checkbox'] { accent-color: var(--accent); margin: 0; vertical-align: -2px; }
+table.dsched tfoot td { position: sticky; bottom: 0; background: var(--band); border-top: 2px solid var(--border-strong); font-weight: 650; padding: 5px 4px; }
+.dsched-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 6px; font-size: 12.5px; }
+.finsum .doors-table td { vertical-align: middle; }
+/* Back and Import stay in sight under a long list of marks */
+.modal:has(> .spanel) > .actions { position: sticky; bottom: -22px; margin-bottom: -22px; padding: 10px 0 18px; background: var(--paper); border-top: 1px solid var(--border); }

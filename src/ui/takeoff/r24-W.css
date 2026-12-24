@@ -1,0 +1,24 @@
+/* 0.24.0 "Written on the sheets" (WordSearch.tsx): under the sheets whose name matches. */
+.wf { border-top: 1px solid var(--border-strong); margin-top: 8px; padding-top: 2px; }
+.wf h5 { margin: 6px 14px 2px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-2); }
+.wf-line, .wf-warn, .wf-sub { margin: 0 14px; font-size: 12px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; }
+.wf-line { padding-bottom: 4px; }
+.wf-line .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--accent); }
+.wf-warn { padding: 0 0 4px; color: var(--accent-strong); }
+.wf-sheet, .wf-place { display: flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; border-radius: 7px; }
+.wf-sheet { flex-wrap: wrap; justify-content: flex-end; row-gap: 0; width: calc(100% - 12px); margin: 1px 6px; padding: 5px 8px; font-size: 12.5px; }
+.wf-sheet:hover, .wf-place:hover { background: var(--surface-3); }
+.wf-tw { flex: none; width: 10px; color: var(--text-3); }
+/* (on a narrow panel the words after the name go under it rather than eat it) */
+.wf-name { flex: 1 1 80px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-n { flex: none; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent-soft); font-size: 11.5px; font-weight: 700; text-align: center; }
+.wf-part { flex: none; font-size: 11.5px; color: var(--text-3); }
+.wf-places { margin: 0 0 4px; }
+.wf-place { width: calc(100% - 30px); margin: 0 6px 0 24px; padding: 3px 8px; font-size: 12px; }
+.wf-place.on { background: var(--paper); box-shadow: inset 3px 0 0 var(--gold-300), 0 1px 2px rgba(9, 48, 47, 0.08); }
+.wf-place b { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-ctx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.wf-where { flex: none; color: var(--text-3); font-size: 11px; }
+.wf-sub { margin: 4px 0 2px 32px; font-size: 11px; color: var(--text-3); }
+/* (the sheet tree takes at least the whole height of the list: what is under it was never seen) */
+.qto-dlist:has(.wf) .qto-tree { min-height: 0; }

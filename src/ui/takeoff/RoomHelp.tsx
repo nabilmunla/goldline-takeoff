@@ -7,16 +7,16 @@ import { createPortal } from 'react-dom';
 
 export type HelpKey = 'rmh' | 'fe' | 'hw' | 'hs' | 'ch' | 'plaster' | 'band' | 'misc' | 'elev' | 'soffit';
 const TEXT: Record<HelpKey, { t: string; d: string; hi?: string }> = {
-  rmh: { t: 'Room height', d: 'Finished floor to the underside of the slab (soffit). With it filled, the walls are measured by the ceiling over each stretch: up to the false ceiling plus the allowance; where there is no false ceiling, up to here.', hi: 'H' },
-  fe: { t: 'Finish above false ceiling', d: 'How far the wall finish carries on above the false ceiling. 0.10 m unless you type another figure.', hi: 'E' },
-  hw: { t: 'Wall finish top (override)', d: 'Leave empty: the finish follows the ceilings. Type a height only when the finish stops at one level all round the room, whatever the ceilings.', hi: 'W' },
+  rmh: { t: 'Room height', d: 'Finished floor to the underside of the slab (soffit). With it filled, the walls are measured by the ceiling over each stretch: up to the false ceiling plus “Finish above ceiling”; where there is no false ceiling, up to here.', hi: 'H' },
+  fe: { t: 'Finish above ceiling', d: 'How far the wall finish carries on above the false ceiling. 0.10 m unless you type another figure.', hi: 'E' },
+  hw: { t: 'Finish top (override)', d: 'Leave empty: the finish follows the ceilings. Type a height only when the finish stops at one level all round the room, whatever the ceilings.', hi: 'W' },
   hs: { t: 'Skirting height', d: 'The wall finish starts at the top of the skirting. No skirting: leave empty.', hi: 'S' },
   ch: { t: 'Ceiling height', d: 'Finished floor to the false ceiling. Other ceilings drawn in the room have their own height.', hi: 'C' },
   plaster: { t: 'Plaster', d: 'Every wall from the floor up: to the soffit (default), to a typed height, or stopping where the wall finish stops. No code = not measured.', hi: 'P' },
-  band: { t: 'Walls above false ceiling', d: 'From where the wall finish stops up to the soffit - only along walls that have a false ceiling. Usually anti-fungal paint; with or without plaster behind it.', hi: 'B' },
+  band: { t: 'Walls above false ceiling', d: 'From where the wall finish stops up to the soffit. Only along walls that have a false ceiling. Usually anti-fungal paint, with or without plaster behind it.', hi: 'B' },
   soffit: { t: 'Soffit (slab underside)', d: 'At the Room height. Its m² = the room less the false ceilings under it (+ False ceiling: full room, or drawn). Its code is needed while any of it shows.', hi: 'H' },
-  misc: { t: 'Miscellaneous items', d: 'Kitchen cabinets, wardrobes, vanities, mirrors… Each row is counted, a length (give a height and it becomes m²) or an area - measured on any sheet, or typed. Totals go to Finalize › Miscellaneous by code.' },
-  elev: { t: 'Measured on its elevation', d: 'Draw the wall as an area on its elevation, then pick the plan edges it stands for: the wall finish is no longer taken along those edges (length × height) - the elevation is. Nothing is counted twice.' },
+  misc: { t: 'Miscellaneous items', d: 'Kitchen cabinets, wardrobes, vanities, mirrors… Each row is counted, a length (give a height and it becomes m²) or an area, measured on any sheet or typed. Totals go to Finalize › Miscellaneous by code.' },
+  elev: { t: 'It replaces the wall on the plan', d: 'Draw the wall as an area on its elevation, then pick the plan edges it stands for. The wall finish is no longer taken along those edges (length × height): the elevation counts them instead. Nothing is counted twice.' },
 };
 
 /** the wall in section: floor, skirting, wall finish, false ceiling, the wall above it, the soffit */

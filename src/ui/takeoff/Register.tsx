@@ -1,6 +1,7 @@
 // Drawing management: bringing in an issue (new sheets / new revisions) and the drawing register.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { gt } from '../api';
+import { writeExport } from './exported';
 import type { Op } from '../../engine/types';
 import type { QtoModel } from '../../engine/qto/model';
 import { pageKey, sheetTitle } from '../../engine/qto/model';
@@ -177,9 +178,10 @@ const ImportRowView = memo(function ImportRowView({ r, i, target, canPick, set, 
 // ---------------------------------------------------------------- register
 type Col = 'sheet' | 'title' | 'disc' | 'grp' | 'rev' | 'revs' | 'shapes' | 'check' | 'scale';
 
-export function RegisterDialog({ model, readOnly, onClose, onOpen, onCommit, projectName, focus }: {
+export function RegisterDialog({ model, readOnly, toast, onClose, onOpen, onCommit, projectName, focus }: {
   model: QtoModel;
   readOnly: boolean;
+  toast: (t: ReactNode) => void;
   onClose: () => void;
   onOpen: (dwg: string) => void;
   onCommit: (ops: Op[], label: string) => void;
@@ -239,8 +241,7 @@ export function RegisterDialog({ model, readOnly, onClose, onOpen, onCommit, pro
       ['Sheet', 'Title', 'Discipline', 'Folder', 'Revision', 'Issue', 'Revisions', 'Shapes', 'To check', 'Scale set', 'File'].map((v) => ({ v, s: 'h' as const }))];
     for (const r of rows) out.push([r.d.sheet, r.d.title, r.d.disc, r.d.grp, r.d.rev, r.d.issue, r.revs, r.shapes, r.check || null, r.scale ? 'yes' : 'no', r.d.path]);
     for (const r of rows) for (const v of model.revisions.get(r.d.id) ?? []) out.push([r.d.sheet, r.d.title, r.d.disc, r.d.grp, v.rev || '(earlier)', v.issue, null, null, null, null, v.path]);
-    await gt().files.writeBytes(p, writeXlsx([{ name: 'Register', rows: out, header: 4, widths: [14, 40, 16, 30, 10, 20, 10, 8, 9, 9, 80] }]));
-    gt().openPath(p);
+    if (await writeExport(toast, p, () => writeXlsx([{ name: 'Register', rows: out, header: 4, widths: [14, 40, 16, 30, 10, 20, 10, 8, 9, 9, 80] }]), { text: 'Exported the drawing register.' })) gt().openPath(p);
   };
   const save = () => {
     if (!edit) return;

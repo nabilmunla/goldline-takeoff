@@ -1,8 +1,11 @@
 // Excel export of a take-off project: quantities by take-off, by sheet, and against the BOQ.
 import { writeXlsx, nStyle, type XCell, type XSheet, type XStyle } from '../xlsxwrite';
 import { measureForUnit } from './units';
-import { summarize, atomLinkText } from './finishes';
-import { itemQty, KIND_LABEL, itemKindLabel, wallTypeOf, tagOwn, tagBase, hasTagOwn, isConcWall, MEASURE_LABEL, MEASURE_UNIT, MEASURE_BASE, mirrorPath, type QtoModel, headingPath, flattenMirror, segLensAt, beamTypeOf, openingSize, isLineKind, LINTEL_DEFAULT, sheetTitle, type Measure } from './model';
+import { addView, billLabel } from './additional';
+import { ADD_SHEET } from '../boqfill';
+import { subframeOf, subframeTotal } from './subframe';
+import { summarize, atomLinkText, fileLabel } from './finishes';
+import { itemQty, KIND_LABEL, itemKindLabel, wallTypeOf, tagOwn, tagBase, hasTagOwn, isConcWall, MEASURE_LABEL, MEASURE_UNIT, MEASURE_BASE, mirrorPath, type QtoModel, headingPath, flattenMirror, segLensAt, beamTypeOf, openingSize, isLineKind, LINTEL_DEFAULT, sheetTitle, countsAs, type ItemQty, type Measure, type TItem } from './model';
 
 // cells get every decimal (the number format only decides what Excel SHOWS), so sums in Excel match the app
 const r3 = (x: number) => (Number.isFinite(x) ? Number(x.toPrecision(15)) : x);
@@ -50,6 +53,10 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
     return r3(x).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
   };
 
+  // (v0.24 an area with a height: columns of its own at the end, only in a job that has one - the file is as it was else)
+  const walls = items.some((it) => it.ah);
+  const wallCols = (it: TItem, q: ItemQty): XCell[] => (!walls ? [] : [it.ah ?? null, q.warea !== undefined ? { v: r3(q.warea), s: nA } : null, it.ah ? (countsAs(it) === 'warea' ? 'Wall area' : 'Plan area') : null]);
+  const wallHead: XCell[] = walls ? [{ v: 'Height of an area (m)', s: 'h' }, { v: 'Wall area (m²)', s: 'h' }, { v: 'Counts as', s: 'h' }] : [];
   // 1. by take-off
   const s1: XCell[][] = [...title('Take-offs'), [
     { v: 'Heading', s: 'h' }, { v: 'Take-off', s: 'h' }, { v: 'Type', s: 'h' }, { v: 'Shapes', s: 'h' }, { v: 'Count (nr)', s: 'h' },
@@ -57,7 +64,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
     { v: 'Openings deducted (m²)', s: 'h' }, { v: 'Height (m)', s: 'h' }, { v: 'Thickness (m)', s: 'h' }, { v: 'Multiplier', s: 'h' }, { v: 'Waste %', s: 'h' },
     { v: 'Linked to', s: 'h' }, { v: 'Not scaled', s: 'h' }, { v: 'Not counted', s: 'h' },
     { v: 'Doors (nr)', s: 'h' }, { v: 'Other openings (nr)', s: 'h' }, { v: 'Lintels (nr)', s: 'h' }, { v: 'Lintels (m)', s: 'h' }, { v: 'Lintels (m³)', s: 'h' },
-    { v: 'Formwork (m²)', s: 'h' }, { v: 'Steel (kg)', s: 'h' }, { v: 'Without a type (m / columns)', s: 'h' },
+    { v: 'Formwork (m²)', s: 'h' }, { v: 'Steel (kg)', s: 'h' }, { v: 'Without a type (m / columns)', s: 'h' }, ...wallHead,
   ]];
   const offPage = new Map<string, number>();
   for (const list of m.offPageShapes.values()) for (const s of list) offPage.set(s.ti, (offPage.get(s.ti) ?? 0) + 1);
@@ -72,12 +79,13 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
       it.kind === 'wall' ? r3(q.doors) : null, it.kind === 'wall' ? r3(q.opens) : null,
       it.kind === 'wall' ? r3(q.lcnt) : null, it.kind === 'wall' ? { v: r3(q.llen), s: nL } : null, it.kind === 'wall' ? { v: r3(q.lvol), s: nV } : null,
       it.kind === 'beam' || it.sk ? { v: r3(q.form), s: nA } : null, it.kind === 'beam' || it.sk ? { v: r3(q.kg), s: 'n2' } : null, (it.kind === 'beam' || it.sk === 'shear' || it.sk === 'rw') && q.untyped ? { v: r3(q.untyped), s: nL } : it.sk === 'col' && q.untyped ? q.untyped + ' column(s) without a type' : null,
+      ...wallCols(it, q),
     ]);
   }
 
   // 2. by sheet (measured, before openings from other take-offs and before waste)
   const s2: XCell[][] = [...title('Measured per sheet (before opening deductions and waste)'), [
-    { v: 'Sheet', s: 'h' }, { v: 'Heading', s: 'h' }, { v: 'Take-off', s: 'h' }, { v: 'Shapes', s: 'h' }, { v: 'Count (nr)', s: 'h' }, { v: 'Length (m)', s: 'h' }, { v: 'Area (m²)', s: 'h' },
+    { v: 'Sheet', s: 'h' }, { v: 'Heading', s: 'h' }, { v: 'Take-off', s: 'h' }, { v: 'Shapes', s: 'h' }, { v: 'Count (nr)', s: 'h' }, { v: 'Length (m)', s: 'h' }, { v: 'Area (m²)', s: 'h' }, ...wallHead,
   ]];
   const pages = [...m.shapesByPage.keys()].sort((a, b) => sheetName(a.split('.')[0]).localeCompare(sheetName(b.split('.')[0]), undefined, { numeric: true }));
   for (const pk of pages) {
@@ -91,13 +99,13 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
       // (the whole model but this sheet's shapes: a column counted by its type needs the schedule's types - its
       // length was 0 here - 0.23.2, DeepSeek #13)
       const q = itemQty({ ...m, shapesByItem: new Map([[it.id, sh]]) }, { ...it, ded: [], waste: 0 });
-      s2.push([sheetName(dwg) + (pg ? ' p' + (pg + 1) : ''), headingPath(m, it.par), it.name, q.shapes, { v: r3(q.cnt), s: nC(q.cnt) }, { v: r3(q.len), s: nL }, { v: r3(q.area), s: nA }]);
+      s2.push([sheetName(dwg) + (pg ? ' p' + (pg + 1) : ''), headingPath(m, it.par), it.name, q.shapes, { v: r3(q.cnt), s: nC(q.cnt) }, { v: r3(q.len), s: nL }, { v: r3(q.area), s: nA }, ...wallCols(it, q)]);
     }
   }
 
   const sheets: XSheet[] = [
-    { name: 'Take-offs', rows: s1, header: 4, widths: [22, 34, 9, 8, 11, 12, 12, 12, 13, 14, 10, 12, 10, 9, 60, 24, 30, 10, 12, 11, 11, 12, 13, 11, 16] },
-    { name: 'By sheet', rows: s2, header: 4, widths: [44, 22, 34, 8, 11, 12, 12] },
+    { name: 'Take-offs', rows: s1, header: 4, widths: [22, 34, 9, 8, 11, 12, 12, 12, 13, 14, 10, 12, 10, 9, 60, 24, 30, 10, 12, 11, 11, 12, 13, 11, 16, ...(walls ? [12, 13, 11] : [])] },
+    { name: 'By sheet', rows: s2, header: 4, widths: [44, 22, 34, 8, 11, 12, 12, ...(walls ? [12, 13, 11] : [])] },
   ];
 
   // 2b. every segment of the lengths, walls and beams: its length, tag (beam type), and what it comes to -
@@ -168,9 +176,10 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
   if (m.doors.length || m.openings.length) {
     const dRows: XCell[][] = [...title('Door schedule - doors on walls and doors not on walls'), [
       { v: 'Tag', s: 'h' }, { v: 'Description', s: 'h' }, { v: 'Location', s: 'h' }, { v: 'Structural W (m)', s: 'h' }, { v: 'Structural H (m)', s: 'h' },
-      { v: 'Clear W (m)', s: 'h' }, { v: 'Clear H (m)', s: 'h' }, { v: 'Counted (nr)', s: 'h' }, { v: 'Linked to', s: 'h' },
+      { v: 'Clear W (m)', s: 'h' }, { v: 'Clear H (m)', s: 'h' }, { v: 'Counted (nr)', s: 'h' }, { v: 'Linked to', s: 'h' }, { v: 'Subframe (m)', s: 'h' },
     ]];
-    for (const d of m.doors) dRows.push([d.tag, d.desc, d.loc, d.sw, d.sh, d.cw, d.ch, r3(m.doorCount.get(d.id) ?? 0), linkText(d.id) || null]);
+    for (const d of m.doors) dRows.push([d.tag, d.desc, d.loc, d.sw, d.sh, d.cw, d.ch, r3(m.doorCount.get(d.id) ?? 0), linkText(d.id) || null,
+      subframeOf(d) === null ? 'no size' : { v: r3(subframeTotal(m, d.id)), s: nL }]);
     const oRows: XCell[][] = [...title('Doors and openings placed on walls'), [
       { v: 'Wall take-off', s: 'h' }, { v: 'Sheet', s: 'h' }, { v: 'Segment', s: 'h' }, { v: 'Kind', s: 'h' }, { v: 'Tag', s: 'h' }, { v: 'W (m)', s: 'h' }, { v: 'H (m)', s: 'h' },
       { v: 'Area (m²)', s: 'h' }, { v: 'Repeat ×', s: 'h' }, { v: 'Lintel length (m)', s: 'h' }, { v: 'Lintel (m³)', s: 'h' },
@@ -186,7 +195,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
       oRows.push([it.name, sheetName(sh.dwg) + (sh.pg ? ' p' + (sh.pg + 1) : ''), o.seg + 1, o.k === 'door' ? (o.uns ? 'Door (not in the schedule)' : 'Door') : 'Opening', d?.tag ?? o.tag ?? '', z.w, z.h,
         z.w && z.h ? { v: r3(z.w * z.h), s: nA } : null, sh.m !== 1 ? sh.m : null, ll !== null ? { v: r3(ll), s: nL } : null, ll !== null ? { v: r3(ll * lw * ld), s: nV } : null]);
     }
-    if (m.doors.length) sheets.push({ name: 'Doors', rows: dRows, header: 4, widths: [10, 34, 22, 14, 14, 12, 12, 12, 60] });
+    if (m.doors.length) sheets.push({ name: 'Doors', rows: dRows, header: 4, widths: [10, 34, 22, 14, 14, 12, 12, 12, 60, 14] });
     if (oRows.length > 4) sheets.push({ name: 'Openings', rows: oRows, header: 4, widths: [30, 40, 9, 24, 10, 9, 9, 11, 9, 14, 12] });
   }
 
@@ -210,14 +219,24 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
     }
     sheets.push({ name: 'BOQ', rows: s3, header: 4, widths: [40, 9, 60, 7, 12, 13, 12, 12, 70] });
   }
-  if (m.dummies.length) {
+  const lineText = (id: string) => { const b = m.boqById.get(id); return b ? (b.ref ? b.ref + ' ' : '') + b.desc : '(line removed)'; };
+  // an additional item is no temporary line: the words of the filled copy (boqfill ADD_SHEET), as the estimate has the line now
+  const adds = m.dummies.filter((d) => d.add), temps = m.dummies.filter((d) => !d.add);
+  if (adds.length) {
+    const s5: XCell[][] = [...title('Lines the consultant\'s BOQ does not have'), ['Kind', 'Bill', 'Location', 'Item', 'Description', 'Unit', 'Take-off qty', 'Added by', 'Relinked to BOQ line'].map((v) => ({ v, s: 'h' as const }))];
+    for (const d of adds) {
+      const v = addView(m, d), t = m.targets.get(d.id);
+      s5.push(['Additional - QS', billLabel(m, v.bill), v.loc, v.ref, v.desc, v.unit, t ? { v: r3(t.total), s: nU(v.unit, t.total) } : null, v.by, d.map ? lineText(d.map) : '']);
+    }
+    sheets.push({ name: ADD_SHEET, rows: s5, header: 4, widths: [16, 28, 28, 9, 60, 7, 13, 20, 40] });
+  }
+  if (temps.length) {
     const s4: XCell[][] = [...title('Temporary lines (made before the BOQ was available)'), [
       { v: 'Ref', s: 'h' }, { v: 'Description', s: 'h' }, { v: 'Unit', s: 'h' }, { v: 'Take-off qty', s: 'h' }, { v: 'Matched to BOQ line', s: 'h' },
     ]];
-    for (const d of m.dummies) {
+    for (const d of temps) {
       const t = m.targets.get(d.id);
-      const real = d.map ? m.boqById.get(d.map) : null;
-      s4.push([d.ref, d.desc, d.unit, t ? { v: r3(t.total), s: nU(d.unit, t.total) } : null, real ? (real.ref ? real.ref + ' ' : '') + real.desc : d.map ? '(line removed)' : 'not matched yet']);
+      s4.push([d.ref, d.desc, d.unit, t ? { v: r3(t.total), s: nU(d.unit, t.total) } : null, d.map ? lineText(d.map) : 'not matched yet']);
     }
     sheets.push({ name: 'Temporary lines', rows: s4, header: 4, widths: [9, 60, 7, 13, 70] });
   }
@@ -230,7 +249,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
     const nQ = (unit: string, x: number): XStyle => (unit === 'm' ? nL : unit === 'm³' ? nV : unit === 'nr' ? nC(x) : unit === 'kg' ? 'n2' : nA);
     const byId = new Map([...m.fin.atoms, ...m.fin.uncoded].map((a) => [a.id, a]));
     const row = (a: (typeof m.fin.atoms)[number], times: number | null) => fRows.push([
-      headingPath(m, a.head), a.roomName || null, a.desc || null, a.role === 'takeoff' ? 'Take-off' : a.type, a.label + (a.role === 'add' ? ' (additional)' : a.role === 'link' ? ' (linked take-off)' : ''), a.code || null,
+      headingPath(m, a.head), a.roomName || null, a.desc || null, a.role === 'takeoff' ? 'Take-off' : a.type, fileLabel(a) + (a.role === 'add' ? ' (additional)' : a.role === 'link' ? ' (linked take-off)' : ''), a.code || null,
       { v: r3(a.qty), s: nQ(a.unit, a.qty) }, a.unit, times !== null && times !== 1 ? times : null,
       a.code ? atomLinkText(m, a) || 'not linked' : 'no code (not in the summary)',
       [a.flags.includes('over') ? 'deductions larger than the finish: 0' : '', a.flags.includes('twoLinks') ? 'under two links: counted in the older' : '',

@@ -120,7 +120,7 @@ test('door tags: separators never tell tags apart except between two numbers - D
   // a schedule with both: every door comes in (D11 and D11.2 were left out as "twice in the file")
   const m = { doors: [], doorsGone: new Map(), openings: [] } as any;
   const plan = planDoorImport(m, [{ tag: 'D1.1', w: 900, h: 2100 }, { tag: 'D11', w: 1800, h: 2400 }, { tag: 'D1.12', w: 1000, h: 2100 }, { tag: 'D11.2', w: 1200, h: 2200 }] as any);
-  assert.deepEqual(plan.dupes, []);
+  assert.deepEqual(plan.several, []);
   assert.equal(applyDoorPlanOps(m, plan).added, 4);
 });
 

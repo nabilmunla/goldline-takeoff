@@ -1,0 +1,151 @@
+/* v0.24 lane V: the filter's buttons, menus and sign (FilterBar.tsx, People16.tsx), used on the sheet bar, in the list,
+   the BOQ tab and Finalize. One colour for "you are not seeing everything": gold, in both themes. */
+.fltbtn { gap: 5px; }
+.fltbtn .pst { font-size: 11.5px; color: var(--text-3); font-weight: 600; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fltbtn .car { font-size: 9px; color: var(--text-3); }
+.fltbtn.on { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
+.fltbtn.on .pst { color: var(--accent-strong); }
+
+.fltsign { display: flex; align-items: center; gap: 6px; min-height: 28px; box-sizing: border-box; padding: 2px 10px; font-size: 12px; color: var(--text); background: var(--accent-soft); border-bottom: 1px solid var(--accent); }
+.fltsign .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--accent); }
+.fltsign .w { flex: 0 99999 auto; font-weight: 650; min-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* (a narrow pane: the names give way first, then this; "show" and Show all never) */
+.fltsign .cnt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.fltsign .cnt.hid { flex: none; }
+.fltsign .btn { margin-left: auto; flex: none; }
+
+.pop24.fltmenu .mi { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: 0; padding: 6px 8px; border-radius: 6px; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.pop24.fltmenu .mi:hover, .pop24.fltmenu .pm-row:hover { background: var(--surface-3); }
+.pop24.fltmenu .mi.on { background: var(--accent-soft); }
+.pop24.fltmenu .mi .lb { flex: 1; min-width: 0; }
+.pop24.fltmenu .mi .ck { width: 14px; flex: none; color: var(--accent); font-weight: 700; }
+.pop24.fltmenu .msep { height: 1px; background: var(--border); margin: 4px 2px; }
+.pop24.fltmenu .pm-row { padding: 5px 8px; border-radius: 6px; align-items: center; color: var(--text); }
+.pop24.fltmenu .pm-row.tp:has(.d) { align-items: flex-start; }
+.pop24.fltmenu .pm-row input { flex: none; }
+.pop24.fltmenu .pm-row .avatar { margin-left: 0; flex: none; }
+.pop24.fltmenu .pm-row .lb { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: 1.3; }
+.pop24.fltmenu .pm-row .lb .d { font-size: 11.5px; color: var(--text-3); font-weight: 400; }
+.pop24.fltmenu .pm-row .faint, .pop24.fltmenu .mi .faint { font-size: 11px; white-space: nowrap; }
+.pop24.fltmenu .pm-row.none .lb { color: var(--text-3); }
+.pop24.fltmenu .pm-row.editsw.on { background: var(--accent-soft); }
+.pop24.fltmenu .pm-note { font-size: 11px; color: var(--text-3); padding: 6px 8px 4px; }
+
+/* the scale of the sheet (ScalePop.tsx) */
+.scalechip .car { font-size: 9px; opacity: 0.8; }
+.scalechip:disabled { cursor: default; opacity: 0.75; }
+.pop24.scalepop { padding: 10px 12px; }
+.scalepop h4 { margin: 0; font-size: 13px; }
+.scalepop .hd { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.scalepop .hd .faint { font-size: 11.5px; }
+.scalepop .warnline { margin: 0 0 8px; padding: 6px 8px; border-radius: 6px; font-size: 12px; color: var(--text); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.scalepop .typed { display: flex; align-items: center; gap: 6px; margin: 0; }
+.scalepop .typed .one { font-weight: 700; font-size: 15px; white-space: nowrap; }
+.scalepop .typed .input { flex: 1; min-width: 0; width: 60px; font-size: 15px; font-weight: 650; }
+.scalepop .typed:has([data-scaletext-y]) .one { font-size: 12px; }
+.scalepop .presets { display: flex; gap: 5px; margin: 8px 0; }
+.scalepop .presets .chip { flex: 1; justify-content: center; padding: 0 4px; }
+.scalepop .fromsheet { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 8px; }
+.scalepop .scope { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.scalepop .scope legend { padding: 0; margin-bottom: 4px; font-size: 11px; font-weight: 650; color: var(--text-3); }
+.scalepop .scope .check.off { opacity: 0.55; }
+.scalepop .msep { height: 1px; background: var(--border); margin: 8px 0 4px; }
+.scalepop .mi { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 6px 4px; border-radius: 6px; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.scalepop .mi:hover { background: var(--surface-3); }
+.scalepop .mi .lb { flex: 1; }
+.scalepop .mi .faint { font-size: 11.5px; }
+.scalepop .mi.danger .lb { color: var(--danger); }
+.scalepop .big { font-size: 16px; margin: 8px 0 4px; }
+.scalepop .d { margin: 0 0 10px; font-size: 12px; color: var(--text-2); }
+.scalepop .actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ---------- 2V3: the bar's menus, all in the common popover */
+.menu24 .mi, .revmenu .mi { display: flex; align-items: flex-start; gap: 8px; width: 100%; background: none; border: 0; padding: 6px 8px; border-radius: 6px; cursor: pointer; color: var(--text); text-align: left; }
+.menu24 .mi:hover:not(:disabled) { background: var(--surface-3); }
+.menu24 .mi:disabled { color: var(--text-3); cursor: default; }
+.menu24 .mi svg { margin-top: 2px; color: var(--text-2); flex: none; }
+.pop24.keyshelp { padding: 6px 14px 12px; font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+.pop24.numfmt-pop { padding: 8px 14px 12px; font-size: 12.5px; color: var(--text-2); }
+
+/* the bar short of room: ToolBar18 says what gives way; Schedules, Finalize and Export keep their names to the last */
+.qto-toolbar .tbg.folded .tbfold > span { display: inline; }
+.qto-toolbar .btn:has(.tb-label) { white-space: nowrap; flex: none; }
+.qto-toolbar .qtool.bare > span { display: none; }
+@container (max-width: 1500px) { .qto-toolbar .btn:has(.tb-label) { padding-left: 7px; padding-right: 7px; } .qto-toolbar .btn:has(.tb-label) > svg { display: none; } }
+@container (max-width: 560px) { .qto-toolbar .btn:has(.tb-label) > svg { display: inline; } .qto-toolbar .tb-label { display: none; } }
+/* Display is a menu: its name is never dropped with the other aids' */
+.qto-toolbar .qtool.aux[data-numfmt] > span { display: inline !important; }
+/* a centre of up to 1500 px (1160: a 1800 px window with both panels open): less air round the icons, so Length and Count keep their place */
+@container (max-width: 1500px) {
+  .qto-toolbar { gap: 3px; padding-left: 6px; padding-right: 6px; }
+  .qto-toolbar .divider { margin: 0 1px; }
+  .qto-toolbar .btn.icon { width: 27px; min-width: 27px; padding: 0; }
+  .qto-toolbar .qtool.tbcust { min-width: 24px; padding: 0 2px; }
+  .qto-toolbar .tbgroups { gap: 3px; }
+  .qto-toolbar .tbg .qtool:not(.caret):not(.tbfold) { min-width: 34px; padding: 0 3px; }
+  .qto-toolbar .btn:has(.tb-label) { padding-left: 6px; padding-right: 6px; }
+}
+/* 900 px or less (1366 px with both panels: 702): the cog and "?" are not there - Customize is the last line of every list, the keys are
+   the keyboard button at the top and F1 - so every tool of the day is a button, with some 25 px over for wider letters */
+@container (max-width: 900px) {
+  .qto-toolbar .tbcust, .qto-toolbar .tb-keys, .qto-toolbar .divider { display: none; }
+  .qto-toolbar .btn:has(.tb-label) { padding-left: 5px; padding-right: 5px; }
+  .qto-toolbar .tbg .qtool:not(.caret):not(.tbfold) { min-width: 28px; }
+  .qto-toolbar .tbg .qtool.tbg-caret { width: 15px; }
+  .qto-toolbar .tbg .qtool.tbfold { padding: 0 4px; gap: 3px; }
+}
+/* the messages stand over the bar under the drawing (toastpos.ts) */
+.qto-center[data-place="main"] .qto-bar { anchor-name: --qto-bar; }
+/* the row of sheet tabs: the tabs scroll, the take-off measured into stands at its right end */
+.qto-tabrow { display: flex; flex: none; background: var(--surface-2, var(--drawer)); box-shadow: inset 0 -1px 0 var(--border); }
+.qto-tabrow > .qto-tabwrap, .qto-tabrow > .qto-tabs { flex: 1 1 auto; min-width: 0; }
+.qto-tabrow > .qto-active { flex: none; align-self: center; box-sizing: border-box; height: 24px; max-width: min(200px, 50cqw); margin: 0 8px 0 6px; padding: 0 10px; }
+.qto-tabrow > .qto-active .nm { overflow: hidden; text-overflow: ellipsis; }
+.qtab-win, .qtab-pop { display: inline-flex; align-items: center; flex: none; }
+/* the middle of a tab is its name, never the button for its own window beside it (a short number: S-101) */
+.qtab:has(> .qtab-pop) > .qtab-t { min-width: 50px; }
+/* the sheet bar on a narrow centre (1366 and 1280 px with both panels): words that say "nothing special" go, every button stays */
+@container (max-width: 780px) {
+  .qto-sheetbar { gap: 3px; padding-left: 6px; padding-right: 6px; }
+  .qto-sheetbar .btn.icon.sm { width: 25px; min-width: 25px; padding: 0; }
+  .qto-sheetbar .fltbtn, .qto-sheetbar .sqbtn { padding-left: 6px; padding-right: 6px; }
+  .qto-sheetbar .fltbtn .pst, .qto-sheetbar .revchip .rv.cur { display: none; }
+  .qto-sheetbar .revchip .rv { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+}
+@container (max-width: 660px) {
+  .qto-sheetbar { gap: 2px; padding-left: 4px; padding-right: 4px; }
+  .qto-sheetbar .btn.icon.sm { width: 23px; min-width: 23px; }
+  .qto-sheetbar .fltbtn, .qto-sheetbar .sqbtn { padding-left: 4px; padding-right: 4px; gap: 3px; }
+}
+/* side by side: the sheet's number, whole, in place of a letter of its name */
+@container (max-width: 500px) {
+  .qto-sheetbar .sh-title:has(> .sh-no) { flex: none; }
+  .qto-sheetbar .sh-no ~ b { display: none; }
+  /* ... and two lines, always two: what the sheet is, then what is shown of it. One line had no room for its last buttons, and a bar
+     that is one line or two by its words would move the drawing when the scale is set or the other pane is worked in */
+  .qto-sheetbar { flex-wrap: wrap; height: 62px; align-content: space-evenly; row-gap: 0; }
+  .qto-sheetbar::after { content: ''; order: 1; flex: 0 0 100%; height: 0; }
+  .qto-sheetbar > .revchip ~ *, .qto-sheetbar.passive > .faint { order: 2; }
+  .qto-sheetbar.passive > .faint { display: block; }
+}
+
+/* (its first line in the narrowest pane, 1280 and 1366 px side by side: the colour of the scale and its tooltip say what to do) */
+@container (max-width: 400px) { .qto-sheetbar .scalechip .todo { display: none; } }
+
+/* ---------- 2V5: the first steps of a new take-off, and the line on a sheet with no scale */
+.startstrip { display: flex; align-items: center; justify-content: center; gap: 4px; flex: none; padding: 5px 10px; background: var(--paper); border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
+.startstrip .st { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 14px; background: none; color: var(--text-2); font-size: 12.5px; cursor: pointer; }
+.startstrip .st:hover { background: var(--surface-3); color: var(--text); }
+.startstrip .st .n { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: 11px; font-weight: 700; background: var(--surface-3); color: var(--text-2); }
+.startstrip .st.done .n { background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary); }
+.startstrip .st.next { border-color: var(--accent); background: var(--accent-soft); color: var(--text); font-weight: 650; }
+.startstrip .st.next .n { background: var(--accent); color: #fff; }
+@container (max-width: 660px) { .startstrip { gap: 1px; padding: 5px 4px; } .startstrip .st { padding: 0 6px; font-size: 12px; } }
+.noscale { position: relative; height: 0; flex: none; z-index: 5; display: flex; justify-content: center; }
+.noscale form { position: absolute; top: 8px; display: flex; align-items: center; gap: 8px; min-height: 38px; max-width: calc(100% - 12px); flex-wrap: wrap; justify-content: center; box-sizing: border-box; padding: 4px 10px; font-size: 12.5px; white-space: nowrap; color: var(--text); background: var(--paper); border: 1px solid var(--warn); border-radius: 10px; box-shadow: var(--shadow-lg); }
+/* what the drawing itself says ("Preparing this sheet", "removed / added") goes under it: one line of it, or two or three where narrow */
+.noscale ~ .qto-stage .cmp-legend { top: 54px; }
+@container (max-width: 560px) { .noscale ~ .qto-stage .cmp-legend { top: 88px; } }
+@container (max-width: 370px) { .noscale ~ .qto-stage .cmp-legend { top: 120px; } }
+.noscale label { display: inline-flex; align-items: center; gap: 4px; font-weight: 650; }
+.noscale .input { width: 74px; }

@@ -6,14 +6,22 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type R
 import type { Op } from '../../engine/types';
 import { doorTagKey, tagBase, type QtoModel, type TItem, type DoorRow, type BeamType } from '../../engine/qto/model';
 import { applyDoorPlanOps, beamTypeOps, memberTypeOps, deleteDoorOps, doorRowsOps, planDoorImport, renameDoorOps, setSegTagsOps, shapeOverrideOps, type DoorField, type DoorIn, type DoorPlan } from '../../engine/qto/ops';
-import { analyseDoorSchedule, doorRows, headsOf, sizeOf, unitOfHeading, DOOR_COL_LABEL, type DoorCol, type DoorCols, type DoorSheetPlan } from '../../engine/qto/doorsched';
+import { colsForOff, doorColsFor, doorModeOf, doorSheet, doorSheetsIn, guessDoorsAt, markRows, oddSize, rowsInWords, sizeOf, startDoorsAt, type DoorCols, type SizeMode } from '../../engine/qto/doorsched';
 import { readXlsx, type XWorkbook } from '../../engine/xlsx';
-import { isThk, analyseBeamSchedule, applyBeamPlanOps, beamRows, planBeamImport, colLabel, guessBeamCols, memberScheduleRows, MEMBER_PRE, type BeamCol, type BeamCols, type BeamField, type BeamIn, type BeamSheetPlan, type MemberCat } from '../../engine/qto/beamsched';
+import { isThk, applyBeamPlanOps, beamColsFor, beamSheet, beamSheetsIn, guessBeamsAt, nextTypeName, planBeamImport, memberScheduleRows, startBeamsAt, MEMBER_PRE, type BeamCols, type BeamField, type BeamIn, type MemberCat } from '../../engine/qto/beamsched';
+import { firstSheet } from '../../engine/qto/schedsheets';
+import { excelName } from './finexport';
+import { SchedActions, SchedPanel, SizesPicker, type PickField } from './SchedImport';
 import { writeXlsx } from '../../engine/xlsxwrite';
+import { doorLinks, noSizeWords, subframeWhy, type DoorMeasure } from '../../engine/qto/doorsum';
+import { doorsWithoutSubframeSize, hasSubframe, subframeOf, subframeOps, subframeTotal, type SubframeSet } from '../../engine/qto/subframe';
+import { DoorLinkDialog } from './Doors24';
+import { q as fq, useQtoFmt } from './numfmt';
 import { typeInstances, groupOverrideOps, underHeads } from '../../engine/qto/structsum';
 import { HeadsFilter } from './StructSummary';
 import { byTag, tagKey, type Found, type TagMode } from '../../engine/qto/autocount';
 import { gt } from '../api';
+import { writeExport } from './exported';
 import { parseNum } from '../format';
 import { Modal } from './Dialogs';
 import { TIcon } from './ticons';
@@ -78,15 +86,15 @@ export const typesOf = (model: QtoModel, cat: MemberCat): BeamType[] => (cat ===
 
 /** beam / column / shear wall types: sizes, steel ratio, colour; import / update from Excel, export; marks on the drawing */
 export function BeamTypesDialog({ model, readOnly, onCommit, onClose, onAutoTag, toast, cat = 'beam', onTab }: {
-  model: QtoModel; readOnly: boolean; onCommit: (ops: Op[], label: string) => void; onClose: () => void;
+  model: QtoModel; readOnly: boolean; onCommit: (ops: Op[], label: string) => boolean; onClose: () => void;
   /** v0.16.6 the marks on the open sheet tag the beam segments they sit by (null: no sheet / no beams on it) */
   onAutoTag?: (() => void) | null;
-  toast?: (t: ReactNode) => void;
+  toast: (t: ReactNode) => void;
   /** v0.17 which schedule (beams, columns, shear walls) and the tabs to the others */
   cat?: MemberCat;
   onTab?: (t: SchedTab) => void;
 }) {
-  const [imp, setImp] = useState<{ file: string; wb: XWorkbook; plan: BeamSheetPlan } | null>(null);
+  const [imp, setImp] = useState<BeamFile | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -121,11 +129,11 @@ export function BeamTypesDialog({ model, readOnly, onCommit, onClose, onAutoTag,
     return ops;
   };
   const add = () => {
-    const n = types.length + 1;
     const first = cat === 'beam' ? 'B' : cat === 'col' ? 'C' : cat === 'ftg' ? 'F' : cat === 'swall' ? 'SW' : cat === 'rwall' ? 'RW' : cat === 'stair' ? 'ST' : 'CW';
     const t = cat === 'beam' ? { w: 0.3, d: 0.6 } : cat === 'col' ? { w: 0.4, d: 0.4 } : cat === 'swall' ? { w: 2, d: 0.25 } : cat === 'ftg' ? { w: 1.5, d: 1.5, t: 0.5 }
       : cat === 'stair' ? { tr: 0.28, ri: 0.18, w: 1.4, d: 0.25, t: 0.25 } : cat === 'rwall' ? { w: 0.3, d: null } : { w: 0.25, d: null };
-    onCommit(memberTypeOps(pre, { name: first + n, ...t, r: null, color: BEAM_COLORS[(n - 1) % BEAM_COLORS.length] }).ops, 'New ' + noun + ' type');
+    const name = nextTypeName(types, first), n = Number(name.slice(first.length));
+    onCommit(memberTypeOps(pre, { name, ...t, r: null, color: BEAM_COLORS[(n - 1) % BEAM_COLORS.length] }).ops, 'New ' + noun + ' type');
   };
   // v0.16.6 the schedule from Excel (as the door schedule's)
   const pick = async () => {
@@ -136,16 +144,12 @@ export function BeamTypesDialog({ model, readOnly, onCommit, onClose, onAutoTag,
       const raw = await gt().fs.readFrom(files[0], 0, 256 * 1024 * 1024);
       if (!raw) throw new Error('Could not read the file.');
       const wb = readXlsx(raw.data);
-      let plan = analyseBeamSchedule(wb, cat);
-      if (!plan) {
-        // (v0.17 review: not found by itself - the columns are chosen by hand, from the first sheet's first row)
-        const first = wb.sheetNames.find((x) => x.state === 'visible');
-        if (!first) throw new Error('This file has no sheet to read.');
-        const heads = headsOf(wb, first.name, 1);
-        plan = { sheet: first.name, header: 1, heads, cols: guessBeamCols(heads, cat) };
-        setErr(`The ${noun} schedule's headings were not recognised: pick the sheet, the headings row and the columns under “Columns read”.`);
-      }
-      setImp({ file: files[0], wb, plan });
+      const found = beamSheetsIn(wb, cat);
+      // (v0.17 review: not found by itself - the columns are chosen by hand)
+      const sheet = found[0]?.plan.sheet ?? firstSheet(wb, cat);
+      if (!sheet) throw new Error('This file has no sheet to read.');
+      setImp({ file: files[0], wb, sheet, start: found[0]?.plan ?? startBeamsAt(wb, sheet, cat), fits: found.filter((x) => x.fit >= 0).map((x) => x.plan.sheet),
+        note: found.length ? '' : `No ${noun} schedule was recognised: choose the sheet, the headings row and the columns.` });
     } catch (e: any) {
       setErr(String(e?.message ?? e));
     } finally {
@@ -154,13 +158,11 @@ export function BeamTypesDialog({ model, readOnly, onCommit, onClose, onAutoTag,
   };
   // v0.17 the schedule to Excel
   const exportIt = async () => {
-    const p = await gt().saveFile({ title: `Export the ${noun} schedule`, name: (model.name ? model.name + ' - ' : '') + SCHED_LABEL[cat].toLowerCase() + ' schedule.xlsx', filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }] });
+    const p = await gt().saveFile({ title: `Export the ${noun} schedule`, name: excelName((model.name ? model.name + ' - ' : '') + SCHED_LABEL[cat].toLowerCase() + ' schedule'), filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }] });
     if (!p) return;
-    try { await gt().files.writeBytes(p, writeXlsx([{ name: SCHED_LABEL[cat], rows: memberScheduleRows(types, cat) }])); }
-    catch (e: any) { setErr('Could not write ' + p.split(/[\\/]/).pop() + ' (open in Excel?): ' + String(e?.message ?? e)); return; }
-    toast?.(<span>Exported to <b>{p.split(/[\\/]/).pop()}</b>.</span>);
+    await writeExport(toast, p, () => writeXlsx([{ name: SCHED_LABEL[cat], rows: memberScheduleRows(types, cat) }]));
   };
-  if (imp) return <BeamImport model={model} cat={cat} imp={imp} onBack={() => setImp(null)} onCommit={(ops, label, msg) => { onCommit(ops, label); toast?.(msg); setImp(null); }} />;
+  if (imp) return <BeamImport model={model} cat={cat} imp={imp} onBack={() => setImp(null)} onCommit={(ops, label, msg) => { if (!onCommit(ops, label)) return; toast(msg); setImp(null); }} />;
   const f = q.trim().toLowerCase();
   const rows = types.filter((t) => !f || t.name.toLowerCase().includes(f));
   const sub = cat === 'beam'
@@ -271,20 +273,56 @@ function TypeInstances({ model, cat, t, readOnly, onCommit, heads }: { model: Qt
   );
 }
 
+/** the figures each schedule asks for, in the answer chosen (two or three columns / one column) */
+function memberFields(cat: MemberCat, mode: SizeMode, all: BeamCols, allRound: boolean): { fields: PickField[]; ask?: { question: string; two: string; one: string } } {
+  const need = (k: string, label: string): PickField => ({ k, label, need: true });
+  const can = (k: string, label: string): PickField => ({ k, label });
+  const mark = need('mark', 'Mark'), steel = can('r', 'Steel kg/m³');
+  if (isThk(cat)) return { fields: [mark, need(all.w === undefined && all.sz !== undefined ? 'sz' : 'w', 'Thickness'), steel] };
+  if (cat === 'stair') {
+    const one = all.sz !== undefined;
+    return { fields: [mark, ...(one ? [need('sz', 'Tread × riser')] : []), one ? can('tr', 'Tread') : need('tr', 'Tread'), one ? can('ri', 'Riser') : need('ri', 'Riser'),
+      can('w', 'Flight width'), can('d', 'Waist'), can('t', 'Landing thickness'), steel] };
+  }
+  const two = cat === 'ftg' ? [need('w', 'Length'), need('d', 'Width'), need('t', 'Depth')]
+    : cat === 'swall' ? [need('w', 'Length'), need('d', 'Thickness')]
+    : cat === 'col' ? [need('w', 'Width or Ø'), allRound ? can('d', 'Depth') : need('d', 'Depth')]
+    : [need('w', 'Width'), need('d', 'Depth')];
+  const label = cat === 'ftg' ? 'Length × width × depth' : cat === 'swall' ? 'Length × thickness' : cat === 'col' ? 'Width × depth, or Ø' : 'Width × depth';
+  const ex = cat === 'ftg' ? '1500 × 1500 × 500' : cat === 'swall' ? '3000 × 250' : cat === 'col' ? '400 × 600, or Ø500' : '300 × 600';
+  return {
+    fields: [mark, ...(mode === 'two' ? two : [need('sz', label)]), steel],
+    ask: { question: (cat === 'ftg' ? 'Length, width and depth' : cat === 'swall' ? 'Length and thickness' : 'Width and depth') + ' are in:', two: cat === 'ftg' ? 'three columns' : 'two columns', one: `one column (${ex})` },
+  };
+}
+
+/** a sheet as it is read: its headings row, its columns and where the sizes are */
+interface Look<C> { header: number; all: C; mode: SizeMode }
+interface BeamFile { file: string; wb: XWorkbook; /** the sheet shown first */ sheet: string; start: Look<BeamCols>; /** the sheets that can be read as this schedule */ fits: string[]; note: string }
 /** v0.16.6 a schedule from Excel: what is new, what changed (tick what to take); nothing changes until asked */
-function BeamImport({ model, imp, onBack, onCommit, cat }: { model: QtoModel; imp: { file: string; wb: XWorkbook; plan: BeamSheetPlan }; onBack: () => void; onCommit: (ops: Op[], label: string, msg: ReactNode) => void; cat: MemberCat }) {
-  const [sheet, setSheet] = useState(imp.plan.sheet);
-  const [header, setHeader] = useState(imp.plan.header);
-  const [cols, setCols] = useState<BeamCols>(imp.plan.cols);
-  const heads = useMemo(() => { try { return headsOf(imp.wb, sheet, header); } catch { return new Map<number, string>(); } }, [imp.wb, sheet, header]);
-  const rows = useMemo<BeamIn[]>(() => { try { return beamRows(imp.wb, { sheet, header, cols }, cat); } catch { return []; } }, [imp.wb, sheet, header, cols, cat]);
+function BeamImport({ model, imp, onBack, onCommit, cat }: { model: QtoModel; imp: BeamFile; onBack: () => void; onCommit: (ops: Op[], label: string, msg: ReactNode) => void; cat: MemberCat }) {
+  const [sheet, setSheet] = useState(imp.sheet);
+  // (each sheet looked at, as it was left: headings and columns of one say nothing about another's)
+  const [looks, setLooks] = useState<ReadonlyMap<string, Look<BeamCols>>>(new Map([[imp.sheet, imp.start]]));
+  const { header, all, mode } = looks.get(sheet)!;
+  const cols = useMemo(() => beamColsFor(cat, mode, all), [cat, mode, all]);
+  const { rows, off } = useMemo<{ rows: BeamIn[]; off: number[] }>(() => { try { return beamSheet(imp.wb, { sheet, header, cols }, cat); } catch { return { rows: [], off: [] }; } }, [imp.wb, sheet, header, cols, cat]);
+  const marked = useMemo(() => (cols.mark === undefined ? 0 : markRows(imp.wb, sheet, header, cols.mark)), [imp.wb, sheet, header, cols.mark]);
   const types = typesOf(model, cat);
-  const plan = useMemo(() => planBeamImport({ beamTypes: types }, rows, cat), [types, rows, cat]);
+  // (0.24.0 a mark with several sizes: the one picked for it, or a row per size)
+  const [picks, setPicks] = useState<ReadonlyMap<string, string>>(new Map());
+  const plan = useMemo(() => planBeamImport({ beamTypes: types }, rows, cat, picks), [types, rows, cat, picks]);
   const [skip, setSkip] = useState<Set<string>>(new Set());
   const added = plan.rows.filter((r) => r.k === 'new');
   const changed = plan.rows.filter((r) => r.k === 'changed');
   const same = plan.rows.filter((r) => r.k === 'same').length;
   const noun = MEMBER_NOUN[cat];
+  const setLook = (s: string, l: Look<BeamCols>) => setLooks((m) => new Map(m).set(s, l));
+  const look = (s: string, h?: number) => { setLook(s, h !== undefined ? { header: h, ...guessBeamsAt(imp.wb, s, h, cat) } : looks.get(s) ?? startBeamsAt(imp.wb, s, cat)); setSheet(s); };
+  const pickCol = (k: string, c: number | null) => { const n: Record<string, number | undefined> = { ...all, [k]: c ?? undefined }; if (c === null) delete n[k]; setLook(sheet, { header, mode, all: n as BeamCols }); };
+  const { fields, ask } = memberFields(cat, mode, all, rows.length > 0 && rows.every((r) => r.round));
+  const lacking = fields.find((f) => f.need && cols[f.k as keyof BeamCols] === undefined);
+  const reason = lacking ? lacking.label + ' is not chosen' : rows.length ? '' : `No ${noun}s read with these columns`;
   const toggle = (k: string) => setSkip((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const FL: Record<BeamField, string> = { w: isThk(cat) ? 'Thickness' : cat === 'swall' || cat === 'ftg' ? 'Length' : cat === 'stair' ? 'Flight width' : 'Width', d: cat === 'swall' ? 'Thickness' : cat === 'ftg' ? 'Width' : cat === 'stair' ? 'Waist' : 'Depth', r: 'Steel kg/m³', round: 'Round', t: cat === 'stair' ? 'Landing' : 'Depth', tr: 'Tread', ri: 'Riser' };
   const show = (f: BeamField, v: number | boolean | null) => (v === null ? '—' : typeof v === 'boolean' ? (v ? 'yes' : 'no') : f === 'r' ? String(v) : mmOf(v));
@@ -300,37 +338,22 @@ function BeamImport({ model, imp, onBack, onCommit, cat }: { model: QtoModel; im
     if (!res.ops.length) { onBack(); return; }
     onCommit(res.ops, SCHED_LABEL[cat].replace(/s$/, '') + ' schedule from Excel', <span>{SCHED_LABEL[cat].replace(/s$/, '')} schedule from <b>{imp.file.split(/[\\/]/).pop()}</b>: {res.added} added, {res.updated} changed.</span>);
   };
-  const colChoice = (k: BeamCol) => (
-    <label key={k} className="dmap">
-      <span>{colLabel(cat, k)}</span>
-      <select className="input sm" value={cols[k] ?? ''} onChange={(e) => setCols((c) => { const n = { ...c }; if (e.target.value) n[k] = Number(e.target.value); else delete n[k]; return n; })}>
-        <option value="">—</option>
-        {[...heads.entries()].map(([c, t]) => <option key={c} value={c}>{t}</option>)}
-      </select>
-    </label>
-  );
   return (
-    <Modal wide title={SCHED_LABEL[cat].replace(/s$/, '') + ' schedule from Excel'} onClose={onBack} sub={<>From <b>{imp.file.split(/[\\/]/).pop()}</b>. Types are matched by mark (B-1 = B1). Nothing changes until you press <b>Update the schedule</b>.</>}>
-      <details className="dsched-map">
-        <summary>Columns read: {(Object.keys(cols) as BeamCol[]).map((k) => colLabel(cat, k)).join(', ') || 'none'} — sheet “{sheet}”, headings on row {header}</summary>
-        <div className="dmaps">
-          <label className="dmap"><span>Sheet</span>
-            <select className="input sm" value={sheet} onChange={(e) => setSheet(e.target.value)}>{imp.wb.sheetNames.filter((x) => x.state === 'visible').map((x) => <option key={x.name}>{x.name}</option>)}</select>
-          </label>
-          <label className="dmap"><span>Headings on row</span><input className="input sm num" defaultValue={header} onBlur={(e) => { const n = Math.round(Number(e.target.value)); if (n >= 1) setHeader(n); }} /></label>
-          {((isThk(cat) ? ['mark', 'w', 'sz', 'r'] : cat === 'ftg' ? ['mark', 'w', 'd', 't', 'sz', 'r'] : cat === 'stair' ? ['mark', 'tr', 'ri', 'w', 'd', 't', 'r'] : ['mark', 'w', 'd', 'sz', 'r']) as BeamCol[]).map(colChoice)}
-        </div>
-        <p className="hint">Sizes in the unit a column's heading names (mm, cm, m); without one, over 20 is millimetres. One “size” column (300 × 600{cat === 'col' ? ', or Ø500' : ''}) gives {isThk(cat) ? 'the thickness' : 'width and depth'}. The steel ratio is kg per m³ of concrete; reinforcement bars (4T16) are not read.</p>
-      </details>
+    <Modal wide title={SCHED_LABEL[cat].replace(/s$/, '') + ' schedule from Excel'} onClose={onBack} sub={<>Types are matched by mark (B-1 = B1). Nothing changes until you press <b>Import</b>.</>}>
+      {imp.note && <div className="warnbox" style={{ margin: '0 0 10px' }}><TIcon k="warn" /><div>{imp.note}</div></div>}
+      <SchedPanel wb={imp.wb} file={imp.file.split(/[\\/]/).pop()!} noun={SCHED_LABEL[cat]} sheet={sheet} header={header} fits={imp.fits} onLook={look} rowCount={marked} markCol={cols.mark}
+        ask={ask} mode={mode} onMode={(m) => setLook(sheet, { header, all, mode: m })} fields={fields} cols={cols} onCol={pickCol} />
+      {off.length > 0 && <div className="warnbox spanel-off" data-off={off.length}><TIcon k="warn" /><div><b>{off.length} row{off.length === 1 ? ' does' : 's do'} not line up with the headings</b> and {off.length === 1 ? 'is' : 'are'} left out: {rowsInWords(off)}. To read {off.length === 1 ? 'it' : 'them'} too, import, then open the file again and pick {off.length === 1 ? 'its' : 'their'} columns above by hand.</div></div>}
       <div className="dsum">
-        <span><b>{rows.length}</b> {noun}s in the file</span>
+        <span><b>{rows.length}</b> {noun}s read, {Math.max(0, marked - rows.length - off.length)} without a size</span>
+        {plan.rows.length < rows.length && <span><b>{plan.rows.length}</b> marks</span>}
         <span><b>{added.length}</b> new</span>
         <span><b>{changed.length}</b> changed</span>
         <span>{same} the same</span>
         {plan.missing.length > 0 && <span title={plan.missing.map((t) => t.name).join(', ')}>{plan.missing.length} in the schedule, not in the file (kept)</span>}
-        {plan.dupes.length > 0 && <span className="bad" title={plan.dupes.join(', ')}>{plan.dupes.length} mark{plan.dupes.length > 1 ? 's' : ''} twice in the file (first one used)</span>}
       </div>
       <div className="dsched-wrap">
+        <SizesPicker several={plan.several} noun={noun} onPick={(ps) => setPicks((m) => new Map([...m, ...ps]))} />
         {changed.length > 0 && (
           <>
             <h5>Changed — tick what to take from the file</h5>
@@ -358,12 +381,8 @@ function BeamImport({ model, imp, onBack, onCommit, cat }: { model: QtoModel; im
             ))}
           </>
         )}
-        {!rows.length && <p className="hint">No {noun}s read with these columns. Open “Columns read” above and pick the mark and size columns.</p>}
       </div>
-      <div className="actions">
-        <button className="btn" onClick={onBack}>Back</button>
-        <button className="btn primary" data-beamapply disabled={!rows.length} onClick={apply}>Update the schedule</button>
-      </div>
+      <SchedActions reason={reason} count={plan.rows.filter((r) => !skip.has(r.key)).length} noun={noun} apply="data-beamapply" onBack={onBack} onApply={apply} />
     </Modal>
   );
 }
@@ -397,10 +416,13 @@ function Cell({ value, onSave, disabled, num, placeholder, title }: { value: str
 const FIELD_LABEL: Record<DoorField, string> = { desc: 'description', loc: 'location', sw: 'structural W', sh: 'structural H', cw: 'clear W', ch: 'clear H' };
 const showField = (f: DoorField, v: string | number | null) => (v === null || v === '' ? '—' : f === 'desc' || f === 'loc' ? String(v) : mmOf(v as number));
 
-export function DoorScheduleDialog({ model, readOnly, onCommit, onLink, onClose, toast, onTab }: {
+const SUBSET: Record<SubframeSet, string> = { auto: 'Automatic', on: 'Yes', off: 'No' };
+export function DoorScheduleDialog({ model, readOnly, noLink, onCommit, onLink, onClose, toast, onTab }: {
   model: QtoModel;
   readOnly: boolean;
-  onCommit: (ops: Op[], label: string) => void;
+  onCommit: (ops: Op[], label: string) => boolean;
+  /** why these rows can't be linked by this person ('' = they can) */
+  noLink: (ids: string[]) => string;
   onLink: (doorId: string) => void;
   onClose: () => void;
   toast: (t: ReactNode) => void;
@@ -409,18 +431,18 @@ export function DoorScheduleDialog({ model, readOnly, onCommit, onLink, onClose,
 }) {
   // v0.17 the door schedule to Excel (read back by Import / Update)
   const exportIt = async () => {
-    const p = await gt().saveFile({ title: 'Export the door schedule', name: (model.name ? model.name + ' - ' : '') + 'door schedule.xlsx', filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }] });
+    const p = await gt().saveFile({ title: 'Export the door schedule', name: excelName((model.name ? model.name + ' - ' : '') + 'door schedule'), filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }] });
     if (!p) return;
     const mm = (v: number | null) => (v === null ? null : Math.round(v * 1000 * 10) / 10);
-    const rows: (string | number | null)[][] = [['Tag', 'Description', 'Location', 'Structural width (mm)', 'Structural height (mm)', 'Clear width (mm)', 'Clear height (mm)', 'Placed'],
-      ...model.doors.map((d) => [d.tag, d.desc || null, d.loc || null, mm(d.sw), mm(d.sh), mm(d.cw), mm(d.ch), model.doorCount.get(d.id) ?? 0])];
-    try { await gt().files.writeBytes(p, writeXlsx([{ name: 'Door Schedule', rows }])); }
-    catch (e: any) { toast('Could not write ' + p.split(/[\\/]/).pop() + ' (open in Excel?): ' + String(e?.message ?? e)); return; }
-    toast(<span>Exported to <b>{p.split(/[\\/]/).pop()}</b>.</span>);
+    const m3 = (v: number) => Math.round(v * 1000) / 1000;
+    const rows: (string | number | null)[][] = [['Tag', 'Description', 'Location', 'Structural width (mm)', 'Structural height (mm)', 'Clear width (mm)', 'Clear height (mm)', 'Placed', 'Subframe', 'Subframe per door (m)', 'Subframe total (m)'],
+      ...model.doors.map((d) => { const one = subframeOf(d); return [d.tag, d.desc || null, d.loc || null, mm(d.sw), mm(d.sh), mm(d.cw), mm(d.ch), model.doorCount.get(d.id) ?? 0, subframeWhy(d), one === null ? 'no size' : m3(one), one === null ? 'no size' : m3(subframeTotal(model, d.id))]; }),
+      ['Total', null, null, null, null, null, null, model.doors.reduce((n, d) => n + (model.doorCount.get(d.id) ?? 0), 0), null, null, m3(model.doors.reduce((n, d) => n + subframeTotal(model, d.id), 0))]];
+    await writeExport(toast, p, () => writeXlsx([{ name: 'Door Schedule', rows }]));
   };
   const [q, setQ] = useState('');
   const [sure, setSure] = useState<string | null>(null);
-  const [imp, setImp] = useState<{ file: string; wb: XWorkbook; plan: DoorSheetPlan } | null>(null);
+  const [imp, setImp] = useState<ImpPart[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [newTag, setNewTag] = useState('');
@@ -431,6 +453,13 @@ export function DoorScheduleDialog({ model, readOnly, onCommit, onLink, onClose,
   }, [model]);
   const uns = model.openings.filter((o) => o.uns).length;
   const f = q.trim().toLowerCase();
+  useQtoFmt();
+  /** the doors or the subframe of these rows, being linked to the BOQ */
+  const [linking, setLinking] = useState<{ ids: string[]; ms: DoorMeasure } | null>(null);
+  // v0.24 rows picked, for the subframe of several at once
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const noSub = useMemo(() => doorsWithoutSubframeSize(model).sort((a, b) => b.n - a.n), [model]);
+  const setSub = (ids: string[], set: SubframeSet) => onCommit(subframeOps(ids, set), ids.length > 1 ? `Subframe of ${ids.length} doors` : 'Door subframe');
   const rows = model.doors.filter((d) => !f || d.tag.toLowerCase().includes(f) || d.desc.toLowerCase().includes(f) || d.loc.toLowerCase().includes(f));
   const setField = (d: DoorRow, fld: DoorField, v: string): boolean | void => {
     if (fld === 'desc' || fld === 'loc') return onCommit(doorRowsOps(model, [{ tag: d.tag, [fld]: v }]).ops, 'Door schedule');
@@ -441,26 +470,35 @@ export function DoorScheduleDialog({ model, readOnly, onCommit, onLink, onClose,
   const rename = (d: DoorRow, v: string): boolean | void => {
     const ops = renameDoorOps(model, d.id, v);
     if (!ops) { toast(v.trim() ? <span>There is already a door <b>{v.trim()}</b> in the schedule.</span> : 'A door needs a tag.'); return false; }
-    onCommit(ops, 'Renamed door');
+    return onCommit(ops, 'Renamed door');
   };
   const addRow = () => {
     const t = newTag.trim();
     if (!t) return;
     if (model.doors.some((d) => doorTagKey(d.tag) === doorTagKey(t))) { toast(<span><b>{t}</b> is already in the schedule.</span>); return; }
-    onCommit(doorRowsOps(model, [{ tag: t }]).ops, 'Added door');
-    setNewTag('');
+    if (onCommit(doorRowsOps(model, [{ tag: t }]).ops, 'Added door')) setNewTag('');
   };
   const pick = async () => {
-    const files = await gt().pickFiles({ title: 'Choose the door schedule (Excel)' });
+    // (0.24.0 several files are one schedule: a schedule printed on 16 sheets gives a file each, and a mark's doors are
+    // counted over all of them. Only the first one picked was read, and nothing said so)
+    const files = await gt().pickFiles({ title: 'Choose the door schedule (Excel), one file or several' });
     if (!files.length) return;
     setBusy(true); setErr(null);
     try {
-      const raw = await gt().fs.readFrom(files[0], 0, 256 * 1024 * 1024);
-      if (!raw) throw new Error('Could not read the file.');
-      const wb = readXlsx(raw.data);
-      const plan = analyseDoorSchedule(wb);
-      if (!plan) throw new Error('No sheet in this file has a header row with a door tag (Tag, Mark, Door No.) and a size (width / height). Is it the door schedule?');
-      setImp({ file: files[0], wb, plan });
+      const parts: ImpPart[] = [];
+      for (const file of [...files].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))) {
+        try {
+          const raw = await gt().fs.readFrom(file, 0, 256 * 1024 * 1024);
+          if (!raw) throw new Error('Could not read the file.');
+          const wb = readXlsx(raw.data);
+          const found = doorSheetsIn(wb), sheet = found[0]?.plan.sheet ?? firstSheet(wb, 'door');
+          if (!sheet) throw new Error('This file has no sheet to read.');
+          const { header, all, mode } = found[0]?.plan ?? startDoorsAt(wb, sheet);
+          parts.push({ id: parts.length, file, wb, sheet, header, all, mode, fits: found.filter((x) => x.fit >= 0).map((x) => x.plan.sheet), looks: new Map(),
+            note: found.length ? '' : 'No door tags with sizes were found. Is it the door schedule? Choose the sheet, the headings row and the columns.' });
+        } catch (e: any) { throw files.length > 1 ? new Error(baseName(file) + ': ' + String(e?.message ?? e)) : e; }
+      }
+      setImp(parts);
     } catch (e: any) {
       setErr(String(e?.message ?? e));
     } finally {
@@ -468,10 +506,15 @@ export function DoorScheduleDialog({ model, readOnly, onCommit, onLink, onClose,
     }
   };
 
-  if (imp) return <DoorImport model={model} imp={imp} onBack={() => setImp(null)} onCommit={(ops, label, msg) => { onCommit(ops, label); toast(msg); setImp(null); }} />;
+  if (imp) return <DoorImport model={model} files={imp} onBack={() => setImp(null)} onCommit={(ops, label, msg) => { if (!onCommit(ops, label)) return; toast(msg); setImp(null); }} />;
+  if (linking) return <DoorLinkDialog model={model} ids={linking.ids} measure={linking.ms} readOnly={readOnly} onClose={() => setLinking(null)} onCommit={onCommit} toast={toast} />;
+  const on = rows.filter((d) => picked.has(d.id));
+  const pickRows = (ids: string[], yes: boolean) => setPicked((s) => { const n = new Set(s); for (const id of ids) yes ? n.add(id) : n.delete(id); return n; });
+  const count = (l: DoorRow[]) => l.reduce((n, d) => n + (model.doorCount.get(d.id) ?? 0), 0);
+  const sub = (l: DoorRow[]) => l.reduce((n, d) => n + subframeTotal(model, d.id), 0);
 
   return (
-    <Modal wide title="Door schedule" onClose={onClose} sub={<>Each door placed on a wall (<kbd>D</kbd> while measuring a wall) - or counted where there is no wall with the Count tool's <kbd>D</kbd> - takes its size from here: the structural opening comes off the wall and carries the lintel; without one, the clear opening is used. Change a size here and every door with that tag follows.</>}>
+    <Modal wide cls="doorsched" title="Door schedule" onClose={onClose} sub={<>Each door placed on a wall (<kbd>D</kbd> while measuring a wall) - or counted where there is no wall with the Count tool's <kbd>D</kbd> - takes its size from here: the structural opening comes off the wall and carries the lintel; without one, the clear opening is used. Change a size here and every door with that tag follows.</>}>
       <SchedTabs tab="doors" onTab={onTab} />
       <div className="dsched-bar">
         <input className="input sm" placeholder="Find a door" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -481,16 +524,30 @@ export function DoorScheduleDialog({ model, readOnly, onCommit, onLink, onClose,
       </div>
       {err && <div className="warnbox" style={{ margin: '8px 0' }}><TIcon k="warn" /><div>{err}</div></div>}
       {uns > 0 && <div className="warnbox" style={{ margin: '8px 0' }}><TIcon k="warn" /><div><b>{uns} door{uns > 1 ? 's' : ''} on the drawings {uns > 1 ? 'are' : 'is'} not in the schedule</b> (row deleted) — counted with {uns > 1 ? 'their' : 'its'} last size. Add the tag again and {uns > 1 ? 'they go' : 'it goes'} back on it.</div></div>}
+      {noSub.length > 0 && <div className="warnbox spanel-off" data-nosubsize={noSub.length}><TIcon k="warn" /><div title={noSizeWords(noSub)}>{noSizeWords(noSub, 8)}.</div></div>}
+      {on.length > 0 && (
+        <div className="dsched-pick" data-doorspicked={on.length}>
+          <b>{on.length} door{on.length > 1 ? 's' : ''} picked</b>
+          <span>Subframe</span>
+          <span className="seg">{(['auto', 'on', 'off'] as const).map((v) => <button key={v} data-subset={v} className={on.every((d) => (d.sf ?? 'auto') === v) ? 'on' : ''} onClick={() => setSub(on.map((d) => d.id), v)}>{SUBSET[v]}</button>)}</span>
+          <button className="btn sm ghost" disabled={!!noLink(on.map((d) => d.id))} title={noLink(on.map((d) => d.id))} onClick={() => setLinking({ ids: on.map((d) => d.id), ms: 'sfr' })}><TIcon k="link" /> Link their subframe…</button>
+          <button className="btn sm ghost" onClick={() => setPicked(new Set())}>Pick none</button>
+        </div>
+      )}
       <div className="dsched-wrap">
         <table className="qtbl dsched">
           <thead>
-            <tr><th>Tag</th><th>Description</th><th>Location</th><th className="r" colSpan={2}>Structural W × H mm</th><th className="r" colSpan={2}>Clear W × H mm</th><th className="r" title="Doors placed on shared walls, and counted where there is no wall (× repeats)">Placed</th><th>BOQ</th><th /></tr>
+            <tr><th>Tag</th><th>Description</th><th>Location</th><th className="r" colSpan={2}>Structural W × H mm</th><th className="r" colSpan={2}>Clear W × H mm</th><th className="r" title="Doors placed on shared walls, and counted where there is no wall (× repeats)">Placed</th><th>BOQ</th>
+              <th title="Two sides and the top of the structural opening (without one: the clear opening). Automatic: every door, except one whose description says it is metal">
+                {!readOnly && <input type="checkbox" data-pickall title="Pick all the doors shown" disabled={!rows.length} checked={rows.length > 0 && on.length === rows.length} onChange={(e) => pickRows(rows.map((d) => d.id), e.target.checked)} />} Subframe</th>
+              <th className="r">m / door</th><th className="r">Total m</th><th>BOQ</th><th /></tr>
           </thead>
           <tbody>
             {rows.map((d) => {
               const n = model.doorCount.get(d.id) ?? 0;
               const pl = placed.get(d.id) ?? 0;
-              const links = model.linksByItem.get(d.id)?.length ?? 0;
+              const links = doorLinks(model, d.id, 'cnt').length, subLinks = doorLinks(model, d.id, 'sfr').length;
+              const one = subframeOf(d);
               return (
                 <tr key={d.id}>
                   <td><span className="tagcell"><Cell value={d.tag} disabled={readOnly} onSave={(v) => rename(d, v)} />{d.app && <span className="tagapp" title="Added in the app (not from an Excel file): a later import keeps it">app</span>}</span></td>
@@ -500,7 +557,18 @@ export function DoorScheduleDialog({ model, readOnly, onCommit, onLink, onClose,
                     <td key={k} className="r"><Cell num value={mmOf(d[k])} placeholder="—" disabled={readOnly} onSave={(v) => setField(d, k, v)} /></td>
                   ))}
                   <td className="r num">{n || (pl ? <span className="faint" title="Placed only on private take-offs">0</span> : '—')}</td>
-                  <td>{!readOnly ? <button className={'btn sm ghost' + (links ? ' ok' : '')} onClick={() => onLink(d.id)} title="Link the number of these doors to a BOQ line"><TIcon k="link" />{links || ''}</button> : links ? <TIcon k="link" /> : null}</td>
+                  <td>{!readOnly ? <button className={'btn sm ghost' + (links ? ' ok' : '')} disabled={!!noLink([d.id])} onClick={() => onLink(d.id)} title={noLink([d.id]) || 'Link the number of these doors to a BOQ line'}><TIcon k="link" />{links || ''}</button> : links ? <TIcon k="link" /> : null}</td>
+                  <td><span className="dsub">
+                    {!readOnly && <input type="checkbox" data-pick title="Pick this door, to set the subframe of several at once" checked={picked.has(d.id)} onChange={(e) => pickRows([d.id], e.target.checked)} />}
+                    {readOnly ? (d.sf ? '' : 'automatic: ') + subframeWhy(d) : (
+                      <select className="input sm" data-sub value={d.sf ?? 'auto'} onChange={(e) => setSub([d.id], e.target.value as SubframeSet)}>
+                        <option value="auto">automatic: {subframeWhy({ desc: d.desc })}</option><option value="on">yes</option><option value="off">no</option>
+                      </select>
+                    )}
+                  </span></td>
+                  <td className="r" data-subone>{one === null ? <span className="warnt">no size</span> : one ? fq(one, 'sfr') : <span className="faint">—</span>}</td>
+                  <td className="r" data-subtotal>{one && n ? fq(subframeTotal(model, d.id), 'sfr') : <span className="faint">—</span>}</td>
+                  <td>{!hasSubframe(d) && !subLinks ? null : !readOnly ? <button className={'btn sm ghost' + (subLinks ? ' ok' : '')} data-sublink disabled={!!noLink([d.id])} onClick={() => setLinking({ ids: [d.id], ms: 'sfr' })} title={noLink([d.id]) || 'Link the subframe of these doors to a BOQ line'}><TIcon k="link" />{subLinks || ''}</button> : subLinks ? <TIcon k="link" /> : null}</td>
                   <td>
                     {!readOnly && (sure === d.id
                       ? <button className="btn sm danger" onClick={() => { onCommit(deleteDoorOps(model, d.id), 'Deleted door'); setSure(null); }}>{pl ? `Delete — ${pl} placed keep this size` : 'Delete'}</button>
@@ -509,8 +577,14 @@ export function DoorScheduleDialog({ model, readOnly, onCommit, onLink, onClose,
                 </tr>
               );
             })}
-            {model.doors.length === 0 && <tr><td colSpan={10} className="hint">No doors yet — import the schedule from Excel, add them here, or type a new tag when you place a door.</td></tr>}
+            {model.doors.length === 0 && <tr><td colSpan={14} className="hint">No doors yet — import the schedule from Excel, add them here, or type a new tag when you place a door.</td></tr>}
           </tbody>
+          {rows.length > 0 && (
+            <tfoot><tr data-doortotal>
+              <td colSpan={7}>Total{rows.length < model.doors.length ? ` of the ${rows.length} shown` : ''}</td>
+              <td className="r">{fq(count(rows), 'cnt')}</td><td /><td /><td /><td className="r">{fq(sub(rows), 'sfr')}</td><td /><td />
+            </tr></tfoot>
+          )}
         </table>
       </div>
       <div className="actions">
@@ -527,14 +601,46 @@ export function DoorScheduleDialog({ model, readOnly, onCommit, onLink, onClose,
   );
 }
 
-/** an Excel door schedule against the one in the project: what is new, what changed (field by field) */
-function DoorImport({ model, imp, onBack, onCommit }: { model: QtoModel; imp: { file: string; wb: XWorkbook; plan: DoorSheetPlan }; onBack: () => void; onCommit: (ops: Op[], label: string, msg: ReactNode) => void }) {
-  const [sheet, setSheet] = useState(imp.plan.sheet);
-  const [header, setHeader] = useState(imp.plan.header);
-  const [cols, setCols] = useState<DoorCols>(imp.plan.cols);
-  const heads = useMemo(() => { try { return headsOf(imp.wb, sheet, header); } catch { return new Map<number, string>(); } }, [imp.wb, sheet, header]);
-  const rows = useMemo<DoorIn[]>(() => { try { return doorRows(imp.wb, { sheet, header, cols }); } catch { return []; } }, [imp.wb, sheet, header, cols]);
-  const plan: DoorPlan = useMemo(() => planDoorImport(model, rows), [model, rows]);
+const baseName = (p: string) => p.split(/[\\/]/).pop()!;
+/** what is read of one file: a sheet, its headings and columns. `of`: the rows of another part that do not line up with its
+ *  headings, read with columns of their own */
+interface ImpPart { id: number; file: string; wb: XWorkbook; sheet: string; header: number; all: DoorCols; mode: SizeMode; note: string; of?: number;
+  /** the file's sheets that can be read as a door schedule */ fits: string[]; /** its other sheets, as they were left */ looks: ReadonlyMap<string, Look<DoorCols>> }
+interface PartRead { cols: DoorCols; rows: DoorIn[]; /** rows off the headings, not read by a part of theirs either */ off: number[]; /** two rows of the table run into one */ two: number[]; /** read, with a size unlikely for a door */ odd: number[]; only?: ReadonlySet<number> }
+
+/** what is needed: the tag, and the opening's sizes. A file with clear opening sizes only will do with those ('' = all there) */
+function doorLacks(mode: SizeMode, all: DoorCols, cols: DoorCols): { clearOnly: boolean; why: string } {
+  const clearSized = cols.csz !== undefined || (cols.cw !== undefined && cols.ch !== undefined);
+  const clearOnly = clearSized && all.sw === undefined && all.sh === undefined && all.ssz === undefined;
+  const sized = clearOnly || (mode === 'two' ? [cols.sw, cols.sh] : [cols.ssz]).every((c) => c !== undefined);
+  return { clearOnly, why: cols.tag === undefined ? 'Door no. is not chosen' : !sized ? `${mode === 'one' ? 'Width × height' : cols.sw === undefined ? 'Width' : 'Height'} is not chosen` : '' };
+}
+
+/** an Excel door schedule (one file, or several) against the one in the project: what is new, what changed (field by field) */
+function DoorImport({ model, files, onBack, onCommit }: { model: QtoModel; files: ImpPart[]; onBack: () => void; onCommit: (ops: Op[], label: string, msg: ReactNode) => void }) {
+  const [parts, setParts] = useState(files);
+  const [at, setAt] = useState(0);
+  const read = useMemo(() => {
+    const out = new Map<number, PartRead>();
+    for (const p of parts) {
+      const cols = doorColsFor(p.mode, p.all);
+      const only = p.of !== undefined ? new Set(out.get(p.of)?.off) : undefined;
+      const none = { rows: [], off: [], two: [], odd: [] };
+      let r: Pick<PartRead, 'rows' | 'off' | 'two' | 'odd'> = none;
+      try { r = doorSheet(p.wb, { sheet: p.sheet, header: p.header, cols }, only); } catch { /* a sheet that can't be read */ }
+      // (a door without its sizes' columns chosen is none yet, one file among several)
+      out.set(p.id, { cols, only, ...(parts.length > 1 && doorLacks(p.mode, p.all, cols).why ? none : r) });
+    }
+    // (the rows a part of their own reads are not left out)
+    for (const p of parts) if (p.of !== undefined) out.set(p.of, { ...out.get(p.of)!, off: [] });
+    return out;
+  }, [parts]);
+  const part = parts[at], { cols, only } = read.get(part.id)!, { all, mode, sheet, header } = part;
+  const setPart = (p: Partial<ImpPart>) => setParts((ps) => ps.map((x) => (x.id === part.id ? { ...x, ...p } : x)));
+  const rows = useMemo(() => (parts.length === 1 ? read.get(parts[0].id)!.rows : parts.flatMap((p) => read.get(p.id)!.rows)), [parts, read]);
+  // (a mark with several sizes: the one picked for it, or a row per size)
+  const [picks, setPicks] = useState<ReadonlyMap<string, string>>(new Map());
+  const plan: DoorPlan = useMemo(() => planDoorImport(model, rows, picks), [model, rows, picks]);
   // what to take: per row (by tag), per changed field; new / back rows: in or out
   const [skip, setSkip] = useState<Set<string>>(new Set());
   const [drop, setDrop] = useState<Set<string>>(new Set());
@@ -543,6 +649,41 @@ function DoorImport({ model, imp, onBack, onCommit }: { model: QtoModel; imp: { 
   const added = plan.rows.filter((r) => r.k === 'new' || r.k === 'back');
   const changed = plan.rows.filter((r) => r.k === 'changed');
   const same = plan.rows.filter((r) => r.k === 'same').length;
+  const look = (s: string, h?: number) => {
+    const looks = new Map(part.looks).set(sheet, { header, all, mode });
+    const next = h !== undefined ? { header: h, ...guessDoorsAt(part.wb, s, h) } : looks.get(s) ?? startDoorsAt(part.wb, s);
+    // (rows read with columns of their own were rows of what was shown before)
+    setParts((ps) => ps.filter((x) => x.of !== part.id).map((x) => (x.id === part.id ? { ...x, sheet: s, ...next, looks } : x)));
+  };
+  const pickCol = (k: string, c: number | null) => { const n: Record<string, number | undefined> = { ...all, [k]: c ?? undefined }; if (c === null) delete n[k]; setPart({ all: n as DoorCols }); };
+  /** the rows of a part that are off its headings: read with columns of their own, the same ones moved to where they fit */
+  const readOff = (p: ImpPart) => {
+    const own = colsForOff(p.wb, { sheet: p.sheet, header: p.header, cols: read.get(p.id)!.cols }, read.get(p.id)!.off);
+    const i = parts.indexOf(p) + 1;
+    setParts((ps) => [...ps.slice(0, i), { ...p, id: Math.max(...ps.map((x) => x.id)) + 1, all: own, mode: doorModeOf(own), note: '', of: p.id }, ...ps.slice(i)]);
+    setAt(i);
+  };
+  const leaveOff = () => { setParts((ps) => ps.filter((x) => x.id !== part.id)); setAt(Math.max(0, at - 1)); };
+  const partName = (p: ImpPart) => baseName(p.file) + (p.of !== undefined ? `, ${read.get(p.id)!.only!.size} rows off its headings` : '');
+  const { clearOnly, why } = doorLacks(mode, all, cols);
+  const need = (k: string, label: string): PickField => ({ k, label, need: k === 'tag' || !clearOnly });
+  const fields: PickField[] = [need('tag', 'Door no.'), ...(mode === 'two' ? [need('sw', 'Width'), need('sh', 'Height')] : [need('ssz', 'Width × height')]),
+    { k: 'desc', label: 'Description' }, { k: 'loc', label: 'Location' }];
+  // (the clear opening in its own form when the file has it that way)
+  const clearOne = cols.csz !== undefined || (mode === 'one' && cols.cw === undefined && cols.ch === undefined);
+  const more = { title: 'Clear opening sizes too (optional)', fields: clearOne ? [{ k: 'csz', label: 'Width × height' }] : [{ k: 'cw', label: 'Width' }, { k: 'ch', label: 'Height' }] };
+  // (one file among several that is not read: said above the list, the others can go in)
+  const reason = parts.length === 1 && why ? why : rows.length ? '' : 'No doors read with these columns';
+  const lacking = parts.length > 1 ? parts.filter((p) => !read.get(p.id)!.rows.length) : [];
+  const offs = parts.filter((p) => read.get(p.id)!.off.length);
+  const nOff = offs.reduce((n, p) => n + read.get(p.id)!.off.length, 0);
+  const twos = parts.filter((p) => read.get(p.id)!.two.length);
+  const nTwo = twos.reduce((n, p) => n + read.get(p.id)!.two.length, 0);
+  // (0.24.0, A6: 90 x 210 mm, 9 x 21 m - read, and said: a gate may really be 7 m wide)
+  const odds = parts.filter((p) => read.get(p.id)!.odd.length);
+  const nOdd = odds.reduce((n, p) => n + read.get(p.id)!.odd.length, 0);
+  const oddTag = (d: Pick<DoorIn, 'sw' | 'sh' | 'cw' | 'ch'>) => oddSize(d) && <span className="tagapp" data-oddsize title="Under 300 mm or over 6 m is unlikely for a door: check the columns and the unit in their headings">check the size</span>;
+  const noSize = rows.filter((r) => !(r.sw && r.sh) && !(r.cw && r.ch)).length;
   const toggle = (k: string) => setSkip((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const apply = () => {
     const take = new Map<string, Set<DoorField> | true>();
@@ -555,46 +696,56 @@ function DoorImport({ model, imp, onBack, onCommit }: { model: QtoModel; imp: { 
     }
     const r = applyDoorPlanOps(model, plan, take, [...drop]);
     if (!r.ops.length) { onBack(); return; }
-    const name = imp.file.split(/[\\/]/).pop();
-    onCommit(r.ops, 'Door schedule from Excel', <span>Door schedule from <b>{name}</b>: {r.added} added, {r.updated} changed{r.removed ? `, ${r.removed} removed` : ''}.</span>);
+    const name = files.length > 1 ? files.length + ' files' : baseName(files[0].file);
+    onCommit(r.ops, 'Door schedule from Excel', <span>Door schedule from <b>{name}</b>: {r.added} added, {r.updated} changed{r.removed ? `, ${r.removed} removed` : ''}.{nOff + nTwo ? ` ${nOff + nTwo} row${nOff + nTwo > 1 ? 's' : ''} of the file left out.` : ''}</span>);
   };
-  const colChoice = (k: DoorCol) => (
-    <label key={k} className="dmap">
-      <span>{DOOR_COL_LABEL[k]}</span>
-      <select className="input sm" value={cols[k] ?? ''} onChange={(e) => setCols((c) => { const n = { ...c }; if (e.target.value) n[k] = Number(e.target.value); else delete n[k]; return n; })}>
-        <option value="">—</option>
-        {[...heads.entries()].map(([c, t]) => <option key={c} value={c}>{t}</option>)}
-      </select>
-    </label>
-  );
   return (
-    <Modal wide title="Door schedule from Excel" onClose={onBack} sub={<>From <b>{imp.file.split(/[\\/]/).pop()}</b>. Doors are matched by tag. Nothing changes until you press <b>Update the schedule</b>.</>}>
-      <details className="dsched-map">
-        <summary>Columns read: {(Object.keys(cols) as DoorCol[]).map((k) => { const u = ['sw', 'sh', 'cw', 'ch'].includes(k) ? unitOfHeading(heads.get(cols[k]!) ?? '') : ''; return DOOR_COL_LABEL[k] + (u ? ` (${u})` : ''); }).join(', ') || 'none'} — sheet “{sheet}”, headings on row {header}</summary>
-        <div className="dmaps">
-          <label className="dmap"><span>Sheet</span>
-            <select className="input sm" value={sheet} onChange={(e) => setSheet(e.target.value)}>{imp.wb.sheetNames.filter((s) => s.state === 'visible').map((s) => <option key={s.name}>{s.name}</option>)}</select>
-          </label>
-          <label className="dmap"><span>Headings on row</span><input className="input sm num" defaultValue={header} onBlur={(e) => { const n = Math.round(Number(e.target.value)); if (n >= 1) setHeader(n); }} /></label>
-          {(['tag', 'desc', 'loc', 'sw', 'sh', 'cw', 'ch', 'ssz', 'csz'] as DoorCol[]).map(colChoice)}
-        </div>
-        <p className="hint">Sizes are in the unit a column's heading names: (mm), (cm) or (m). Without one, over 20 is millimetres, else metres; a cell with its own unit (90 cm) keeps it. One “size” column (900 × 2100) gives both width and height.</p>
-      </details>
+    <Modal wide title="Door schedule from Excel" onClose={onBack} sub={<>Doors are matched by tag. Nothing changes until you press <b>Import</b>.</>}>
+      {part.note && !read.get(part.id)!.rows.length && <div className="warnbox" style={{ margin: '0 0 10px' }}><TIcon k="warn" /><div>{part.note}</div></div>}
+      <SchedPanel key={part.id} wb={part.wb} file={baseName(part.file)} noun="Doors" sheet={sheet} header={header} fits={part.fits} onLook={look} rowCount={read.get(part.id)!.rows.length} markCol={cols.tag} only={only}
+        files={parts.length > 1 ? { n: files.length, names: parts.map(partName), at, onAt: setAt } : undefined}
+        ask={{ question: 'Width and height are in:', two: 'two columns', one: 'one column (900 × 2100)' }} mode={mode} onMode={(m) => setPart({ mode: m })} fields={fields} more={more} cols={cols} onCol={pickCol} />
+      {only && <p className="hint" style={{ margin: '0 0 8px' }}>These are the {only.size} rows that do not line up with the headings: check the values beside each column. <button className="linkbtn" data-leaveoff onClick={leaveOff}>Leave them out</button></p>}
+      {lacking.length > 0 && (
+        <div className="warnbox spanel-off" data-lacking={lacking.length}><TIcon k="warn" /><div>
+          <b>No doors read in {lacking.length === 1 ? 'one' : lacking.length} of the {files.length > 1 ? files.length + ' files' : 'two sets of columns'}</b>, choose the columns by hand: {lacking.map((p, i) => <Fragment key={p.id}>{i > 0 && ', '}<button className="linkbtn" onClick={() => setAt(parts.indexOf(p))}>{partName(p)}</button></Fragment>)}
+        </div></div>
+      )}
+      {offs.length > 0 && (
+        <div className="warnbox spanel-off" data-off={nOff}><TIcon k="warn" /><div>
+          <b>{nOff} row{nOff === 1 ? ' does' : 's do'} not line up with the headings</b> and {nOff === 1 ? 'is' : 'are'} left out:
+          {offs.map((p) => (
+            <div key={p.id}>{parts.length > 1 && <>{partName(p)}, </>}{rowsInWords(read.get(p.id)!.off)} <button className="linkbtn" data-readoff onClick={() => readOff(p)}>Pick {read.get(p.id)!.off.length === 1 ? 'its' : 'their'} columns</button></div>
+          ))}
+        </div></div>
+      )}
+      {nTwo > 0 && (
+        <div className="warnbox spanel-off" data-two={nTwo}><TIcon k="warn" /><div>
+          <b>{nTwo} row{nTwo === 1 ? ' holds' : 's hold'} two doors run into one</b> and {nTwo === 1 ? 'is' : 'are'} left out: {twos.map((p) => (parts.length > 1 ? partName(p) + ', ' : '') + rowsInWords(read.get(p.id)!.two)).join('; ')}. Give each door its own row in the file to read them.
+        </div></div>
+      )}
+      {nOdd > 0 && (
+        <div className="warnbox spanel-off" data-odd={nOdd}><TIcon k="warn" /><div>
+          <b>{nOdd} row{nOdd === 1 ? ' has a size' : 's have sizes'} unlikely for a door</b> (under 300 mm or over 6 m): {odds.map((p) => (parts.length > 1 ? partName(p) + ', ' : '') + rowsInWords(read.get(p.id)!.odd)).join('; ')}. Check the columns and the unit in their headings: {nOdd === 1 ? 'it is' : 'they are'} imported as read.
+        </div></div>
+      )}
       <div className="dsum">
-        <span><b>{rows.length}</b> doors in the file</span>
+        <span><b>{rows.length}</b> doors read, {noSize} without a size</span>
+        {plan.rows.length < rows.length && <span data-marks><b>{plan.rows.length}</b> marks</span>}
         <span><b>{added.length}</b> new</span>
         <span><b>{changed.length}</b> changed</span>
         <span>{same} the same</span>
         {plan.missing.length > 0 && <span><b>{plan.missing.length}</b> in the schedule, not in the file</span>}
-        {plan.dupes.length > 0 && <span className="bad" title={plan.dupes.join(', ')}>{plan.dupes.length} tag{plan.dupes.length > 1 ? 's' : ''} twice in the file (first one used)</span>}
+        {plan.descs.length > 0 && <span title={plan.descs.join(', ')}>{plan.descs.length} mark{plan.descs.length > 1 ? 's' : ''} with several descriptions (the commonest is taken)</span>}
       </div>
       <div className="dsched-wrap">
+        <SizesPicker several={plan.several} noun="door" onPick={(ps) => setPicks((m) => new Map([...m, ...ps]))} />
         {changed.length > 0 && (
           <>
             <h5>Changed — tick what to take from the file</h5>
             {changed.map((r) => (
               <div key={r.tag} className="dchg">
-                <label className="check"><input type="checkbox" checked={!skip.has(key(r.tag))} onChange={() => toggle(key(r.tag))} /> <b>{r.tag}</b></label>
+                <label className="check"><input type="checkbox" checked={!skip.has(key(r.tag))} onChange={() => toggle(key(r.tag))} /> <b>{r.tag}</b></label>{oddTag(r.row)}
                 {r.ch.map(([fld, ov, nv]) => (
                   <label key={fld} className={'check dfield' + (skip.has(key(r.tag)) ? ' off' : '')}>
                     <input type="checkbox" disabled={skip.has(key(r.tag))} checked={!skip.has(key(r.tag, fld))} onChange={() => toggle(key(r.tag, fld))} />
@@ -611,7 +762,7 @@ function DoorImport({ model, imp, onBack, onCommit }: { model: QtoModel; imp: { 
             {added.map((r) => (
               <label key={r.tag} className="check dchg">
                 <input type="checkbox" checked={!skip.has(key(r.tag))} onChange={() => toggle(key(r.tag))} />
-                <b>{r.tag}</b> {r.row.desc && <span>{r.row.desc}</span>} <span className="faint">{mmOf(r.row.sw)}{r.row.sh ? ' × ' + mmOf(r.row.sh) : ''}{r.row.cw ? ` (clear ${mmOf(r.row.cw)}${r.row.ch ? ' × ' + mmOf(r.row.ch) : ''})` : ''}</span>
+                <b>{r.tag}</b> {r.row.desc && <span>{r.row.desc}</span>} <span className="faint">{mmOf(r.row.sw)}{r.row.sh ? ' × ' + mmOf(r.row.sh) : ''}{r.row.cw ? ` (clear ${mmOf(r.row.cw)}${r.row.ch ? ' × ' + mmOf(r.row.ch) : ''})` : ''}</span> {oddTag(r.row)}
                 {r.k === 'back' && <span className="tagapp" title="It was in the schedule before and was deleted: it comes back with its BOQ links, and doors still placed with it go back on it">back</span>}
               </label>
             ))}
@@ -629,12 +780,8 @@ function DoorImport({ model, imp, onBack, onCommit }: { model: QtoModel; imp: { 
             ))}
           </>
         )}
-        {!rows.length && <p className="hint">No doors read with these columns. Open “Columns read” above and pick the tag and size columns.</p>}
       </div>
-      <div className="actions">
-        <button className="btn" onClick={onBack}>Back</button>
-        <button className="btn primary" disabled={!rows.length} onClick={apply}>Update the schedule</button>
-      </div>
+      <SchedActions reason={reason} count={plan.rows.filter((r) => !skip.has(key(r.tag))).length} noun={plan.rows.length < rows.length ? 'door mark' : 'door'} apply="data-doorapply" onBack={onBack} onApply={apply} />
     </Modal>
   );
 }
@@ -822,7 +969,7 @@ export function AutoCountDialog({ target, isDoor, find, onClose, onShow }: {
   const others = keptGroups.filter((g) => !doorGroups.includes(g));
   const many = others.length > 1;
   return (
-    <Modal title="Count by tag on this sheet" onClose={onClose} sub="Finds a tag written on the sheet (door marks, fixture codes, room numbers…). Each one found is shown on the drawing: click any to leave it out, then count the rest. Symbols without text: in the next version.">
+    <Modal title="Count by tag on this sheet" onClose={onClose} sub="Finds a tag written on the sheet (door marks, fixture codes, room numbers…). Each one found is shown on the drawing: click any to leave it out, then count the rest.">
       <div className="acrow">
         <input className="input" autoFocus placeholder="Tag, e.g. D01 or SD-1" value={q} onChange={(e) => { setQ(e.target.value); setRes(null); }} onKeyDown={(e) => e.key === 'Enter' && go()} />
         <span className="seg">
@@ -832,7 +979,7 @@ export function AutoCountDialog({ target, isDoor, find, onClose, onShow }: {
         </span>
         <button className="btn primary" disabled={!q.trim() || busy} onClick={go}>{busy ? 'Looking…' : 'Find'}</button>
       </div>
-      {res && !res.found.length && <div className="warnbox" style={{ marginTop: 10 }}><TIcon k="warn" /><div>“{res.q}” is not written anywhere on this sheet as text. (Some drawings have their text turned into lines when they are exported: then only the symbol finder of the next version can find them.)</div></div>}
+      {res && !res.found.length && <div className="warnbox" style={{ marginTop: 10 }}><TIcon k="warn" /><div>“{res.q}” is not written anywhere on this sheet as text. (Some drawings have their text turned into lines when they are exported: count those by hand, with the Count tool.)</div></div>}
       {groups.length > 0 && (
         <div className="acres">
           {groups.map((g) => (

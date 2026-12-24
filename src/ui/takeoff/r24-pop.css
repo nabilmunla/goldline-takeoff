@@ -1,0 +1,11 @@
+/* v0.24 the common popover (Popover.tsx) and what is in it. Above dialogs (50-61), row menus (70) and the colour picker (80);
+   under the code list (90) and the help card. */
+.pop24 { position: fixed; z-index: 85; box-sizing: border-box; max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain; padding: 6px; background: var(--paper); color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-lg); }
+
+/* Finalize and the schedules: the headings to show (StructSummary.tsx HeadsFilter). The list scrolls, search and foot stay */
+.pop24.fs-heads { display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+.pop24.fs-heads .input { flex: none; width: 100%; }
+.fs-heads .fs-headlist { overflow: auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; max-height: 310px; padding: 4px 0; }
+.fs-heads .fs-headlist .check { flex: none; }
+.fs-heads .check.inh { opacity: 0.6; }
+.fs-heads .fs-headfoot { flex: none; display: flex; justify-content: space-between; gap: 8px; align-items: center; border-top: 1px solid var(--border); padding-top: 5px; font-size: 11.5px; }

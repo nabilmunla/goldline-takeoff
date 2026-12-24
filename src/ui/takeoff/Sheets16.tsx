@@ -139,7 +139,7 @@ function useTabDrag(o: { onMove?: (e: PointerEvent, out: boolean) => void; onDro
   return { handlers: { onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: cancel, onLostPointerCapture: cancel }, dragged };
 }
 
-export function SheetTabs({ model, tabs, cur, onPick, onClose, onAdd, onUndock, onShowFloat, dropHere, onMove, onCloseOthers, onDuplicate, onSide }: {
+export function SheetTabs({ model, tabs, cur, onPick, onClose, onAdd, onUndock, onShowFloat, dropHere, onMove, onCloseOthers, onDuplicate, onSide, end }: {
   model: QtoModel;
   tabs: SheetTab[];
   cur: string | null;
@@ -158,15 +158,19 @@ export function SheetTabs({ model, tabs, cur, onPick, onClose, onAdd, onUndock, 
   onDuplicate?: (id: string) => void;
   /** v0.18.1 into the pane beside the main one (and back) */
   onSide?: (id: string, on: boolean) => void;
+  /** v0.24 at the right end of the row, beside the tabs that scroll: what is measured into */
+  end?: ReactNode;
 }) {
   const [tear, setTear] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [dropAt, setDropAt] = useState<{ id: string; after: boolean } | null>(null);
-  // the tab in use is kept in view
-  useEffect(() => { if (cur) document.querySelector(`[data-maintabs] [data-tab="${CSS.escape(cur)}"]`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); }, [cur, tabs.length]);
-  if (!tabs.length) return null;
+  // the tab in use is kept in view (also when the chip beside the tabs takes some of their room)
+  const ended = !!end;
+  useEffect(() => { if (cur) document.querySelector(`[data-maintabs] [data-tab="${CSS.escape(cur)}"]`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); }, [cur, tabs.length, ended]);
+  if (!tabs.length && !end) return null;
   const mt = menu ? tabs.find((t) => t.id === menu.id) : null;
   return (
+    <div className="qto-tabrow">
     <HScroll className={'qto-tabs' + (dropHere ? ' drophere' : '')} wrapClass="qto-tabwrap" attrs={{ role: 'tablist', 'aria-label': 'Open sheets', 'data-maintabs': true }}>
       {tabs.map((t) => (
         <OneTab key={t.id} model={model} t={t} on={t.id === cur} tear={tear === t.id} setTear={setTear} onPick={onPick} onClose={onClose} onUndock={onUndock} onShowFloat={onShowFloat}
@@ -179,11 +183,13 @@ export function SheetTabs({ model, tabs, cur, onPick, onClose, onAdd, onUndock, 
           <button className="mi" data-tabmenu="close" onClick={() => { setMenu(null); onClose(mt.id); }}><span className="ck" /><span className="lb">Close</span><span className="kb">Ctrl+W</span></button>
           <button className="mi" data-tabmenu="others" disabled={tabs.filter((t) => !t.fl).length < 2} onClick={() => { setMenu(null); onCloseOthers?.(mt.id); }}><span className="ck" /><span className="lb">Close others</span></button>
           <button className="mi" data-tabmenu="dup" disabled={!mt.dwg} onClick={() => { setMenu(null); onDuplicate?.(mt.id); }} title="A second tab on the same sheet: another part of it side by side (give one its own window)"><span className="ck" /><span className="lb">Duplicate</span></button>
-          {!mt.fl && mt.dwg && onSide && <button className="mi" data-tabmenu="side" onClick={() => { setMenu(null); onSide(mt.id, !mt.sd); }} title="Two sheets (or two parts of one: Duplicate first) next to each other in this window, each with its own zoom"><span className="ck">◧</span><span className="lb">{mt.sd ? 'Back from the side' : 'Side by side'}</span></button>}
-          {!mt.fl && mt.dwg && onUndock && <button className="mi" data-tabmenu="pop" onClick={() => { setMenu(null); onUndock(mt.id); }}><span className="ck">⧉</span><span className="lb">Open in its own window</span></button>}
+          {!mt.fl && mt.dwg && onSide && <button className="mi" data-tabmenu="side" onClick={() => { setMenu(null); onSide(mt.id, !mt.sd); }} title="Two sheets (or two parts of one: Duplicate first) next to each other in this window, each with its own zoom"><span className="ck"><TIcon k="side" size={13} /></span><span className="lb">{mt.sd ? 'Back from the side' : 'Side by side'}</span></button>}
+          {!mt.fl && mt.dwg && onUndock && <button className="mi" data-tabmenu="pop" onClick={() => { setMenu(null); onUndock(mt.id); }}><span className="ck"><TIcon k="popout" size={13} /></span><span className="lb">Open in its own window</span></button>}
         </PopMenu>
       )}
     </HScroll>
+    {end}
+    </div>
   );
 }
 
@@ -217,7 +223,7 @@ function OneTab({ model, t, on, tear, setTear, onPick, onClose, onUndock, onShow
       aria-selected={on}
       data-tab={t.id}
       className={'qtab' + (on ? ' on' : '') + (t.fl ? ' away' : '') + (t.sd ? ' side' : '') + (tear ? ' tearing' : '') + (t.dwg ? '' : ' empty') + dropCls}
-      title={t.fl ? tip + '\nIn its own window - click to bring that window to the front' : t.dwg ? tip + '\nDrag it along to move it, out of the window (or ⧉) to give it its own window · Middle-click or Ctrl+W closes · Ctrl+Tab next · right-click for more' : tip}
+      title={t.fl ? tip + '\nIn its own window - click to bring that window to the front' : t.dwg ? tip + '\nDrag it along to move it, out of the window (or the button on it) to give it its own window · Middle-click or Ctrl+W closes · Ctrl+Tab next · right-click for more' : tip}
       onClick={() => { if (drag.dragged.current) { drag.dragged.current = false; return; } if (t.fl) onShowFloat?.(t.id); else onPick(t.id); }}
       onContextMenu={(e) => { e.preventDefault(); onMenu(e.clientX, e.clientY); }}
       {...(t.fl ? {} : drag.handlers)}
@@ -225,10 +231,10 @@ function OneTab({ model, t, on, tear, setTear, onPick, onClose, onUndock, onShow
       onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(t.id); } }}
     >
-      {t.fl && <span className="qtab-win" aria-hidden>⧉</span>}
-      {t.sd && <span className="qtab-win" aria-hidden title="In the pane beside">◧</span>}
+      {t.fl && <span className="qtab-win" aria-hidden><TIcon k="popout" size={11} /></span>}
+      {t.sd && <span className="qtab-win" aria-hidden title="In the pane beside"><TIcon k="side" size={12} /></span>}
       <span className="qtab-t">{label}</span>
-      {!t.fl && onUndock && t.dwg && <button className="qtab-pop" data-tabpop title="Open this sheet in its own window (or drag the tab out of the window)" onClick={(e) => { e.stopPropagation(); onUndock(t.id); }}>⧉</button>}
+      {!t.fl && onUndock && t.dwg && <button className="qtab-pop" data-tabpop title="Open this sheet in its own window (or drag the tab out of the window)" onClick={(e) => { e.stopPropagation(); onUndock(t.id); }}><TIcon k="popout" size={12} /></button>}
       <button className="qtab-x" title="Close (Ctrl+W)" onClick={(e) => { e.stopPropagation(); onClose(t.id); }}>×</button>
     </div>
   );
@@ -238,11 +244,13 @@ function OneTab({ model, t, on, tear, setTear, onPick, onClose, onUndock, onShow
  * v0.16.4 the tab of a sheet window: drag it back onto the main window's tab strip (or the button) to put the
  * sheet back there. `strip`: where that strip is on the screen (asked when the drag starts).
  */
-export function FloatTab({ model, t, on, onDock, strip, onOver }: {
+export function FloatTab({ model, t, on, onDock, strip, onOver, end }: {
   model: QtoModel; t: SheetTab; on: boolean;
   onDock: (id: string) => void;
   strip: () => Promise<{ x: number; y: number; w: number; h: number } | null>;
   onOver: (over: boolean) => void;
+  /** as SheetTabs' */
+  end?: ReactNode;
 }) {
   const { label, tip } = tabLabel(model, t);
   const box = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -251,6 +259,7 @@ export function FloatTab({ model, t, on, onDock, strip, onOver }: {
     onDrop: (e) => { onOver(false); if (overStrip({ x: e.screenX, y: e.screenY }, box.current)) onDock(t.id); },
   });
   return (
+    <div className="qto-tabrow">
     <div className="qto-tabs float" role="tablist" aria-label="This window's sheet">
       <div
         role="tab"
@@ -264,6 +273,8 @@ export function FloatTab({ model, t, on, onDock, strip, onOver }: {
         <span className="qtab-t">{label}</span>
       </div>
       <button className="btn sm ghost qtab-dock" data-dock title="Put this sheet back into the main window (or drag its tab onto the main window's tabs)" onClick={() => onDock(t.id)}>⇤ Back into the main window</button>
+    </div>
+    {end}
     </div>
   );
 }

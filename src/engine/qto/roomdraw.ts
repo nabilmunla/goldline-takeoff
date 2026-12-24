@@ -15,6 +15,7 @@ import { arcPoints, dist, segDist, signedArea, type Pt } from './geometry';
 import { copyShapesOps, replacePointsOps } from './ops';
 import { attachedShapes, setEdgeOps, setShadowGapOps } from './roomops';
 import { arcAt, arcFrac, edgeFlags, EDGE_GAP, EDGE_OPEN } from './rooms';
+import { gapAlong } from './elsewhere';
 import type { Hidden } from './listops';
 
 const EPS = 1e-6;
@@ -213,7 +214,8 @@ export function edgeFlagFits(m: QtoModel, s: Shape, flag: 'open' | 'gap'): boole
 /**
  * An edge marked / unmarked "Open edge (no wall)" or "Shadow gap here" (one step). An edge with a door or
  * an opening on it cannot be made open (doors go on wall edges only). A shadow gap picked while the room's
- * shadow gap is off or "Entire perimeter" turns it to the picked edges.
+ * shadow gap is off or "Entire perimeter" turns it to the picked edges. A shadow gap marked along this edge on the other
+ * side already (outline / ceiling, on this sheet or another): the same one, not added (0.24.0, review A9).
  */
 export function edgeToggleOps(m: QtoModel, s: Shape, seg: number, flag: 'open' | 'gap'): { ops: Op[]; on: boolean } | { error: string } {
   if (!edgeFlagFits(m, s, flag)) return { error: flag === 'open' ? 'Only the edges of a room can be open.' : 'Shadow gaps go on a room’s edges or its ceiling areas.' };
@@ -226,6 +228,13 @@ export function edgeToggleOps(m: QtoModel, s: Shape, seg: number, flag: 'open' |
     const it = m.itemById.get(s.ti);
     const roomId = it?.kind === 'room' ? it.id : it?.rm ?? '';
     const room = m.fin.roomById.get(roomId);
+    const had = gapAlong(m, s, seg);
+    // (the gap was off or all round: the edge picked there counts from now on)
+    if (had && room && room.gm !== 'pick') return { ops: setShadowGapOps(m, roomId, 'pick'), on };
+    if (had) {
+      const d = m.dwgById.get(had.dwg), at = had.dwg === s.dwg && had.pg === s.pg ? '' : ` on ${d?.sheet || d?.name || 'another sheet'}`;
+      return { error: had.ti === roomId ? `The room’s edge here has its shadow gap already${at}: the same gap counts once.` : `The ceiling “${m.itemById.get(had.ti)?.name ?? ''}” has its shadow gap along this edge already${at}: the same gap counts once.` };
+    }
     if (room && room.gm !== 'pick') ops.push(...setShadowGapOps(m, roomId, 'pick'));
   }
   return { ops, on };

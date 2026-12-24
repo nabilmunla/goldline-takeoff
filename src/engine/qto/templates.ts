@@ -12,6 +12,8 @@ export interface Template {
   kind: Kind;
   h?: number;
   d?: number;
+  /** v0.24 an area's height: perimeter × height = its wall area */
+  ah?: number;
   /** openings/holes up to this many m² are left in (null = deduct every one) */
   dmin?: number | null;
   /** count items used as openings */
@@ -25,6 +27,7 @@ export interface Template {
 export const TEMPLATES: Template[] = [
   { key: 'blk', group: 'Masonry', name: 'Blockwork 200 mm', kind: 'wall', h: 3, d: 0.2, dmin: 1, hint: 'Wall: length × height; doors (D) and openings (O) placed on it deducted, lintels counted' },
   { key: 'blk100', group: 'Masonry', name: 'Blockwork 100 mm', kind: 'wall', h: 3, d: 0.1, dmin: 1, hint: 'Wall: length × height; doors (D) and openings (O) placed on it deducted, lintels counted' },
+  { key: 'sha', group: 'Masonry', name: 'Shaft walls', kind: 'area', ah: 3, dmin: null, hint: 'Draw the shaft on the plan: perimeter × height = its wall area' },
   { key: 'pla', group: 'Wall finishes', name: 'Internal plaster', kind: 'line', h: 3, dmin: 1, hint: 'Length × height; set ×2 for both faces' },
   { key: 'pnt', group: 'Wall finishes', name: 'Emulsion paint', kind: 'line', h: 3, dmin: 1, hint: 'Length × height, openings over 1 m² deducted' },
   { key: 'wtl', group: 'Wall finishes', name: 'Wall tiling', kind: 'line', h: 2.4, dmin: 1, hint: 'Length × tiling height' },

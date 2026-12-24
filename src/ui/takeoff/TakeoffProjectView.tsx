@@ -5,7 +5,8 @@ import { calmStatus, calmPresence } from '../live';
 import { gt, type AppInfo } from '../api';
 import { Brand, type OpenProject, type Auth } from '../App';
 import { ProjectSession } from '../../engine/session';
-import { accessFor } from '../../engine/access';
+import { isBinned, openAccess, ownNameOps, shownName } from '../../engine/projbin';
+import { DeletedBar } from '../ProjectBin';
 import type { PresenceInfo, SyncStatus } from '../../engine/types';
 import type { QtoModel } from '../../engine/qto/model';
 import { initials, ago } from '../format';
@@ -17,6 +18,7 @@ import { keepBackedUp, closeWithBackup } from '../backup';
 import type { BackupKeeper } from '../../engine/backups';
 import { DATA_FORMAT, BASE_FORMAT } from '../../engine/version';
 import { useHub, HubBox } from './HubBox';
+import { takeoffsOn } from '../../engine/hub';
 import { ProjectBackupsDialog } from '../ProjectBackups';
 
 interface Toast {
@@ -24,6 +26,8 @@ interface Toast {
   text: ReactNode;
   color?: string;
   action?: { label: string; fn: () => void };
+  /** the newest about the same thing takes the place of the one before */
+  about?: string;
   /** how long it stays (default 4 s, 7 s with an action) */
   ms?: number;
 }
@@ -35,7 +39,7 @@ export function useToasts(where: 'side' | 'left' = 'side') {
   const toast = useCallback((text: ReactNode, opts: Partial<Toast> = {}) => {
     const id = ++n.current;
     // at most two at a time (newest wins); the same message again replaces the old one
-    setToasts((t) => [...t.filter((x) => typeof text !== 'string' || x.text !== text).slice(-1), { id, text, ...opts }]);
+    setToasts((t) => [...t.filter((x) => (typeof text !== 'string' || x.text !== text) && (!opts.about || x.about !== opts.about)).slice(-1), { id, text, ...opts }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), opts.ms ?? (opts.action ? 7000 : 4000));
   }, []);
   const view = (
@@ -63,14 +67,20 @@ export function TakeoffProjectView(props: {
   themeButton: ReactNode;
   userMenu: ReactNode;
 }) {
-  const { info, project, auth } = props;
+  const { info, auth } = props;
+  // (the name people see now: an administrator can change it while this is open)
+  const name = shownName(auth.accounts.store, { id: props.project.id, name: props.project.name });
+  const project = useMemo(() => ({ ...props.project, name }), [props.project, name]);
+  const binned = isBinned(auth.accounts.store, project.id);
   const [session, setSession] = useState<ProjectSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [others, setOthers] = useState<PresenceInfo[]>([]);
   const [selfLock, setSelfLock] = useViewOnly(project.id);
   const [canWrite, setCanWrite] = useState(false);
-  const [ro, setRo] = useState(project.readOnly || selfLock);
+  const [mayNot, setRo] = useState(project.readOnly || selfLock);
+  // (a newer version in it: from the same moment as its bar, not when the access is next looked at)
+  const ro = mayNot || !!session?.newerApp;
   const [model, setModel] = useState<QtoModel | null>(null);
   const { toast, view: toastView } = useToasts();
   const hubCloser = useRef<(() => Promise<void>) | null>(null);
@@ -99,7 +109,7 @@ export function TakeoffProjectView(props: {
   // access can change while open (an administrator shares or un-shares)
   useEffect(() => {
     if (!session) return;
-    const a = accessFor(auth.accounts.store, auth.admins, auth.account, { ...session.meta, id: session.meta.id || project.id });
+    const a = openAccess(auth.accounts.store, auth.admins, auth.account, { ...session.meta, id: session.meta.id || project.id });
     if (a === 'none') { props.onExit(); return; }
     const newer = !!session.newerApp;
     const allowed = a === 'edit' && !newer;
@@ -108,9 +118,13 @@ export function TakeoffProjectView(props: {
     session.setReadOnly(nowRo);
     if (nowRo !== ro) {
       setRo(nowRo);
-      if (!newer && lastAllowed.current !== null && lastAllowed.current !== allowed) toast(!allowed ? 'An administrator changed your access: view only.' : 'You can now edit this take-off.');
+      // (deleted: the bar over the sheet says it, and stays)
+      if (!newer && !binned && lastAllowed.current !== null && lastAllowed.current !== allowed) toast(!allowed ? 'An administrator changed your access: view only.' : 'You can now edit this take-off.');
     }
     lastAllowed.current = allowed;
+    // its own copy of the name (exports and the BOQ's list of take-offs go by that) follows, from whoever may write it
+    const own = nowRo ? [] : ownNameOps(auth.accounts.store, { id: project.id, name: session.meta.name }, session.store);
+    if (own.length) session.commit(own, 'Renamed the project', { recordUndo: false });
   }, [auth, session, selfLock, session?.newerApp]);
   const lastAllowed = useRef<boolean | null>(null);
   const toggleSelfLock = (on: boolean) => {
@@ -120,15 +134,17 @@ export function TakeoffProjectView(props: {
 
   // the BOQ source (engine/hub.ts): kept open next to the take-off, its box at the top of the BOQ tab
   const hub = useHub({ session, project, auth, info, readOnly: ro, closer: hubCloser });
+  /** how many take-offs share this BOQ (Export ▾ offers the combined copy from two) */
+  const sharing = hub.hub ? takeoffsOn(hub.hub.store, auth.accounts.store).live.length : 1;
   const [showBackups, setShowBackups] = useState(false);
 
   // what a problem report says about this screen
   useEffect(() => {
     reportContext.screen = 'take-off project';
-    reportContext.project = project.name;
+    reportContext.project = name;
     reportContext.projectDir = project.dir;
     return () => { reportContext.screen = 'start'; reportContext.project = undefined; reportContext.projectDir = undefined; reportContext.sync = undefined; };
-  }, [project.dir]);
+  }, [project.dir, name]);
   useEffect(() => { reportContext.sync = { status, readOnly: ro, newerApp: session?.newerApp ?? null }; }, [status, ro, session]);
 
   let dot = 'busy', text = 'Connecting…';
@@ -147,7 +163,7 @@ export function TakeoffProjectView(props: {
             <button onClick={props.onExit} title="Back to the take-off projects"><IBack /> Take-off</button>
             <span className="sep">/</span>
             <span className="pname">{project.name}</span>
-            {ro && !(canWrite && selfLock) && <span className="ro-badge" title={session?.newerApp ? `Goldline Takeoff ${session.newerApp} has worked in this take-off; this copy is ${info.version}. Update the app to work in it.` : 'You can look but not change this take-off'}>View only</span>}
+            {ro && !(canWrite && selfLock) && <span className="ro-badge" title={binned ? 'This project was deleted: you can look and copy, not change' : session?.newerApp ? `Goldline Takeoff ${session.newerApp} has worked in this take-off; this copy is ${info.version}. Update the app to work in it.` : 'You can look but not change this take-off'}>View only</span>}
             {canWrite && session && <ViewOnlySwitch on={selfLock} onChange={toggleSelfLock} />}
             {session && <button className="btn sm ghost no-drag" data-backups title="Back up now, or roll back to a backup" onClick={() => setShowBackups(true)}>Backups</button>}
           </div>
@@ -161,13 +177,14 @@ export function TakeoffProjectView(props: {
         </div>
       </header>
       {session?.newerApp && <VersionBar newer={session.newerApp} own={info.version} />}
+      {session && binned && <DeletedBar auth={auth} binned={binned} />}
       {error ? (
         <div className="sheet"><div className="paper-scroll"><div className="empty"><h3>Could not open the take-off</h3><p>{error}</p><button className="btn" onClick={props.onExit}>Back</button></div></div></div>
       ) : !session ? (
         <div className="sheet"><div className="paper-scroll"><div className="empty"><span className="dot busy" /> Opening…</div></div></div>
       ) : (
         <div className="sheet qto-sheet">
-          <TakeoffView session={session} info={info} auth={auth} projectDir={project.dir} readOnly={ro} toast={toast} others={others} onModel={setModel}
+          <TakeoffView session={session} info={info} auth={auth} projectDir={project.dir} readOnly={ro} toast={toast} others={others} onModel={setModel} sharing={sharing}
             linkBox={<HubBox st={hub} session={session} project={project} auth={auth} info={info} readOnly={ro} toast={toast} />} />
           {showBackups && (
             <ProjectBackupsDialog session={session} project={project} auth={auth} info={info} readOnly={ro} toast={(t) => toast(t)} onClose={() => setShowBackups(false)} />

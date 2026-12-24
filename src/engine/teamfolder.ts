@@ -25,6 +25,8 @@ export const RELEASES = '_releases';
 
 /** what file copying needs (the app adds a fast copy for big files and removing empty folders) */
 export interface CopyFs extends BackupFs {
+  /** the file under another name, in one step (not there yet: throws). Left out: an app whose bridge has no such call */
+  rename?(from: string, to: string): Promise<void>;
   copy?(src: string, dst: string): Promise<void>;
   rmdir?(path: string): Promise<void>;
 }
@@ -462,7 +464,8 @@ export async function moveTeamFolder(o: MoveTeamOpts): Promise<{ changes: number
       try { theirs = JSON.parse(((await fs.readText(fs.join(rel, 'latest.json'))) ?? 'null').replace(/^\uFEFF/, '')); } catch { theirs = null; }
       const newer = !theirs?.version || (typeof j.version === 'string' && cmpVersion(j.version, theirs.version) > 0);
       if (newer) {
-        if (typeof j.folder === 'string' && /^[\w.-]+$/.test(j.folder)) await copyTree(fs, fs.join(from, RELEASES, j.folder), fs.join(rel, j.folder));
+        // (a folder of the release's own, never "." or "..": that is the whole team folder, projects and all, C2-1)
+        if (typeof j.folder === 'string' && /^[\w.-]+$/.test(j.folder) && !/^\.+$/.test(j.folder)) await copyTree(fs, fs.join(from, RELEASES, j.folder), fs.join(rel, j.folder));
         const setup = j.setup && typeof j.setup.file === 'string' && /^[\w .()-]+\.exe$/i.test(j.setup.file) ? j.setup.file : null;
         if (setup && !(await fs.exists(fs.join(rel, setup))) && (await fs.exists(fs.join(from, RELEASES, setup)))) await copyFile(fs, fs.join(from, RELEASES, setup), fs.join(rel, setup));
         // latest.json last: a release is only offered once its files are all there
@@ -577,13 +580,30 @@ export async function clearOldTeamFolder(fs: CopyFs, old: string, cur: string, a
     }
     return m;
   };
+  // A file is taken first: under a name no writer knows it can't grow any more, so what is copied after that is all of it,
+  // and a PC that wants to go on finds its file gone and starts a new one (session.ts pump), which the next round copies.
+  // Still a journal by its name: whatever stops here, the next reader has it. Without that step a line written between
+  // the last look at the size and the removal was gone with the file (A7-1).
+  const taken = new Set<string>();
+  const take = async () => {
+    if (!fs.rename) return;
+    for (const e of await fs.list(jd).catch(() => [])) {
+      if (e.isDir || taken.has(e.name) || !LOG.test(e.name)) continue;
+      const name = 'j_cleared_' + randomId(10) + '.log';
+      try { await fs.rename(fs.join(jd, e.name), fs.join(jd, name)); taken.add(name); } catch { /* in use: left as it is, looked at again next round */ }
+    }
+  };
   let removed = 0;
   let left = 0;
   for (let round = 0; round < 3; round++) {
+    await take();
     const before = await sizes();
     changes += (await syncJournals(fs, oldAcc, curAcc)).changes;
     for (const [n, size] of await sizes()) {
       if (size < 0 || before.get(n) !== size) continue;
+      if (fs.rename) { if (LOG.test(n) && !taken.has(n)) continue; }
+      // (no way to take it: looked at once more right before it goes)
+      else if ((await fs.readFrom(fs.join(jd, n), 0, 0).catch(() => null))?.size !== size) continue;
       try { await fs.remove(fs.join(jd, n)); removed++; } catch { /* in use: counted below */ }
     }
     if (!(await fs.list(jd).catch(() => [])).some((e) => !e.isDir)) break;

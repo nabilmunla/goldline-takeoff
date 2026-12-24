@@ -63,12 +63,29 @@ export function applyPattern(pattern: string, sheet: string, n: number): string 
 }
 
 // ------------------------------------------------------------ where the pages break
+// Excel's paperSize codes, portrait, in points (A1 and A0 have no code of their own)
 const PAPER_PT: Record<number, [number, number]> = {
   1: [612, 792], // Letter
+  2: [612, 792], // Letter small
+  3: [792, 1224], // Tabloid
+  4: [1224, 792], // Ledger
   5: [612, 1008], // Legal
+  6: [396, 612], // Statement
+  7: [522, 756], // Executive
   8: [842, 1191], // A3
   9: [595.3, 841.9], // A4
+  10: [595.3, 841.9], // A4 small
   11: [419.5, 595.3], // A5
+  12: [728.5, 1031.8], // B4 (JIS)
+  13: [515.9, 728.5], // B5 (JIS)
+  14: [612, 936], // Folio
+  17: [792, 1224], // 11 x 17 in
+  24: [1224, 1584], // C sheet
+  25: [1584, 2448], // D sheet
+  26: [2448, 3168], // E sheet
+  66: [1190.6, 1683.8], // A2
+  67: [842, 1191], // A3 transverse
+  70: [297.6, 419.5], // A6
 };
 
 export interface PageBreaks {

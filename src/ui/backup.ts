@@ -13,6 +13,8 @@ export const backupFs = (): CopyFs => {
     ...g.fs, readBytes: (p) => g.files.readBytes(p), writeBytes: (p, d) => g.files.writeBytes(p, d), stat: (p) => g.files.stat(p),
     copy: g.files.copy ? (a, b) => g.files.copy(a, b) : undefined,
     rmdir: g.files.rmdir ? (p) => g.files.rmdir(p) : undefined,
+    // (a window of an earlier version's main process has no such call: teamfolder.ts does without)
+    rename: (g.files as { rename?: (a: string, b: string) => Promise<void> }).rename ? (a, b) => (g.files as unknown as { rename: (a: string, b: string) => Promise<void> }).rename(a, b) : undefined,
   };
 };
 

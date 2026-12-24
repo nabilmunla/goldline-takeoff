@@ -13,6 +13,7 @@ import { ID_SALT } from '../legacy';
 import type { Op } from '../types';
 import type { Store } from '../store';
 import type { Drawing, QtoModel, Revision, Shape } from './model';
+import { overAlignId } from './model';
 import { bareNumber, drawingNo, drawingNoBare, normName, noZeros, numberTail, sizeKey } from './pairkeys';
 import { tokensOfWords, sheetIndex, type PageToks } from './sheetset';
 
@@ -648,14 +649,15 @@ export function newRevisionOps(m: Pick<QtoModel, 'shapesByPage' | 'shapes'>, d: 
   const now = ctx.now ?? Date.now();
   const rv = revIdFor(d);
   const ops: Op[] = [
-    [rv, 'dwg', d.id], [rv, 'name', d.name], [rv, 'path', d.path], [rv, 'unc', d.unc || null], [rv, 'hash', d.hash || null], [rv, 'size', d.size],
+    // (the id is the same every time this file is superseded: "Make current" or an undo left it in the bin - S2-2)
+    [rv, 'del', null], [rv, 'dwg', d.id], [rv, 'name', d.name], [rv, 'path', d.path], [rv, 'unc', d.unc || null], [rv, 'hash', d.hash || null], [rv, 'size', d.size],
     [rv, 'mtime', d.mtime], [rv, 'pages', d.pages || null], [rv, 'rev', d.rev || null], [rv, 'issue', d.issue || null], [rv, 'added', d.added || null],
     [rv, 'addedBy', d.addedBy || null], [rv, 'superseded', now],
     [d.id, 'name', file.name ?? baseName(file.path)], [d.id, 'path', file.path], [d.id, 'unc', ctx.unc(file.path) || null], [d.id, 'size', file.size],
     [d.id, 'mtime', file.mtime], [d.id, 'hash', null], [d.id, 'pages', file.fp !== undefined ? 1 : null], [d.id, 'rev', ctx.rev || null], [d.id, 'issue', ctx.issue || null],
     [d.id, 'added', now], [d.id, 'addedBy', ctx.user],
     // v0.16: the page of a bound set it was / is now (a single file in place of a page: no page)
-    ...pageOps(rv, d), ...pageOps(d.id, file, true),
+    ...pageOps(rv, d, true), ...pageOps(d.id, file, true),
   ];
   ops.push(...stampUnknownOps(m, d));
   return ops;
@@ -670,9 +672,9 @@ export function replacedInPlaceOps(m: Pick<QtoModel, 'shapes'>, d: Drawing, now:
   const at = ctx.at ?? Date.now();
   const rv = revIdFor(d);
   const ops: Op[] = [
-    [rv, 'dwg', d.id], [rv, 'name', d.name], [rv, 'path', d.path], [rv, 'unc', d.unc || null], [rv, 'hash', d.hash || null], [rv, 'size', d.size],
+    [rv, 'del', null], [rv, 'dwg', d.id], [rv, 'name', d.name], [rv, 'path', d.path], [rv, 'unc', d.unc || null], [rv, 'hash', d.hash || null], [rv, 'size', d.size],
     [rv, 'mtime', d.mtime], [rv, 'pages', d.pages || null], [rv, 'rev', d.rev || null], [rv, 'issue', d.issue || null], [rv, 'added', d.added || null],
-    [rv, 'addedBy', d.addedBy || null], [rv, 'superseded', at], ...pageOps(rv, d),
+    [rv, 'addedBy', d.addedBy || null], [rv, 'superseded', at], ...pageOps(rv, d, true),
     [d.id, 'hash', now.hash], [d.id, 'size', now.size], [d.id, 'mtime', now.mtime], [d.id, 'pages', d.fp !== undefined ? 1 : now.pages],
     [d.id, 'rev', ctx.rev || null], [d.id, 'issue', ctx.issue || null], [d.id, 'added', at], [d.id, 'addedBy', ctx.user],
   ];
@@ -730,7 +732,8 @@ function pageOps(id: string, x: { fp?: number; fpn?: number }, clear = false): O
 /**
  * v0.16: "Split into separate sheets" - a multi-page drawing brought in before 0.16 becomes one sheet per page
  * (the file is not touched). Everything on its pages moves with them: shapes (also deleted ones, so an undo
- * of their delete brings them back onto the page), scales, viewports, notes; its earlier revisions are kept
+ * of their delete brings them back onto the page), scales, viewports, notes, images (v0.24), where another sheet lies
+ * over a page (v0.24, oa:); its earlier revisions are kept
  * for each page; shapes on pages the current file no longer has stay off the page of its last sheet (as many
  * pages on), so they are still reported, to be seen on the earlier revision and moved. The drawing itself is
  * removed (Undo puts everything back as it was: one step). `names`: each page's sheet number and title.
@@ -741,6 +744,13 @@ export function splitBinderOps(store: Pick<Store, 'ents' | 'get'>, m: Pick<QtoMo
   const n = Math.max(1, d.pages);
   const ids = Array.from({ length: n }, (_, k) => pageSheetId(d.id, k));
   const ops: Op[] = [];
+  /** an entity made again under an id it had in an earlier, undone split: out of the bin, and nothing left on it that it no
+   *  longer has (a scale up and down cleared since would come back, and change the quantities) */
+  const again = (id: string, fields: Op[]): void => {
+    const now = new Set(fields.map((o) => o[1]));
+    ops.push([id, 'del', null], ...fields);
+    for (const [f, c] of store.ents.get(id) ?? []) if (f !== 'del' && !now.has(f) && c.v !== null && c.v !== undefined) ops.push([id, f, null]);
+  };
   const raw = (f: string) => store.get(d.id, f) ?? null;
   const stem = d.name.replace(/\.pdf$/i, '');
   // in the list where the drawing was, in page order (placed by hand: right after it)
@@ -754,19 +764,19 @@ export function splitBinderOps(store: Pick<Store, 'ents' | 'get'>, m: Pick<QtoMo
   ids.forEach((id, k) => {
     const nm = names[k];
     const sheet = nm?.sheet || (n === 1 ? d.sheet : '');
-    ops.push(
+    again(id, [
       [id, 'name', d.name], [id, 'path', d.path], [id, 'unc', d.unc || null], [id, 'hash', d.hash || null], [id, 'size', d.size], [id, 'mtime', d.mtime],
       [id, 'pages', 1], [id, 'fp', k], [id, 'fpn', n], [id, 'grp', d.grp || null], [id, 'sheet', sheet || null],
       [id, 'title', nm?.title || (d.title || stem) + ' p.' + (k + 1)], [id, 'disc', d.disc || null], [id, 'rev', d.rev || null], [id, 'issue', d.issue || null],
       [id, 'added', d.added || at], [id, 'addedBy', d.addedBy || user],
       [id, 'dpar', dpar], [id, 'dord', keys[k]],
-    );
+    ]);
   });
   // where a page's things go: page k onto sheet k; past the last page, off the last sheet's page
   const to = (pg: number): [string, number] => (pg < n ? [ids[pg], 0] : [ids[n - 1], pg - (n - 1)]);
   for (const [eid, ent] of store.ents) {
     const pre = eid.slice(0, eid.indexOf(':') + 1);
-    if (pre !== 'sh:' && pre !== 'sr:' && pre !== 'nt:') continue;
+    if (pre !== 'sh:' && pre !== 'sr:' && pre !== 'nt:' && pre !== 'im:') continue;
     if (ent.get('dwg')?.v !== d.id) continue;
     const pg0 = Number(ent.get('pg')?.v ?? 0);
     const pg = Number.isFinite(pg0) && pg0 >= 0 ? Math.floor(pg0) : 0;
@@ -778,20 +788,36 @@ export function splitBinderOps(store: Pick<Store, 'ents' | 'get'>, m: Pick<QtoMo
   }
   // scales: each page's own
   for (let k = 0; k < n; k++) {
-    const from = store.ents.get('pg:' + d.id + '.' + k);
-    if (!from) continue;
-    for (const [f, c] of from) if (c.v !== null && c.v !== undefined) ops.push(['pg:' + ids[k] + '.0', f, c.v]);
+    const from = store.ents.get('pg:' + d.id + '.' + k), pid = 'pg:' + ids[k] + '.0';
+    const has = from && from.get('del')?.v !== true ? [...from].filter(([f, c]) => f !== 'del' && c.v !== null && c.v !== undefined).map(([f, c]) => [pid, f, c.v] as Op) : [];
+    if (has.length || store.ents.has(pid)) again(pid, has);
+  }
+  // where another sheet lies over a page, or a page over another sheet (the entity's id is made from the pair)
+  const side = (key: string): string => {
+    const dot = key.lastIndexOf('.');
+    if (key.slice(0, dot) !== d.id) return key;
+    const [nd, np] = to(Math.max(0, Math.floor(Number(key.slice(dot + 1)) || 0)));
+    return nd + '.' + np;
+  };
+  for (const [eid, ent] of [...store.ents]) {
+    if (!eid.startsWith('oa:') || ent.get('del')?.v === true) continue;
+    const p = ent.get('p')?.v;
+    if (typeof p !== 'string' || !p.includes('|')) continue;
+    const pair = p.split('|').map(side).join('|');
+    if (pair === p) continue;
+    const id = overAlignId(pair);
+    again(id, [...ent].filter(([f, c]) => f !== 'del' && c.v !== null && c.v !== undefined).map(([f, c]) => [id, f, f === 'p' ? pair : c.v] as Op));
   }
   // earlier revisions: each page has its page of each one (one that had fewer pages: not for the pages past them)
   for (const r of m.revisions.get(d.id) ?? []) {
     for (let k = 0; k < n; k++) {
       if (r.pages > 0 && k >= r.pages) continue;
       const rv = idOf('rv:p', ids[k] + '|' + r.id);
-      ops.push(
+      again(rv, [
         [rv, 'dwg', ids[k]], [rv, 'name', r.name], [rv, 'path', r.path], [rv, 'unc', r.unc || null], [rv, 'hash', r.hash || null], [rv, 'size', r.size],
         [rv, 'mtime', r.mtime], [rv, 'pages', 1], [rv, 'fp', k], [rv, 'fpn', r.pages || null], [rv, 'rev', r.rev || null], [rv, 'issue', r.issue || null],
         [rv, 'added', r.added || null], [rv, 'addedBy', r.addedBy || null], [rv, 'superseded', r.superseded || null],
-      );
+      ]);
     }
   }
   ops.push([d.id, 'del', true]);

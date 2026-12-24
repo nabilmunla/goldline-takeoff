@@ -9,10 +9,12 @@
 //           journals grew, and reads only the new bytes. Every 10 s it does a full
 //           scan as a safety net.
 import { Clock } from './hlc';
-import { encodeLine, splitBytes } from './codec';
+import { batchesOf, encodeLine, splitBytes } from './codec';
 import { crc32hex } from './crc32';
 import { randomId, safeName, colorFor } from './ids';
 import { Store, type Overwrite } from './store';
+import { holdsFormat24 } from './qto/v24';
+import { FORMAT_V24 } from './version';
 import type { Batch, FsApi, Op, PresenceInfo, ProjectMeta, SyncStatus, Value } from './types';
 
 export interface SessionOptions {
@@ -59,7 +61,6 @@ type Listener<T> = (x: T) => void;
 
 const MAX_READ = 8 * 1024 * 1024;
 /** a journal line longer than this is split into several batches when written */
-const MAX_BATCH_CHARS = 2 * 1024 * 1024;
 const CONFLICT_WINDOW_MS = 20000;
 /** fields whose simultaneous changes are merged by the model, not lost: no "replaced" notice
  *  (a take-off's openings list: each opening added also has its own field, dd:<id>) */
@@ -69,14 +70,14 @@ const PRESENCE_STALE_MS = 12000;
 const PRESENCE_DEAD_MS = 10 * 60 * 1000;
 /** journal files this process is appending to (two sessions of one project must not share one) */
 const SEGS_IN_USE = new Set<string>();
-/** the fields of a drawn shape's outline: corners, arcs, cut-outs - put back together or not at all */
-const GEOM = new Set(['p', 'b', 'holes']);
-/** shapes (sh:) whose outline someone else changed in any part since: none of it is put back */
-function geomConflicts(ops: Op[], changedSince: (op: Op) => boolean): Set<string> {
-  const out = new Set<string>();
-  for (const op of ops) if (op[0].startsWith('sh:') && GEOM.has(op[1]) && changedSince(op)) out.add(op[0]);
-  return out;
-}
+/**
+ * Fields that are one thing, undone and redone together or not at all, whatever part of them a step wrote: a drawn shape's
+ * outline (corners, arcs, cut-outs), and the scale of a sheet or a viewport (half a scale beside a colleague's half is a scale
+ * nobody set, and every quantity on the sheet follows it).
+ */
+const OUTLINE = ['p', 'b', 'holes'], SCALE = ['sc', 'scl', 'scy', 'scyl', 'scy0', 'scyl0', 'w', 'h'];
+const blockOf = (id: string, f: string): readonly string[] | null =>
+  id.startsWith('sh:') && OUTLINE.includes(f) ? OUTLINE : (id.startsWith('pg:') || id.startsWith('sr:')) && SCALE.includes(f) ? SCALE : null;
 /** a clock that never jumps (scheduling, presence ages); the wall clock is only for stamps */
 const mono = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -91,13 +92,65 @@ const SEG_RE = /^j_[A-Za-z0-9_-]+\.log$/;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** one field a step wrote: what it held before, and what the step left there. `beside`: not written by it, only the rest of a block */
+interface Change { id: string; f: string; was: Value; did: Value; beside?: true }
 interface UndoEntry {
-  redo: Op[];
-  undo: Op[];
-  stamp: string;
+  changes: Change[];
+  /** entities this step created: undone by moving them to the recycle bin, not by blanking them */
+  created: string[];
+  /** the stamp of the change itself. It stays through Undo and Redo: what others did is asked from there on */
+  made: string;
   label: string;
-  /** entities this change created: undone by moving them to the recycle bin, not by blanking them */
-  created?: string[];
+  /** said already that it cannot be done: the next one goes past it */
+  refused?: boolean;
+}
+
+/** what one step back (or forward) would write, and the step that is then in the other list: only what is really done */
+interface StepPlan { ops: Op[]; done: Pick<UndoEntry, 'changes' | 'created'>; skipped: number; scales: number; who: Set<string>; refused: boolean; replaced: boolean }
+
+/** what Undo or Redo did */
+export interface StepResult {
+  /** values (or things, or whole sheet scales) left as they are, because they were changed since */
+  skipped: number;
+  /** of those, how many are the scale of a sheet */
+  scales?: number;
+  /** who changed them, where it was somebody else */
+  who?: string[];
+  /** nothing was changed: the step stays in the list, the next one goes past it */
+  refused?: boolean;
+  /** refused, because what it put in the place of something else was worked on */
+  replaced?: boolean;
+  /** steps refused before that this one went past, and who is behind that */
+  passed?: number;
+  passedWho?: string[];
+  /** refused, and there is nothing left that can be done */
+  end?: boolean;
+}
+
+/** what a person is told after Undo or Redo (null: nothing to tell, it was all done) */
+export function undoText(r: StepResult | null, dir: 'undo' | 'redo'): string | null {
+  if (!r) return null;
+  const undo = dir === 'undo', key = undo ? 'Ctrl+Z' : 'Ctrl+Y', done = undo ? 'Undone' : 'Redone';
+  const by = (who?: string[]) => (who?.length ? (who.length > 1 ? who.slice(0, -1).join(', ') + ' and ' + who[who.length - 1] : who[0]) : '');
+  const who = by(r.who), several = (r.who?.length ?? 0) > 1;
+  if (r.refused) {
+    if (r.end) return `Nothing more to ${dir}: what is left was changed${who ? ' by ' + who : ''} since. Nothing was changed.`;
+    const what = r.replaced
+      ? who ? `${who} ${several ? 'have' : 'has'} worked on what ${undo ? 'it made' : 'it takes away'} since (${undo ? 'a part of the split, the joined length' : 'the original of the split or join'})` : 'what it made was replaced since'
+      : r.scales === r.skipped ? `${who || 'a later step'} ${several ? 'have' : 'has'} changed the scale of ${r.scales === 1 ? 'the sheet' : 'these sheets'} since`
+        : who ? `${who} ${several ? 'have' : 'has'} changed the same thing since` : 'the same thing was changed since';
+    return `Not ${done.toLowerCase()}: ${what}. Nothing was changed. ${key} again goes to the step ${undo ? 'before' : 'after'}.`;
+  }
+  const out: string[] = [];
+  const sc = r.scales ?? 0, vals = r.skipped - sc;
+  if (sc) out.push(`The scale of ${sc === 1 ? 'one sheet was' : sc + ' sheets was'} left as it is`);
+  if (vals) out.push(`${vals} value${vals > 1 ? 's were' : ' was'} left alone`);
+  if (out.length) out[out.length - 1] += `, because ${who || 'someone'} changed ${r.skipped > 1 ? 'them' : 'it'} since`;
+  if (r.passed) {
+    const one = undo ? 'A later step was' : 'An earlier step was', many = `${r.passed} ${undo ? 'later' : 'earlier'} steps were`;
+    out.unshift(`${r.passed === 1 ? one : many} passed over, because ${by(r.passedWho) || 'something'} changed what ${r.passed === 1 ? 'it' : 'they'} made`);
+  }
+  return out.length ? `${done}. ${out.join('. ')}.` : null;
 }
 
 export class ProjectSession {
@@ -258,9 +311,12 @@ export class ProjectSession {
     // newer version on this PC queued (after going back to this one): it is sent as it was made
     await this.adoptOutboxes(obDir);
     // a project written in a newer data format (the highest mark ever made counts): view only
-    const own = this.opts.markFormat ?? this.opts.dataFormat;
+    let own = this.opts.markFormat ?? this.opts.dataFormat;
     this.checkFormat();
-    if (own && !this.opts.readOnly && this.formatSeen().fmt < own) {
+    const seen = this.formatSeen().fmt;
+    // (what is in it counts too: a copy made on 0.23.2 from its own backup can have lost the mark)
+    if (own && seen < FORMAT_V24 && (this.opts.dataFormat ?? 0) >= FORMAT_V24 && holdsFormat24(this.store)) own = Math.max(own, FORMAT_V24);
+    if (own && !this.opts.readOnly && seen < own) {
       this.commit([['project', 'fmt', own], ['project', 'fmtBy', this.opts.appVersion ?? null]], undefined, { recordUndo: false });
     }
     this.setStatus({ state: 'online', lastSyncAt: this.now() });
@@ -424,6 +480,11 @@ export class ProjectSession {
   get currentSegment() { return this.segName; }
   get projectDir() { return this.opts.projectDir; }
   get pendingCount() { return this.pending.length; }
+  /** is what a field holds now still on this PC only (written here, not on the server yet)? */
+  waiting(id: string, field: string): boolean {
+    const c = this.store.cell(id, field);
+    return !!c && this.pending.some((l) => l.includes(c.s));
+  }
 
   // ---------- writing ----------
   /** Apply a change locally and queue it for the share. Returns the batch. */
@@ -439,25 +500,12 @@ export class ProjectSession {
     const clean = [...m.values()];
     if (!clean.length) return null;
 
-    const undoOps: Op[] = clean.map(([e, f]) => [e, f, this.store.get(e, f) ?? null]);
-    const created = [...new Set(clean.map((o) => o[0]))].filter((e) => !this.store.ents.has(e));
-    // a very big change goes in several journal lines (no reader has to swallow one huge line)
-    const parts: Op[][] = [];
-    let cur: Op[] = [], size = 0;
-    for (const op of clean) {
-      const n = op[0].length + op[1].length + (typeof op[2] === 'string' ? op[2].length : 12) + 8;
-      if (cur.length && size + n > MAX_BATCH_CHARS) { parts.push(cur); cur = []; size = 0; }
-      cur.push(op);
-      size += n;
-    }
-    parts.push(cur);
+    // (a sheet's page is not made by its first change: undone, it was left deleted and its scale stayed - 0.24.0)
+    const created = [...new Set(clean.map((o) => o[0]))].filter((e) => !this.store.ents.has(e) && !e.startsWith('pg:'));
+    const changes = opts.recordUndo === false ? [] : this.changesOf(clean, new Set(created));
     const changed = new Set<string>();
-    let first: Batch | null = null, b: Batch | null = null;
-    for (const part of parts) {
-      b = { s: this.clock.tick(), w: this.writer, u: this.opts.user, t: this.now(), o: part };
-      if (label) b.m = label;
-      if (this.opts.account) b.a = this.opts.account;
-      first ??= b;
+    const batches = batchesOf(clean, { s: this.clock.tick(), w: this.writer, u: this.opts.user, t: this.now(), ...(label ? { m: label } : {}), ...(this.opts.account ? { a: this.opts.account } : {}) });
+    for (const b of batches) {
       this.store.apply(b).changed.forEach((x) => changed.add(x));
       const line = encodeLine(b);
       this.pending.push(line);
@@ -466,92 +514,135 @@ export class ProjectSession {
       });
     }
     if (opts.recordUndo !== false) {
-      this.undoStack.push({ redo: clean, undo: undoOps, stamp: first!.s, label: label ?? 'Edit', created: created.length ? created : undefined });
+      this.undoStack.push({ changes, created, made: batches[0].s, label: label ?? 'Edit' });
       if (this.undoStack.length > 500) this.undoStack.shift();
       this.redoStack = [];
     }
     this.setStatus({ state: this.status.state === 'offline' ? 'offline' : 'saving' });
     this.emitChange(changed);
     this.pump();
-    return b;
+    return batches[batches.length - 1];
   }
 
   canUndo() { return this.undoStack.length > 0; }
   /** the step on top of the undo list: an "Undo" button in a message undoes exactly that step */
   undoMark(): object | null { return this.undoStack[this.undoStack.length - 1] ?? null; }
-  /** undo, but only if `mark` is still the last step ('moved' when something else was done since) */
-  undoIfTop(mark: object | null | undefined): { skipped: number; refused?: boolean } | 'moved' | null {
+  /** undo, but only if `mark` is still the last step ('moved' when something else was done since). Never goes past it */
+  undoIfTop(mark: object | null | undefined): StepResult | 'moved' | null {
     if (!mark || this.undoStack[this.undoStack.length - 1] !== mark) return 'moved';
-    return this.undo();
+    return this.step('undo', true);
   }
   canRedo() { return this.redoStack.length > 0; }
 
   /**
    * Undo my last change. Fields someone else has changed since are left alone. Something this
    * change created goes to the recycle bin (restorable), and stays if someone else has worked on it.
+   * A step that cannot be undone at all is refused, and said; it stays in the list, and the next Undo
+   * goes past it to the step before (unless it can be undone by then).
    */
-  undo(): { skipped: number; refused?: boolean } | null {
+  undo(): StepResult | null { return this.step('undo'); }
+  /** the same the other way: what cannot be done again is refused first, and passed by the next Redo */
+  redo(): StepResult | null { return this.step('redo'); }
+
+  private step(dir: 'undo' | 'redo', onlyTop = false): StepResult | null {
     if (this.closed || this.opts.readOnly) return null;
-    const e = this.undoStack.pop();
-    if (!e) return null;
-    const created = new Set(e.created ?? []);
-    const touchedByOthers = (id: string) => [...(this.store.ents.get(id)?.values() ?? [])].some((c) => c.s > e.stamp && c.w !== this.writer);
-    const kept = new Set([...created].filter(touchedByOthers));
-    // a change that replaced things with new ones (a split, a join: originals deleted, parts made),
-    // one of whose parts someone else has worked on since: undoing the rest would bring the
-    // original back beside that part (counted twice). Nothing is undone then.
-    const replaced = e.redo.some((op) => op[1] === 'del' && op[2] === true && !created.has(op[0]));
-    if (kept.size && replaced) return { skipped: kept.size, refused: true };
-    const ops: Op[] = [];
-    let skipped = 0;
-    // anything else this change made goes to the recycle bin - unless someone has worked on it since
-    for (const id of created) { if (kept.has(id)) skipped++; else ops.push([id, 'del', true]); }
-    // a field is put back unless it now holds something else than this change left there
-    // (someone changed it since). Comparing values, not stamps, so undoing several of your
-    // own changes to the same field in a row works. A drawn shape's outline (corners, arcs,
-    // cut-outs) goes back whole or not at all.
-    const did = new Map(e.redo.map((o) => [o[0] + '\u0000' + o[1], o[2]]));
-    const changedSince = (op: Op) => {
-      const c = this.store.cell(op[0], op[1]);
-      const k = op[0] + '\u0000' + op[1];
-      return !!c && c.s !== e.stamp && did.has(k) && c.v !== did.get(k);
-    };
-    const blockedGeom = geomConflicts(e.undo.filter((op) => !created.has(op[0])), changedSince);
-    for (const op of e.undo) {
-      if (created.has(op[0])) continue;
-      if (changedSince(op) || (GEOM.has(op[1]) && blockedGeom.has(op[0]))) { skipped++; continue; }
-      ops.push(op);
+    const from = dir === 'undo' ? this.undoStack : this.redoStack, to = dir === 'undo' ? this.redoStack : this.undoStack;
+    if (!from.length) return null;
+    let passed = 0, last: StepPlan | null = null;
+    for (let i = from.length - 1; i >= 0; i--) {
+      const e = from[i];
+      const p = this.plan(e, dir === 'undo');
+      const said = { skipped: p.skipped, ...(p.scales ? { scales: p.scales } : {}), ...(p.who.size ? { who: [...p.who] } : {}) };
+      if (p.refused) {
+        // said once: the next time the step before it is tried
+        if (!e.refused || onlyTop) { e.refused = true; return { ...said, refused: true, ...(p.replaced ? { replaced: true } : {}) }; }
+        passed++;
+        last = p;
+        continue;
+      }
+      const b = this.commit(p.ops, dir === 'undo' ? 'Undo' : 'Redo', { recordUndo: false });
+      if (!b) return said; // not written (closed / view only): it stays where it is
+      from.splice(i, 1);
+      to.push({ ...p.done, made: e.made, label: e.label });
+      return { ...said, ...(passed ? { passed, passedWho: [...last!.who] } : {}) };
     }
-    const b = ops.length ? this.commit(ops, 'Undo', { recordUndo: false }) : null;
-    if (b) this.redoStack.push({ redo: e.redo, undo: e.undo, stamp: b.s, label: e.label, created: e.created });
-    else if (ops.length) this.undoStack.push(e); // not written (closed / view only): keep it
-    return { skipped };
+    return { skipped: last!.skipped, refused: true, end: true, ...(last!.who.size ? { who: [...last!.who] } : {}) };
   }
 
-  redo(): { skipped: number } | null {
-    if (this.closed || this.opts.readOnly) return null;
-    const e = this.redoStack.pop();
-    if (!e) return null;
-    const ops: Op[] = [];
-    const created = new Set(e.created ?? []);
-    for (const id of created) ops.push([id, 'del', null]);
-    const was = new Map(e.undo.map((o) => [o[0] + '\u0000' + o[1], o[2]]));
-    const changedSince = (op: Op) => {
-      const c = this.store.cell(op[0], op[1]);
-      const k = op[0] + '\u0000' + op[1];
-      return !!c && c.s !== e.stamp && was.has(k) && c.v !== was.get(k);
-    };
-    const blockedGeom = geomConflicts(e.redo.filter((op) => !created.has(op[0])), changedSince);
-    let skipped = 0;
-    for (const op of e.redo) {
-      if (created.has(op[0])) continue;
-      if (changedSince(op) || (GEOM.has(op[1]) && blockedGeom.has(op[0]))) { skipped++; continue; }
-      ops.push(op);
+  /** what a step writes, with the rest of each block it writes a part of (created things apart: they go and come back whole) */
+  private changesOf(ops: Op[], created: ReadonlySet<string>): Change[] {
+    const at = new Map(ops.map((o) => [o[0] + '\u0000' + o[1], o[2]])), out: Change[] = [], blocks = new Set<string>();
+    for (const [id, f] of ops) {
+      if (created.has(id)) continue;
+      const block = blockOf(id, f);
+      if (block) { const k = id + '\u0000' + block[0]; if (blocks.has(k)) continue; blocks.add(k); }
+      for (const g of block ?? [f]) {
+        const was = this.store.get(id, g) ?? null, did = at.get(id + '\u0000' + g);
+        out.push(did === undefined ? { id, f: g, was, did: was, beside: true } : { id, f: g, was, did });
+      }
     }
-    const b = ops.length ? this.commit(ops, 'Redo', { recordUndo: false }) : null;
-    if (b) this.undoStack.push({ redo: e.redo, undo: e.undo, stamp: b.s, label: e.label, created: e.created });
-    else if (ops.length) this.redoStack.push(e);
-    return { skipped };
+    return out;
+  }
+
+  /**
+   * THE question before anything is undone or redone: who else has written here since the step was made? The history answers, not
+   * what the fields hold now - a change of theirs may be under a later one of mine. `fields`: null for the whole thing, which
+   * then also counts as used where somebody has put it into something of theirs (measured on an item, say).
+   */
+  private othersSince(made: string, id: string, fields: readonly string[] | null, used?: ReadonlyMap<string, Set<string>>): Set<string> {
+    const who = new Set<string>(fields ? [] : used?.get(id));
+    for (const h of this.store.hist.get(id) ?? []) if (h.s > made && h.w !== this.writer && (!fields || fields.includes(h.f))) who.add(h.u);
+    return who;
+  }
+  /** who has used these things in something of theirs since: a field of theirs that names it */
+  private usedSince(made: string, ids: ReadonlySet<string>): Map<string, Set<string>> {
+    const out = new Map<string, Set<string>>();
+    if (ids.size) for (const [e, ent] of this.store.ents) {
+      if (ent.get('del')?.v === true) continue;
+      for (const c of ent.values()) if (typeof c.v === 'string' && c.w !== this.writer && c.s > made && e !== c.v && ids.has(c.v)) (out.get(c.v) ?? out.set(c.v, new Set()).get(c.v)!).add(c.u);
+    }
+    return out;
+  }
+
+  /**
+   * One step back (`undo`) or forward again. It is done thing by thing: a created thing, a block (outline, scale), a single field.
+   * Each only if nobody else has written it since the step was made, and it still is as the step left it (a later step of mine
+   * that was refused may have changed it). A step that puts new things in the place of others, or cuts them (a split, a join), is
+   * done whole or not at all: one half would stand beside the other and be counted twice.
+   */
+  private plan(e: UndoEntry, undo: boolean): StepPlan {
+    const p: StepPlan = { ops: [], done: { changes: [], created: [] }, skipped: 0, scales: 0, who: new Set(), refused: false, replaced: false };
+    const from = (c: Change) => (undo ? c.did : c.was), to = (c: Change) => (undo ? c.was : c.did);
+    const goes = (c: Change) => c.f === 'del' && to(c) === true;
+    const used = this.usedSince(e.made, new Set([...(undo ? e.created : []), ...e.changes.filter(goes).map((c) => c.id)]));
+    let half = false; // a part of what makes up a split or a join can't be done
+    const skip = (who: Iterable<string>) => { p.skipped++; for (const w of who) p.who.add(w); };
+    for (const id of e.created) {
+      const who = this.othersSince(e.made, id, null, used);
+      // (gone, or back, already: by a later step of mine that was refused, by "Restore")
+      if (who.size || (this.store.get(id, 'del') === true) === undo) { half = true; skip(who); continue; }
+      p.ops.push([id, 'del', undo ? true : null]);
+      p.done.created.push(id);
+    }
+    for (let i = 0; i < e.changes.length; ) {
+      const c = e.changes[i], block = blockOf(c.id, c.f), part = block ? e.changes.slice(i, i + block.length) : [c];
+      i += part.length;
+      const who = this.othersSince(e.made, c.id, goes(c) ? null : c.f === 'del' ? ['del', 'purged'] : block === OUTLINE ? [...OUTLINE, 'del'] : block ?? [c.f], used);
+      const other = part.filter((x) => (this.store.get(x.id, x.f) ?? null) !== from(x));
+      if (who.size || other.length) {
+        for (const x of other) { const cell = this.store.cell(x.id, x.f); if (cell && cell.w !== this.writer) who.add(cell.u); }
+        if (block === SCALE) p.scales++;
+        if (c.f === 'del' || block === OUTLINE) half = true;
+        skip(who);
+        continue;
+      }
+      for (const x of part) if (!x.beside) p.ops.push([x.id, x.f, to(x)]);
+      p.done.changes.push(...part);
+    }
+    const inPlace = e.created.length > 0 && e.changes.some((c) => (c.f === 'del' && c.did === true) || blockOf(c.id, c.f) === OUTLINE);
+    if (inPlace && half) return { ...p, ops: [], refused: true, replaced: true };
+    if (!p.ops.length) p.refused = true;
+    return p;
   }
 
   private async pump(): Promise<void> {
@@ -629,15 +720,20 @@ export class ProjectSession {
       for (const p of pres) {
         if (!p.seg || p.w === this.writer || !SEG_RE.test(p.seg)) continue;
         const known = this.segs.get(p.seg);
-        if (!known || p.size > known.consumed) await this.readSeg(p.seg, changed, overwrites);
+        // (one that can't be read - no right to it, held by a scanner - is tried again next time; the others, and the
+        // full scan, go on: it kept everybody's changes back and called the share unreachable, A6-1)
+        if (!known || p.size > known.consumed) await this.tryRead(p.seg, changed, overwrites);
       }
       // the full scan opens every journal file: with a long history, less often (the presence
       // files above bring active writers' changes within a second anyway)
       const every = this.fullScanMs + (this.segs.size > 100 ? Math.min(55000, (this.segs.size - 100) * 20) : 0);
       if (mono() - this.lastFullScan >= every) await this.fullScan(false, changed, overwrites);
       this.checkFormat();
-      if (this.status.state === 'offline' && !this.pending.length) this.setStatus({ state: 'online' });
-      else this.setStatus({ lastSyncAt: this.now() });
+      const was = this.saidUnread;
+      this.saidUnread = this.unread.size ? `${this.unread.size} journal file${this.unread.size > 1 ? 's' : ''} could not be read: ${[...this.unread.values()].pop()}` : null;
+      const said = this.saidUnread !== null || was !== null ? { lastError: this.saidUnread } : {};
+      if (this.status.state === 'offline' && !this.pending.length) this.setStatus({ state: 'online', ...said });
+      else this.setStatus({ lastSyncAt: this.now(), ...said });
     } catch (e: any) {
       this.setStatus({ state: 'offline', lastError: String(e?.message ?? e) });
     } finally {
@@ -647,6 +743,14 @@ export class ProjectSession {
     }
   }
 
+  /** journal files that could not be read the last time they were tried, and why */
+  private unread = new Map<string, string>();
+  private saidUnread: string | null = null;
+  /** readSeg; what went wrong instead of throwing */
+  private async tryRead(name: string, changed: Set<string>, overwrites: Overwrite[]): Promise<unknown> {
+    try { await this.readSeg(name, changed, overwrites); this.unread.delete(name); return null; } catch (e: any) { this.unread.set(name, String(e?.message ?? e)); return e ?? new Error('not read'); }
+  }
+
   private async fullScan(initial: boolean, changed = new Set<string>(), overwrites: Overwrite[] = []) {
     this.lastFullScan = mono();
     const ents = await this.fs.list(this.journalsDir);
@@ -654,12 +758,14 @@ export class ProjectSession {
     // one file that can't be read (a permission, a lock) must not stop the others: it is tried
     // again next time; only when none can be read is the share out of reach
     let failed = 0, lastErr: unknown = null;
+    for (const n of [...this.unread.keys()]) if (!names.includes(n)) this.unread.delete(n);
     for (const n of names) {
       if (n === this.segName && !initial) continue;
-      try { await this.readSeg(n, changed, overwrites); } catch (e) { failed++; lastErr = e; }
+      const e = await this.tryRead(n, changed, overwrites);
+      if (e) { failed++; lastErr = e; }
     }
     if (failed && failed >= names.length) throw lastErr;
-    if (failed) this.setStatus({ lastError: `${failed} journal file${failed > 1 ? 's' : ''} could not be read: ${String((lastErr as any)?.message ?? lastErr)}` });
+    if (failed && initial) this.setStatus({ lastError: `${failed} journal file${failed > 1 ? 's' : ''} could not be read: ${String((lastErr as any)?.message ?? lastErr)}` });
     // lines that were unreadable when first read (a write still landing): read them again a few times
     if (!initial) {
       for (const [n, st] of this.segs) {

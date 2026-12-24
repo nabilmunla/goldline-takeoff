@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { gt, type AppInfo } from './api';
 import { StartScreen, type HomeTab } from './StartScreen';
+import { TotalHead } from './FilledCopy';
 import { LoginScreen } from './LoginScreen';
 import { UserMenu, ChangePassword } from './Account';
 import { ProjectSession } from '../engine/session';
-import { accountsDir, adminSet, adminAtFn, getAccount, signInOps, rootsOf, trustedGet, loadAccountStore, CFG, type Account, type Roots } from '../engine/accounts';
+import { accountsDir, adminSet, adminAtFn, getAccount, signInOps, rootsOf, totalHeadOf, setTotalHeadOps, trustedGet, loadAccountStore, CFG, type Account, type Roots } from '../engine/accounts';
 import { backupDirOf } from '../engine/backups';
 import { movedTarget, samePath, syncJournals } from '../engine/teamfolder';
 import { TakeoffProjectView } from './takeoff/TakeoffProjectView';
@@ -422,7 +423,9 @@ function Shell(props: {
   // a report goes to the shared folder the take-offs are kept in (it may name a project)
   const reportDir = auth.isAdmin || auth.account.role !== 'qs' ? auth.roots.qto : auth.roots.team;
   const userMenu = <UserMenu auth={auth} version={info.version} onSignOut={() => signOut()} onManageUsers={() => { setProject(null); setHomeTab('people'); }} onChangePassword={() => setModal('password')} />;
+  const totalHead = { name: totalHeadOf(auth.accounts.store), save: auth.isAdmin ? (name: string) => !!auth.accounts.commit(setTotalHeadOps(name), 'Name of the total column') : null };
   return (
+    <TotalHead.Provider value={totalHead}>
     <div className="app">
       {project ? (
         <TakeoffProjectView
@@ -457,5 +460,6 @@ function Shell(props: {
       <WebReport words={[auth.account.name, auth.account.username, info.lastUsername ?? '', info.dataRoot ?? '', auth.roots.team, auth.roots.qto]} />
       <CountAsk />
     </div>
+    </TotalHead.Provider>
   );
 }

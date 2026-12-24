@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('gt', {
     listPdfs: (dir) => nodefs.listPdfs(dir),
     copy: (src, dst) => nodefs.copy(String(src), String(dst)),
     rmdir: (p) => nodefs.rmdir(String(p)),
+    rename: (a, b) => nodefs.rename(String(a), String(b)),
     /** a file shipped inside the app (e.g. the PDF engine) */
     appFile: async (rel) => {
       const dist = path.join(__dirname, '..', 'dist');
@@ -108,5 +109,13 @@ contextBridge.exposeInMainWorld('gt', {
     preview: (text, ctx) => ipcRenderer.invoke('report:preview', String(text || ''), ctx && typeof ctx === 'object' ? ctx : {}),
     send: (shown) => ipcRenderer.invoke('report:send', String(shown || '')),
   },
-  clipboard: (text) => { ipcRenderer.send('clipboard:write', String(text)); return true; },
+  // true only when the copy was made (the caller has its own way to copy otherwise)
+  clipboard: (text) => ipcRenderer.sendSync('clipboard:write', String(text)) === true,
+  // Windows unlocked or woken up, or the graphics process restarted: draw the sheets again
+  // (redraw.cjs); cb gets the reason; returns a function that stops listening
+  onRedraw: (cb) => {
+    const h = (_e, why) => { try { cb(String(why || '')); } catch (_) { /* the page's own error */ } };
+    ipcRenderer.on('app:redraw', h);
+    return () => ipcRenderer.removeListener('app:redraw', h);
+  },
 });

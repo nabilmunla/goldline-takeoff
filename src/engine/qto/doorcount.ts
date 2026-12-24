@@ -4,7 +4,7 @@
 // counter itself has no BOQ link of its own (it would count them twice). No lintel. Its doors can be deducted from
 // an area / length take-off (Deduct openings from…) at each door's schedule size.
 import type { Op } from '../types';
-import { scaleAt, type QtoModel } from './model';
+import { scaleAt, type QtoModel, type TItem } from './model';
 import { newItemOps, shapeOps } from './ops';
 import type { Pt } from './geometry';
 
@@ -54,3 +54,22 @@ export function doorCountRefusal(m: QtoModel, dwg: string, pg: number, p: Pt, do
   }
   return null;
 }
+
+/**
+ * What a wall's Times means for its doors (0.24.0): the door schedule counts a door by its shape's repeat, not by Times, which also
+ * stands for both faces of a wall (one door). `doors`: how many of the schedule's doors are on it, as the schedule counts them.
+ * `repeat`: the one change that turns Times into the repeat of its shapes (typical floors), every figure of the wall as it was; null
+ * where it can't be the same: a Times that is no whole number, or openings of another take-off coming off, once for each of the Times.
+ * null: Times makes no difference to the schedule.
+ */
+export function wallTimes(m: QtoModel, it: TItem): { doors: number; repeat: Op[] | null } | null {
+  if (it.kind !== 'wall' || it.priv || it.x === 1) return null;
+  const shapes = m.shapesByItem.get(it.id) ?? [];
+  let doors = 0;
+  for (const s of shapes) for (const o of m.openingsByShape.get(s.id) ?? []) if (o.k === 'door' && o.door) doors += s.m;
+  if (!doors) return null;
+  if (!Number.isInteger(it.x) || it.ded.some((id) => m.itemById.has(id))) return { doors, repeat: null };
+  // (rounded: a repeat of 0.1 × 3 is 0.3 on the screen)
+  return { doors, repeat: [...shapes.map((s): Op => [s.id, 'm', repeatOp(s.m * it.x)]), [it.id, 'x', null]] };
+}
+const repeatOp = (n: number): number | null => (Math.round(n * 1e6) === 1e6 ? null : Math.round(n * 1e6) / 1e6);

@@ -10,6 +10,8 @@ const fs = require('fs');
 const { EventEmitter } = require('events');
 
 module.exports = function load(userData, opts = {}) {
+  // never this PC's own app data (main.cjs works its folders out from it on Windows)
+  process.env.LOCALAPPDATA = path.join(userData, '..', 'local');
   const handlers = new Map();
   const listeners = new Map();
   const sent = [];
@@ -28,6 +30,7 @@ module.exports = function load(userData, opts = {}) {
     quit: () => {},
     exit: () => {},
     relaunch: () => {},
+    setAppUserModelId: () => {},
     isPackaged: false,
     getAppMetrics: () => [],
   };

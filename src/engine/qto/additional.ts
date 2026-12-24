@@ -10,7 +10,8 @@
 import { generateKeyBetween } from 'fractional-indexing';
 import type { Op } from '../types';
 import { randomId } from '../ids';
-import { qxId, dmOfQx, type Dummy, type Link, type MirrorRow, type QtoModel, type TargetQty } from './model';
+import { qxId, dmOfQx, type Dummy, type Link, type Measure, type MirrorRow, type QtoModel, type TargetQty } from './model';
+import { unitFactor, unitMismatch } from './units';
 
 /** what an additional item / temporary line is now */
 export type DummyState = 'temp' | 'open' | 'add' | 'matched' | 'relinked';
@@ -144,6 +145,24 @@ export function lineTotals(m: QtoModel): Map<string, number> {
   for (const [id, q] of m.boqQty) t.set(id, q.total);
   for (const d of m.dummies) { if (d.map) continue; const q = m.targets.get(d.id); if (q) { const id = qxId(d.id); t.set(id, (t.get(id) ?? 0) + q.total); } }
   totalsCache.set(m, t);
+  return t;
+}
+const unitsCache = new WeakMap<QtoModel, Map<string, Map<Measure, number>>>();
+/** lines of the BOQ copy with something in them that is not of their unit (v0.24: a new issue made a line of nr one of m²), and what:
+ *  how much of each measure, as measured. Said, never changed: the figure goes into the line as it is */
+export function otherUnits(m: QtoModel): Map<string, Map<Measure, number>> {
+  let t = unitsCache.get(m);
+  if (t) return t;
+  t = new Map();
+  for (const id of lineTotals(m).keys()) {
+    const unit = m.boqById.get(id)?.unit ?? '';
+    for (const { link: { q }, v } of partsOf(m, id)) {
+      if (!v || !unitMismatch(unit, q)) continue;
+      const of = t.get(id) ?? t.set(id, new Map()).get(id)!;
+      of.set(q, (of.get(q) ?? 0) + v / unitFactor(unit, q));
+    }
+  }
+  unitsCache.set(m, t);
   return t;
 }
 /** ...for one line (null: nothing linked), or for an additional item / temporary line ('dm:<id>') */

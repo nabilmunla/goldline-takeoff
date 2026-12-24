@@ -9,6 +9,31 @@ export function encodeLine(b: Batch): string {
   return crc32hex(json) + ' ' + json + '\n';
 }
 
+/** no journal line holds more than about this (no reader has to swallow one huge line) */
+const MAX_BATCH_CHARS = 2 * 1024 * 1024;
+
+/**
+ * One change, as the lines that go in the journal: a very big one goes in several. All of them carry the stamp of the change, with
+ * their number after it (`….writer.0001`): no other change can sort between them, whatever clock it was written by. The lines had a
+ * tick of the clock each; beside a clock that had run ahead two changes then went through each other, and neither stood whole (0.24.0).
+ * Another version reads such a stamp as any other: compared as text, and the clock is the first two parts of it.
+ */
+export function batchesOf(ops: Op[], head: Omit<Batch, 'o'>, max = MAX_BATCH_CHARS): Batch[] {
+  const parts: Op[][] = [];
+  let cur: Op[] = [], size = 0;
+  for (const op of ops) {
+    const n = op[0].length + op[1].length + (typeof op[2] === 'string' ? op[2].length : 12) + 8;
+    if (cur.length && size + n > max) { parts.push(cur); cur = []; size = 0; }
+    cur.push(op);
+    size += n;
+  }
+  parts.push(cur);
+  return parts.map((o, i) => ({ ...head, s: parts.length > 1 ? `${head.s}.${String(i + 1).padStart(5, '0')}` : head.s, o }));
+}
+
+/** the stamp of the change a journal line belongs to (the same for all lines of a cut one) */
+export const changeStamp = (s: string): string => s.replace(/\.\d{5}$/, '');
+
 export function decodeLine(line: string): Batch | null {
   if (line.length < 10 || line[8] !== ' ') return null;
   const crc = line.slice(0, 8);

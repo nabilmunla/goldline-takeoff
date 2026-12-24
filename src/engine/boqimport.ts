@@ -605,7 +605,20 @@ function assignPages(sh: XSheet, name: string, plan: SheetPlan, rows: SrcRow[], 
     const m = /\/\s*(\d{1,4})\s*$/.exec(r.desc);
     if (m) listed = Math.max(listed, Number(m[1]));
   }
-  if (explicit) return { method: 'labels', count: distinct(), est: 0, pattern: null, listed: 0 };
+  if (explicit) {
+    // (0.24.0, A5-3) pages numbered in cells: the collection page names them ("Page : R/41"), so those are counted -
+    // of the series the lines are on. Its highest number means nothing with several series on one sheet
+    const series = (label: string) => label.split('/')[0].toUpperCase();
+    const own = new Set(paged.map((r) => series(r.page ?? '')));
+    const named = new Set<string>();
+    for (const r of rows) {
+      if (r.kind !== 'skip' || (r.why !== 'summary' && r.why !== 'collection')) continue;
+      const m = /(?:^|[\s:])((?:[A-Z]{1,4}\d?|bill\s*\d+)\s*\/\s*\d+[A-Z]?)\s*$/i.exec(r.desc);
+      const label = m?.[1].replace(/\s+/g, '').toUpperCase();
+      if (label && own.has(series(label))) named.add(label);
+    }
+    return { method: 'labels', count: distinct(), est: 0, pattern: null, listed: named.size };
+  }
   const pattern = pagePattern(sh.print.hf);
   const bill = (plan.ref || name.trim()) + '/';
   if (pattern || sh.print.breaks.length || counted === 0) {
@@ -734,11 +747,14 @@ function coverTitle(wb: XWorkbook, sheets: SheetPlan[]): { ref: string; title: s
   return null;
 }
 
+/** a file name's bill, whatever stands before the word ("1-2026.07.13-PROJ- Bill 02- Pod") */
+const billInName = (s: string) => splitBillTitle(s.replace(/^.*?(bill\b)/i, '$1'));
+
 export function analyseFile(name: string, wb: XWorkbook): FilePlan & { fromCover: boolean } {
   const sheets = wb.sheetNames.map((s) => analyseSheet(wb, s.name));
   const cov = coverTitle(wb, sheets);
   if (cov) return { name, ref: cov.ref, title: cov.title, sheets, fromCover: true };
-  const bt = splitBillTitle(name.replace(/\.(xlsx|xlsm)$/i, '').replace(/^.*?(bill\b)/i, '$1'));
+  const bt = billInName(name.replace(/\.(xlsx|xlsm)$/i, ''));
   return { name, ref: bt?.ref ?? '', title: bt?.title || name.replace(/\.(xlsx|xlsm)$/i, ''), sheets, fromCover: false };
 }
 
@@ -747,7 +763,8 @@ export function tidyFileTitles(files: (FilePlan & { fromCover?: boolean })[]) {
   const clean = cleanFileNames(files.map((f) => f.name));
   files.forEach((f, i) => {
     if (f.fromCover) return;
-    const bt = splitBillTitle(clean[i]);
+    // (0.24.0, A5-5: one file alone has no common start to cut, so its bill is found as analyseFile found it)
+    const bt = billInName(clean[i]);
     f.ref = bt?.ref ?? '';
     f.title = bt ? bt.title || clean[i] : clean[i];
   });

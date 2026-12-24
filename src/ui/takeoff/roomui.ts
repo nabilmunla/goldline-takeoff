@@ -1,13 +1,23 @@
 // v0.16 (group g2): what the take-off panel and the Finishes Summary show of rooms - worked out here
 // without React so it can be tested. The quantities themselves are the engine's (rooms.ts / finishes.ts):
 // nothing here computes a figure, it only lays them out.
+import type { Op } from '../../engine/types';
+import type { Box } from '../../engine/qto/geometry';
 import { segLensAt, type QtoModel, type TItem } from '../../engine/qto/model';
-import { roomTree, CAT_NAME, FIN_CATS, type FinCat, type FinishNode, type FinishType, type Room } from '../../engine/qto/rooms';
-import { natCmp, type Breakdown, type FinAtom, type FinFilter, type FinRow, type FinSummary, type GroupKey } from '../../engine/qto/finishes';
+import { alignBetween, partsElsewhere, placeOps } from '../../engine/qto/crosssheet';
+import { roomTree, CAT_NAME, FIN_CATS, ROOM_SETTING_FIELDS, type FinCat, type FinishNode, type FinishType, type Room } from '../../engine/qto/rooms';
+import { natCmp, numbered, partName, type Breakdown, type FinAtom, type FinFilter, type FinRow, type FinSummary, type GroupKey } from '../../engine/qto/finishes';
 
 /** the name a room gets before the QS names it ("Room 3") */
 export const DEFAULT_ROOM_NAME = /^Room \d+$/;
 const f2 = (x: number) => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2);
+
+/** a room's floor area as its panel says it: of one (`each`), how many Times (`n`), and all of them - what a heading
+ *  adds up too (review 2 M6) */
+export function floorArea(m: QtoModel, roomId: string): { each: number | null; n: number; all: number } {
+  const each = m.fin.qty.get(roomId)?.A ?? null, n = m.fin.roomById.get(roomId)?.times ?? 1;
+  return { each, n, all: (each ?? 0) * n };
+}
 
 /** "Master Bedroom — Type A apartment" */
 export const roomLabel = (r: Pick<Room, 'name' | 'desc'>) => r.name + (r.desc ? ' — ' + r.desc : '');
@@ -32,6 +42,44 @@ export interface FinLine {
   part?: string;
   note?: string;
   over?: boolean;
+  /** v0.24 (item 1) drawn on another sheet than the room's outline (a false ceiling on the ceiling plan): where */
+  on?: OnSheet[];
+  /** review 2 S1: under the soffit of a soffit-first room */
+  sof?: boolean;
+  /** said under the line's own words in its tooltip */
+  tip?: string;
+}
+/** a sheet something of a room is drawn on, and where on it */
+export interface OnSheet { sheet: string; dwg: string; pg: number; box: Box }
+
+export const sheetNo = (m: QtoModel, dwg: string, pg: number) => { const d = m.dwgById.get(dwg); return (d?.sheet || d?.name || '?') + ((d?.pages ?? 1) > 1 ? ' p' + (pg + 1) : ''); };
+/** the room's parts drawn on other sheets than its outline, each with its sheets */
+export function elsewhereOf(m: QtoModel, roomId: string): Map<string, OnSheet[]> {
+  const out = new Map<string, OnSheet[]>();
+  if (!(m.shapesByItem.get(roomId) ?? []).length) return out;
+  for (const { part, shape: s } of partsElsewhere(m, roomId)) {
+    const list = out.get(part) ?? out.set(part, []).get(part)!;
+    const e = list.find((x) => x.dwg === s.dwg && x.pg === s.pg);
+    if (e) e.box = { x0: Math.min(e.box.x0, s.box.x0), y0: Math.min(e.box.y0, s.box.y0), x1: Math.max(e.box.x1, s.box.x1), y1: Math.max(e.box.y1, s.box.y1) };
+    else list.push({ sheet: sheetNo(m, s.dwg, s.pg), dwg: s.dwg, pg: s.pg, box: { ...s.box } });
+  }
+  return out;
+}
+/**
+ * The room's ceilings and bulkheads on another sheet that are not put in place over its outline (their area counts, the walls do not
+ * follow them): which sheets, and what puts them in place at once - when the two sheets lie on each other already and only the
+ * outline is not named (drawn before 0.24). ops []: the sheets have to be laid over each other first. null: nothing to do.
+ */
+export function placeState(m: QtoModel, roomId: string): { sheets: string[]; ops: Op[] } | null {
+  const ids = new Set((m.fin.partsByRoom.get(roomId) ?? []).filter((p) => p.cat === 'ceiling' && p.ak !== 'misc').map((p) => p.id));
+  const off = partsElsewhere(m, roomId).filter((x) => ids.has(x.part) && x.place !== 'placed');
+  if (!off.length || !(m.shapesByItem.get(roomId) ?? []).length) return null;
+  const mine = new Map(off.map((x) => [x.shape.id, x.shape]));
+  const ops = placeOps(m, roomId).filter(([id, , xo]) => {
+    const s = mine.get(String(id)), o = (m.shapesByItem.get(roomId) ?? []).find((x) => x.id === xo);
+    return !!s && !!o && !!alignBetween(m, o, s);
+  });
+  return { sheets: [...new Set(off.map((x) => sheetNo(m, x.shape.dwg, x.shape.pg)))], ops };
 }
 
 /** the lines under a room row: Floor, Wall, Skirting, Ceiling (always - their code and height are set in the
@@ -42,11 +90,15 @@ export function roomLines(m: QtoModel, roomId: string): FinLine[] {
   const q = m.fin.qty.get(roomId);
   if (!room || !q) return [];
   const t = roomTree(q);
+  const far = elsewhereOf(m, roomId);
   const out: FinLine[] = [];
   const kids = (n: FinishNode | null, depth: number) => {
     if (!n) return;
-    // (the shadow gap first: it is the ceiling's own)
-    const list = [...n.children].sort((a, b) => (a.f.key === 'gap' ? -1 : b.f.key === 'gap' ? 1 : 0));
+    // (the shadow gap first: it is the ceiling's own - but under a soffit it is last, after the false ceilings and the
+    // bulkheads, the finishes that are priced; review 2 S1)
+    const rank = (c: FinishNode) => { if (!room.cs) return c.f.key === 'gap' ? 0 : 1; const p = m.fin.partById.get(c.f.key); return c.f.key === 'gap' ? 3 : p?.ak === 'bh' ? 1 : p?.rk === 'add' && p.cat === 'ceiling' && !p.ak ? 0 : 2; };
+    const no = (c: FinishNode) => m.fin.partById.get(c.f.key)?.no?.n ?? 0;
+    const list = [...n.children].sort((a, b) => rank(a) - rank(b) || no(a) - no(b));
     for (const c of list) {
       const f = c.f;
       const p = m.fin.partById.get(f.key);
@@ -59,7 +111,7 @@ export function roomLines(m: QtoModel, roomId: string): FinLine[] {
         : p?.rk === 'add' && p.full ? 'full area' + (f.ded ? ' · deduct ✓' : ' · on top')
         : p?.wa ? 'an area' + (f.ded ? ' · deduct ✓' : ' · on top')
         : f.ded ? 'deduct ✓' : 'on top';
-      out.push({ key: f.key, depth, label: f.name, code: f.code, qty: f.qty, unit: f.unit, detail, role: f.role === 'main' ? 'main' : f.role, part: p ? p.id : undefined, note: f.note, over: f.over });
+      out.push({ key: f.key, depth, label: numbered(f.name, p?.no), code: f.code, qty: f.qty, unit: f.unit, detail, role: f.role === 'main' ? 'main' : f.role, part: p ? p.id : undefined, note: f.note, over: f.over, on: p && far.get(p.id) });
       kids(c, depth + 1);
     }
   };
@@ -67,7 +119,7 @@ export function roomLines(m: QtoModel, roomId: string): FinLine[] {
   const main = (cat: FinCat, n: FinishNode | null, detail: string) => {
     const f = n?.f.none ? undefined : n?.f;
     // (v0.18.1 a soffit-first room: its ceiling line is the soffit)
-    out.push({ key: cat, depth: 0, label: cat === 'ceiling' && room.cs ? 'Soffit' : CAT_NAME[cat], code: f?.code ?? (cat === 'wall' ? room.wc : cat === 'skirting' ? room.kc : ''), qty: f ? f.qty : null, unit: cat === 'skirting' ? 'm' : 'm²', detail, role: 'main', plus: cat, part: cat === 'ceiling' && room.cm === 'manual' ? ceil?.id : undefined, over: f?.over });
+    out.push({ key: cat, depth: 0, label: cat === 'ceiling' && room.cs ? 'Soffit' : CAT_NAME[cat], code: f?.code ?? (cat === 'wall' ? room.wc : cat === 'skirting' ? room.kc : ''), qty: f ? f.qty : null, unit: cat === 'skirting' ? 'm' : 'm²', detail, role: 'main', plus: cat, part: cat === 'ceiling' && room.cm === 'manual' ? ceil?.id : undefined, over: f?.over, on: cat === 'ceiling' && ceil ? far.get(ceil.id) : undefined });
     kids(n, 1);
   };
   main('floor', t.floor, '');
@@ -76,7 +128,13 @@ export function roomLines(m: QtoModel, roomId: string): FinLine[] {
   main('skirting', t.skirting, room.hs ? 'h ' + f2(room.hs) : t.skirting && !t.skirting.f.none ? '' : 'none');
   main('wall', t.wall, room.hw !== null && room.hw > 0 ? 'h ' + f2(room.hw) : (room.rmh ?? 0) > 0 ? 'by the ceilings' : 'no height');
   single(t.plaster, room.ppf ? 'with the finish' : room.php !== null ? 'to ' + f2(room.php) : 'full height');
+  const at = out.length;
   main('ceiling', t.ceiling, room.cs ? '' : room.cm === 'manual' ? 'Manual' : '');
+  if (room.cs) {
+    for (const l of out.slice(at + 1)) l.sof = true;
+    const covering = (m.fin.partsByRoom.get(roomId) ?? []).some((p) => p.rk === 'add' && p.cat === 'ceiling' && !p.ak);
+    if (out[at].qty === 0 && q.A > 0 && covering) out[at].tip = 'The false ceilings cover all of it.';
+  }
   single(t.band, 'to the soffit');
   if (t.wp) {
     const lvl = !room.pm ? 'not set up' : room.pm === 'up' ? (room.pu !== null ? 'upturn ' + f2(room.pu) : 'no upturn height') : 'to ' + f2(room.pl ?? room.hw ?? 0);
@@ -104,9 +162,11 @@ export function roomSelection(m: QtoModel, picked: Set<string>, selItems: TItem[
   return null;
 }
 
-/** a room with nothing set yet (codes, heights, modes): naming it may fill in the last room of that name's */
+/** a room with nothing set yet (codes, heights, modes): naming it may fill in the last room of that name's. Every setting
+ *  (0.24, B4-1: a room height, plaster, a ceiling height typed before the name were written over by the other room's);
+ *  not `cs`: that is how the room was made */
 export function roomIsBlank(r: Room): boolean {
-  return !r.fc && !r.wc && r.hw === null && !r.kc && r.hs === null && !r.cc && r.cm === 'auto' && !r.gc && !r.gm && !r.pc && !r.pm && r.pu === null && r.pl === null && !r.phc && !r.pvc;
+  return ROOM_SETTING_FIELDS.every((k) => k === 'cs' || (k === 'cm' ? r.cm === 'auto' : r[k] === null || r[k] === '' || r[k] === false));
 }
 
 const FLAG_TEXT: Record<string, string> = {
@@ -127,7 +187,8 @@ const FLAG_TEXT: Record<string, string> = {
   addOverlap: 'Two finishes drawn over each other: that area is counted in both — check which one is right.',
   ceilFloor: 'The ceilings drawn do not cover the floor — draw the rest, or say why (a note).',
   ceilLevel: 'A ceiling has no height: the walls under it are finished to the room height. Give the ceiling its height.',
-  ceilElsewhere: 'A ceiling is drawn on another sheet than the room: which walls it is over is not known, so they are finished to the room height. Draw it over the plan (the overlay shows another sheet over this one).',
+  ceilElsewhere: 'A ceiling on another sheet is not put in place over this room: its area counts, but the walls go to the room height.',
+  placeScale: 'A ceiling from another sheet has another size there than over this room: check the scale of both sheets, or put it in place again.',
   replNoEdge: 'An elevation is set to replace the wall on the plan but no plan edge is picked for it yet.',
   aboveFinish: 'An additional wall finish goes higher than where the wall finish stops (false ceiling + the allowance) over some of its walls: check its height.',
   bhHeight: 'A bulkhead’s drop is not known — a height is missing, or it is not below its ceiling.',
@@ -169,7 +230,7 @@ export function openEdgeCount(m: QtoModel, roomId: string): number {
 export function linkChoices(m: QtoModel, roomId: string, items: TItem[], ok: (it: TItem, cat: FinCat) => boolean): { to: string; label: string; cat: FinCat }[] {
   const out: { to: string; label: string; cat: FinCat }[] = [];
   for (const c of FIN_CATS) if (items.length && items.every((it) => ok(it, c))) out.push({ to: c, label: CAT_NAME[c], cat: c });
-  for (const p of m.fin.partsByRoom.get(roomId) ?? []) if (p.rk === 'add' && !p.ak && items.length && items.every((it) => ok(it, p.cat))) out.push({ to: p.id, label: p.it.name + ' (additional ' + CAT_NAME[p.cat].toLowerCase() + ')', cat: p.cat });
+  for (const p of [...(m.fin.partsByRoom.get(roomId) ?? [])].sort((a, b) => (a.no?.n ?? 0) - (b.no?.n ?? 0))) if (p.rk === 'add' && !p.ak && items.length && items.every((it) => ok(it, p.cat))) out.push({ to: p.id, label: partName(p) + ' (additional ' + CAT_NAME[p.cat].toLowerCase() + ')', cat: p.cat });
   return out;
 }
 
@@ -235,7 +296,7 @@ export function sameBreakdown(list: Breakdown[], by: GroupKey[], flt: FinFilter)
 /** "Master Bedroom — Type A apartment · Wall finish" / "Paint to columns (take-off)" */
 export function atomText(a: FinAtom): { main: string; sub: string } {
   if (a.role === 'takeoff') return { main: a.label, sub: 'take-off' };
-  return { main: a.roomName + (a.desc ? ' — ' + a.desc : ''), sub: a.label + (a.role === 'add' ? ' (additional)' : a.role === 'link' ? ' (linked take-off)' : '') };
+  return { main: a.roomName + (a.desc ? ' — ' + a.desc : ''), sub: numbered(a.label, a.no) + (a.role === 'add' ? ' (additional)' : a.role === 'link' ? ' (linked take-off)' : '') };
 }
 
 /** the BOQ line a link goes to, as text ("03.02.010 Emulsion paint…") */

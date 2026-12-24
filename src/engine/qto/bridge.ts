@@ -21,6 +21,7 @@ import type { Batch, FsApi, ProjectMeta } from '../types';
 import type { Store } from '../store';
 import { FORMAT_V16 } from '../version';
 import type { Op, Value } from '../types';
+import { splitOf, splitTargets, type Split } from './peoplesplit';
 import { buildQtoModel, qxId, measureOf, type QtoModel, type Dummy, type Measure } from './model';
 
 /** The only BOQ fields that ever leave the estimation project. (v0.16: qa, loc, qby, own - additional items) */
@@ -123,6 +124,23 @@ export function takeoffTotals(qtos: SyncTakeoff[]): Map<string, number> {
     }
   }
   return totals;
+}
+
+/**
+ * v0.24 (item 8) the same lines, per person ('' = not known): each take-off's splitTargets added up by username. Every
+ * line's shares add up to its figure in takeoffTotals to the last bit. Always everyone, whatever is filtered on screen.
+ */
+export function takeoffPeople(qtos: SyncTakeoff[]): Map<string, Split> {
+  const by = new Map<string, Map<string, number>>();
+  for (const t of [...qtos].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    for (const [id, s] of splitTargets(t.model)) {
+      const sum = by.get(id) ?? by.set(id, new Map()).get(id)!;
+      for (const [u, v] of s) sum.set(u, (sum.get(u) ?? 0) + v);
+    }
+  }
+  const out = new Map<string, Split>();
+  for (const [id, v] of takeoffTotals(qtos)) out.set(id, splitOf(v, by.get(id) ?? new Map()));
+  return out;
 }
 
 /**

@@ -53,7 +53,7 @@ test('targets: every imported line with its sheet and row; the additional and ow
   const t = ts[0];
   assert.equal(t.file.name, 'Consultant BOQ.xlsx');
   assert.equal(t.lines.length, 7);
-  assert.deepEqual((({ id: _id, ...l }) => l)(t.lines.find((l) => l.ref === '2.4')!), { si: 0, row: 8, ref: '2.4', desc: 'Slabs C40 250mm thick', q0: 610, qs: 605.5 });
+  assert.deepEqual((({ id: _id, ...l }) => l)(t.lines.find((l) => l.ref === '2.4')!), { si: 0, row: 8, ref: '2.4', desc: 'Slabs C40 250mm thick', q0: 610, qs: 605.5, unit: 'm2' });
   assert.equal(t.lines.find((l) => l.ref === '3.2')!.qs, null);
   assert.deepEqual(t.adds.map((a) => [a.kind, a.desc, a.qs, a.loc, a.by]), [['qs', 'Upstand beams C40', 12.5, 'Roof', 'Ali QS'], ['app', 'Cube tests', 3, '', '']]);
   assert.match(t.adds[0].bill, /CONCRETE/i);
@@ -116,13 +116,8 @@ test('the filled copy: the two columns after the last used one, blanks where not
 test('a file that changed since the import: no number lands in a wrong row', () => {
   const { model } = project();
   const t = targetsFromBoq(model)[0];
-  const r = fillWorkbook(new Uint8Array(readFileSync(FX_SHIFTED)), t);
-  // bill 2's rows moved down one: none of its lines is written; bill 3 is as it was
-  assert.equal(r.filled, 1);
-  assert.equal(r.skipped.filter((s) => s.sheet === 'Bill 2 - Concrete').length, 5);
-  assert.match(r.skipped[0].why, /holds something else/);
-  const s1 = readXlsx(r.bytes).sheet('Bill 2 - Concrete');
-  for (const [, cells] of s1.rows) assert.equal(typeof cells[7]?.v === 'number', false);
+  // bill 2's rows moved down one (bill 3 is as it was): 0.24.0, no copy at all
+  assert.throws(() => fillWorkbook(new Uint8Array(readFileSync(FX_SHIFTED)), t), /: 5 lines are no longer in the rows they were read from, so no copy was made/);
 });
 
 test('the take-off side: the BOQ copy carries each line\'s source and the import records (nothing priced)', () => {
@@ -147,6 +142,7 @@ test('the name of the copy', () => {
   assert.equal(filledName('BOQ Vol 3.xlsx'), 'BOQ Vol 3 - Filled Copy.xlsx');
   assert.equal(filledName('Bills.XLSM'), 'Bills - Filled Copy.XLSM');
   assert.equal(filledName('Bills'), 'Bills - Filled Copy.xlsx');
+  assert.equal(filledName('Bills.xlsx', true), 'Bills - Combined Filled Copy.xlsx', 'every take-off added up: not one name for two files');
 });
 
 test('filled copy: the two new columns get a readable width, the client’s own widths are left alone', async () => {

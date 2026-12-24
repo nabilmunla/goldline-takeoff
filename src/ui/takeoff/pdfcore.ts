@@ -289,7 +289,13 @@ export function pageWords(d: Doc, pg: number): Word[] {
   return out;
 }
 
-/** Every straight piece of line work on the page, for snapping (curves become their chords). */
+// The limits of a page's snapping index (v0.24, from Greenline): over them the sheet has no snapping, rather than seconds of
+// reading and hundreds of MB - the engine's window of the app went down with it. (Tests lower them.)
+let SNAP_MAX = 4e6;
+let SNAP_CELLS_MAX = 16e6;
+export function setSnapLimits(pieces = 4e6, cells = 16e6) { SNAP_MAX = pieces; SNAP_CELLS_MAX = cells; }
+
+/** Every straight piece of line work on the page, for snapping (curves become their chords). n = -1: too much of it. */
 export function buildSnap(d: Doc, pg: number): SnapIndex {
   const Q = mustP();
   const p = page(d, pg);
@@ -320,6 +326,8 @@ export function buildSnap(d: Doc, pg: number): SnapIndex {
     A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3],
     A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5],
   ];
+  /** the pieces of the paths so far, as each path says before it is read: over the limit, nothing more is read */
+  let total = 0;
   const visit = (obj: number, T: number[], depth: number) => {
     const type = Q.FPDFPageObj_GetType(obj);
     if (type !== 2 && type !== 5) return; // path or form only
@@ -337,6 +345,7 @@ export function buildSnap(d: Doc, pg: number): SnapIndex {
       return;
     }
     const cnt = Q.FPDFPath_CountSegments(obj);
+    if ((total += cnt) > SNAP_MAX) return;
     let sx = 0, sy = 0, px = 0, py = 0, has = false;
     // a curve comes as three points (two control points, then where it ends): it is followed
     // in short pieces, so snapping lands on the curve and never on a control point off it
@@ -371,13 +380,15 @@ export function buildSnap(d: Doc, pg: number): SnapIndex {
     }
   };
   const count = Q.FPDFPage_CountObjects(p);
-  for (let i = 0; i < count; i++) visit(Q.FPDFPage_GetObject(p, i), T0, 0);
+  for (let i = 0; i < count && total <= SNAP_MAX; i++) visit(Q.FPDFPage_GetObject(p, i), T0, 0);
   free(mat);
   free(xy);
 
   // grid index
-  const cols = 128, rows = Math.max(16, Math.round((128 * h) / w));
-  const cw = w / cols, ch = h / rows;
+  // (a strip 1 pt wide asked for a million rows; a page with no usable size has no index)
+  const sized = Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0;
+  const cols = 128, rows = sized ? Math.min(4096, Math.max(16, Math.round((128 * h) / w))) : 16;
+  const cw = sized ? w / cols : 1, ch = sized ? h / rows : 1;
   const counts = new Int32Array(cols * rows + 1);
   const cellsOf = (i: number, f: (c: number) => void) => {
     const x0 = Math.min(seg[i * 4], seg[i * 4 + 2]), x1 = Math.max(seg[i * 4], seg[i * 4 + 2]);
@@ -397,7 +408,9 @@ export function buildSnap(d: Doc, pg: number): SnapIndex {
       for (let c = ca; c <= cb; c++) f(r * cols + c);
     }
   };
-  for (let i = 0; i < n; i++) cellsOf(i, (c) => counts[c + 1]++);
+  let entries = 0;
+  for (let i = 0; i < n && entries <= SNAP_CELLS_MAX; i++) cellsOf(i, (c) => { counts[c + 1]++; entries++; });
+  if (total > SNAP_MAX || !sized || entries > SNAP_CELLS_MAX) return { seg: new Float32Array(0), fl: new Uint8Array(0), n: -1, cols, rows, cw, ch, start: new Int32Array(cols * rows + 1), ids: new Int32Array(0), w, h };
   for (let c = 0; c < cols * rows; c++) counts[c + 1] += counts[c];
   const ids = new Int32Array(counts[cols * rows]);
   const fill = counts.slice();

@@ -5,19 +5,21 @@ import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Measure, QtoModel } from '../../engine/qto/model';
 import { MEASURE_LABEL } from '../../engine/qto/model';
 import { structSummary, structSummaryRows, type SumGroup, type SumMode, type SumRow, type SumCol } from '../../engine/qto/structsum';
-import { miscSummary, type MiscRow, type FinFilter } from '../../engine/qto/finishes';
+import { miscSummary, type MiscRow, type FinAtom } from '../../engine/qto/finishes';
+import { isOn, type ShowFilter } from '../../engine/qto/showfilter';
+import { excelName, shownWords, viewHead } from './finexport';
 import { writeXlsx } from '../../engine/xlsxwrite';
 import { gt } from '../api';
+import { writeExport } from './exported';
 import { q as fq, useQtoFmt } from './numfmt';
 import { TIcon } from './ticons';
-import { useDismiss } from './ListBits';
+import { Popover } from './Popover';
 
 /** the heading filter of the summaries: search, the tree; a heading ticked takes everything under it */
 export function HeadsFilter({ model, heads, onChange }: { model: QtoModel; heads: string[]; onChange: (h: string[]) => void }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const box = useRef<HTMLDivElement>(null);
-  useDismiss(open, () => setOpen(false), box);
+  const btn = useRef<HTMLButtonElement>(null);
   const toggle = (h: string) => onChange(heads.includes(h) ? heads.filter((x) => x !== h) : [...heads, h]);
   /** under a ticked heading: in already */
   const under = (id: string) => { for (let h = model.headingById.get(id)?.par ?? '', n = 0; h && n < 20; n++) { if (heads.includes(h)) return true; h = model.headingById.get(h)?.par ?? ''; } return false; };
@@ -25,13 +27,12 @@ export function HeadsFilter({ model, heads, onChange }: { model: QtoModel; heads
   const list = model.headings.filter((h) => !f || h.name.toLowerCase().includes(f));
   const names = heads.map((h) => (h ? model.headingById.get(h)?.name ?? '' : '(no heading)')).filter(Boolean);
   return (
-    <div className="tplwrap" ref={box}>
-      <button className={'chip sm' + (heads.length ? ' on' : '')} data-headsfilter disabled={!model.headings.length} onClick={() => setOpen((x) => !x)} title={names.length ? names.join(', ') : 'Show only what is under the headings you tick'}>
+    <>
+      <button ref={btn} className={'chip sm' + (heads.length ? ' on' : '')} data-headsfilter aria-expanded={open} disabled={!model.headings.length} onClick={() => setOpen((x) => !x)} title={names.length ? names.join(', ') : 'Show only what is under the headings you tick'}>
         {heads.length === 0 ? 'All headings' : heads.length === 1 ? names[0] : `${heads.length} headings`} ▾
       </button>
-      {open && (
-        <div className="tplmenu fs-menu fs-heads">
-          <input className="input sm" autoFocus placeholder="Find a heading" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); q ? setQ('') : setOpen(false); } }} />
+      <Popover anchor={btn} open={open} onClose={() => setOpen(false)} width={300} className="fs-heads">
+          <input className="input sm" autoFocus placeholder="Find a heading" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="fs-headlist">
             {!f && <label className="check tp"><input type="checkbox" checked={heads.includes('')} onChange={() => toggle('')} /> (no heading)</label>}
             {list.map((h) => {
@@ -48,9 +49,8 @@ export function HeadsFilter({ model, heads, onChange }: { model: QtoModel; heads
             <span className="faint">A heading takes everything under it</span>
             <button className="linkbtn" disabled={!heads.length} onClick={() => onChange([])}>All headings</button>
           </div>
-        </div>
-      )}
-    </div>
+      </Popover>
+    </>
   );
 }
 
@@ -70,12 +70,16 @@ const GROUPS: { k: SumGroup; label: string; tip: string; struct?: boolean }[] = 
   { k: 'head', label: 'Subheading', tip: 'Each heading on its own (GF, 1F…): its columns together, its beams together…' },
 ];
 
-export function ElementSummary({ model, mode, projectId, projectName, readOnly: ro, onLink, onGoTo, toast }: {
+export function ElementSummary({ model, mode, filter, words, projectId, projectName, readOnly: ro, noLink, onLink, onGoTo, toast }: {
+  /** the one filter (0.24.0) and its words ('' = off): the figures, rows and the Excel are of what is shown */
+  filter: ShowFilter;
+  words: string;
   model: QtoModel;
   mode: SumMode;
   projectId: string;
   projectName?: string;
   readOnly: boolean;
+  noLink: (ids: string[]) => string;
   /** the take-offs of a row linked to a BOQ item with that quantity (the take-offs' ordinary link dialog) */
   onLink: (ids: string[], ms: Measure) => void;
   onGoTo: (id: string) => void;
@@ -83,30 +87,41 @@ export function ElementSummary({ model, mode, projectId, projectName, readOnly: 
 }) {
   useQtoFmt();
   const key = `qto.sumview.${projectId}.${mode}`;
-  const [view, setView0] = useState<{ g: SumGroup; heads: string[]; q: string }>(() => {
-    try { const v = JSON.parse(localStorage.getItem(key) || 'null'); if (v && typeof v.g === 'string') return { g: v.g, heads: Array.isArray(v.heads) ? v.heads : [], q: '' }; } catch { /* */ }
-    return { g: 'el', heads: [], q: '' };
+  const [view, setView0] = useState<{ g: SumGroup; q: string }>(() => {
+    try { const v = JSON.parse(localStorage.getItem(key) || 'null'); if (v && typeof v.g === 'string') return { g: v.g, q: '' }; } catch { /* */ }
+    return { g: 'el', q: '' };
   });
-  const setView = (v: typeof view) => { setView0(v); try { localStorage.setItem(key, JSON.stringify({ g: v.g, heads: v.heads })); } catch { /* */ } };
+  const setView = (v: typeof view) => { setView0(v); try { localStorage.setItem(key, JSON.stringify({ g: v.g })); } catch { /* */ } };
   const g: SumGroup = mode === 'block' && view.g === 'type' ? 'el' : view.g;
-  const heads = view.heads.filter((h) => h === '' || model.headingById.has(h));
-  const s = useMemo(() => structSummary(model, mode, g, { heads, q: view.q }), [model, mode, g, JSON.stringify(heads), view.q]); // (join() was '' for both 'all' and 'no heading' - 0.23.2, DeepSeek #12)
+  const s = useMemo(() => structSummary(model, mode, g, { q: view.q, show: filter }), [model, mode, g, view.q, filter]);
+  /** the same rows with nothing filtered, to say "x of y" where less is shown */
+  const whole = useMemo(() => {
+    if (!isOn(filter)) return null;
+    const all = structSummary(model, mode, g, { q: view.q });
+    return new Map([...all.rows.flatMap((r) => [r, ...r.children]), all.total].map((r) => [r.id, r]));
+  }, [model, mode, g, view.q, filter]);
+  const ofAll = (all: number | null, shown: number, text: (x: number) => ReactNode) => (all !== null && all - shown > 1e-9 ? <small className="fs-of" data-of> of {text(all)}</small> : null);
   const [closed, setClosed] = useState<Set<string>>(new Set());
+  const meas = (x: number, unit: string) => fq(x, unit === 'nr' || unit === 'openings' ? 'cnt' : unit);
+  /** the unit behind a figure: "1 opening", "3 openings" */
+  const word = (x: number, unit: string) => (unit === 'openings' && meas(x, unit) === '1' ? 'opening' : unit);
   const num = (v: number | undefined, c: SumCol) => (v && v > 1e-9 ? fq(v, c.ms === 'kg' ? 'kg' : c.unit) : null);
   const cell = (r: SumRow, c: SumCol) => {
     const give = r.give[c.ms] ?? [], linked = r.linked[c.ms] ?? [];
     const v = num(r.qty[c.ms], c);
     const state = !linked.length ? 'none' : linked.length >= give.length ? 'all' : 'some';
+    const why = noLink(give), off = ro || !!why;
     return (
       <td key={c.ms + c.unit} className="r num sum-cell">
         {v === null ? <span className="faint">—</span> : <>{r.id === '__total' || r.ti === undefined && !r.type ? <b>{v}</b> : v}</>}
+        {v !== null && ofAll(whole?.get(r.id)?.qty[c.ms] ?? null, r.qty[c.ms] ?? 0, (x) => num(x, c))}
         {c.link && !r.type && r.id !== '__total' && v !== null && (
           <LinkBtn
             ms={c.ms}
             state={state}
-            disabled={ro && state === 'none'}
-            title={`${MEASURE_LABEL[c.ms]}: ${state === 'all' ? 'linked to the BOQ' : state === 'some' ? `${linked.length} of ${give.length} take-offs linked to the BOQ` : 'not linked yet'}${ro ? '' : ' — click to link ' + (give.length > 1 ? `these ${give.length} take-offs` : 'it') + ' to a BOQ item'}`}
-            onClick={() => { if (!ro) onLink(give, c.ms); }}
+            disabled={off && state === 'none'}
+            title={`${MEASURE_LABEL[c.ms]}: ${state === 'all' ? 'linked to the BOQ' : state === 'some' ? `${linked.length} of ${give.length} take-offs linked to the BOQ` : 'not linked yet'}${off ? why && '. ' + why : ' — click to link ' + (give.length > 1 ? `these ${give.length} take-offs` : 'it') + ' to a BOQ item'}${!off && isOn(filter) ? ' (the whole take-off, whatever is filtered)' : ''}`}
+            onClick={() => { if (!off) onLink(give, c.ms); }}
           />
         )}
         {(r.type || r.id === '__total' || v === null) && c.link && <span className="lkb gap" />}
@@ -120,18 +135,18 @@ export function ElementSummary({ model, mode, projectId, projectName, readOnly: 
         {r.ti ? <button className="linkbtn sum-name" title="Show this take-off in the list" onClick={(e) => { e.stopPropagation(); onGoTo(r.ti!); }}>{r.label}</button> : depth === 0 ? <b>{r.label}</b> : <span>{r.label}</span>}
         {depth === 0 && r.id !== '__total' && <span className="faint fs-n">{r.items.length}</span>}
       </td>
-      <td className="r num">{r.meas && r.meas.unit && r.meas.qty > 1e-9 ? <>{fq(r.meas.qty, r.meas.unit === 'nr' || r.meas.unit === 'openings' ? 'cnt' : r.meas.unit)} <small>{r.meas.unit}</small></> : <span className="faint">—</span>}</td>
+      <td className="r num">{r.meas && r.meas.unit && r.meas.qty > 1e-9 ? <>{meas(r.meas.qty, r.meas.unit)}{ofAll(whole?.get(r.id)?.meas?.qty ?? null, r.meas.qty, (x) => meas(x, r.meas!.unit))} <small>{word(whole?.get(r.id)?.meas?.qty ?? r.meas.qty, r.meas.unit)}</small></> : <span className="faint">—</span>}</td>
       {s.cols.map((c) => cell(r, c))}
       {mode === 'struct' && <td className="r num auto" title="Steel ÷ concrete">{r.ratio === null ? <span className="faint">—</span> : fq(r.ratio, 'kg')}</td>}
     </tr>
   );
   const exportIt = async () => {
-    const what = mode === 'struct' ? 'structure summary' : 'blockwork summary';
-    const p = await gt().saveFile({ title: 'Export the ' + what, name: (projectName ? projectName + ' - ' : '') + what + '.xlsx', filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }] });
+    const what = mode === 'struct' ? 'structure summary' : 'blockwork summary', shown = shownWords(words, view.q);
+    const p = await gt().saveFile({ title: 'Export the ' + what, name: excelName((projectName ? projectName + ' - ' : '') + what, shown), filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }] });
     if (!p) return;
-    try { await gt().files.writeBytes(p, writeXlsx([{ name: mode === 'struct' ? 'Structure' : 'Blockwork', rows: structSummaryRows(s, mode) }])); }
-    catch (e: any) { toast('Could not write ' + p.split(/[\\/]/).pop() + ' (open in Excel?): ' + String(e?.message ?? e)); return; }
-    toast(<span>Exported to <b>{p.split(/[\\/]/).pop()}</b>.</span>);
+    // (0.24.0: a filtered view, or one searched in, says so in its second row and in its name)
+    const head = viewHead((projectName ? projectName + ' — ' : '') + what, shown);
+    await writeExport(toast, p, () => writeXlsx([{ name: mode === 'struct' ? 'Structure' : 'Blockwork', rows: [...head, ...structSummaryRows(s, mode)] }]));
   };
   return (
     <>
@@ -140,7 +155,6 @@ export function ElementSummary({ model, mode, projectId, projectName, readOnly: 
         <span className="seg">
           {GROUPS.filter((x) => mode === 'struct' || !x.struct).map((x) => <button key={x.k} className={g === x.k ? 'on' : ''} data-sumgroup={x.k} title={x.tip} onClick={() => setView({ ...view, g: x.k })}>{mode === 'block' && x.k === 'el' ? 'Thickness' : x.label}</button>)}
         </span>
-        <HeadsFilter model={model} heads={heads} onChange={(h) => setView({ ...view, heads: h })} />
         <span className="grow" />
         <input className="input sm fs-q" placeholder="Find a take-off" value={view.q} onChange={(e) => setView0({ ...view, q: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape' && view.q) { e.stopPropagation(); setView0({ ...view, q: '' }); } }} />
         <button className="btn sm" data-sumexport disabled={!s.rows.length} onClick={exportIt}><TIcon k="excel" /> Export…</button>
@@ -160,7 +174,7 @@ export function ElementSummary({ model, mode, projectId, projectName, readOnly: 
             {s.rows.length > 1 && line(s.total, 0)}
             {!s.rows.length && (
               <tr><td colSpan={3 + s.cols.length} className="hint" style={{ padding: 18 }}>
-                {mode === 'struct' ? 'No structural take-offs yet (beams, columns, slabs, drop panels, core walls) — or none under these headings.' : 'No blockwork walls yet (the Wall tool) — or none under these headings.'}
+                {isOn(filter) ? 'Nothing here with what is shown.' : mode === 'struct' ? 'No structural take-offs yet (beams, columns, slabs, drop panels, core walls).' : 'No blockwork walls yet (the Wall tool).'}
               </td></tr>
             )}
           </tbody>
@@ -172,24 +186,30 @@ export function ElementSummary({ model, mode, projectId, projectName, readOnly: 
 
 /** v0.18 Finalize › Miscellaneous (Feedback 3, F): the rooms' miscellaneous items by code and unit, with what
  *  they are, their finishes, the total and a link button (a portion link on the code, as the finishes') */
-export function MiscSummary({ model, readOnly, onLink }: { model: QtoModel; readOnly: boolean; onLink: (r: MiscRow, flt: FinFilter) => void }) {
+export function MiscSummary({ model, filter, atoms, uncoded, readOnly, onLink }: {
+  model: QtoModel;
+  filter: ShowFilter;
+  /** what is shown: showfilter.ts shownAtoms, and the parts without a code among it (finexport.ts finView) */
+  atoms: FinAtom[];
+  uncoded: FinAtom[];
+  readOnly: boolean;
+  onLink: (r: MiscRow, q: string) => void;
+}) {
   useQtoFmt();
-  const [heads, setHeads] = useState<string[]>([]);
   const [q, setQ] = useState('');
-  const flt: FinFilter = { heads: heads.filter((h) => !h || model.headingById.has(h)), q };
-  const s = useMemo(() => miscSummary(model, flt), [model, heads, q]);
+  const s = useMemo(() => miscSummary(model, { q }, atoms), [model, atoms, q]);
+  const f = q.trim().toLowerCase();
+  const noCode = uncoded.filter((a) => a.type === 'Miscellaneous' && (!f || [a.roomName, a.desc, a.role === 'takeoff' ? a.label : ''].some((t) => t.toLowerCase().includes(f)))).length;
   const EPS = 1e-9;
   return (
     <div className="sum-wrap" data-miscsum>
       <div className="fs-bar">
-        <span className="lbl">Show</span>
-        <HeadsFilter model={model} heads={heads} onChange={setHeads} />
         <input className="input sm" style={{ width: 190 }} placeholder="Room name or description" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="grow" />
-        {s.uncoded > 0 && <span className="warnt" data-miscnocode title="Give each item a code in its room: only coded items are totalled and linked">{s.uncoded} item{s.uncoded > 1 ? 's' : ''} without a code — not in these totals</span>}
+        {noCode > 0 && <span className="warnt" data-miscnocode title="Give each item a code in its room: only coded items are totalled and linked">{noCode} item{noCode > 1 ? 's' : ''} without a code — not in these totals</span>}
       </div>
       {s.rows.length === 0 ? (
-        <p className="hint" style={{ padding: 18 }}>No miscellaneous items yet. In a room’s settings, under <b>Miscellaneous items</b>: kitchen cabinets, wardrobes, vanities, mirrors… — counted, measured or typed, each with a code.</p>
+        <p className="hint" style={{ padding: 18 }}>{isOn(filter) ? 'Nothing here with what is shown.' : <>No miscellaneous items yet. In a room’s settings, under <b>Miscellaneous items</b>: kitchen cabinets, wardrobes, vanities, mirrors… — counted, measured or typed, each with a code.</>}</p>
       ) : (
         <table className="sum-table" data-sumtable="misc">
           <thead><tr><th>Code</th><th>Description</th><th>Finish</th><th className="r">Rooms</th><th className="r">Quantity</th><th>Unit</th><th /></tr></thead>
@@ -205,7 +225,7 @@ export function MiscSummary({ model, readOnly, onLink }: { model: QtoModel; read
                 <td>
                   <LinkBtn ms="misc" state={r.linked <= EPS ? 'none' : r.qty - r.linked > EPS ? 'some' : 'all'} disabled={readOnly || r.qty - r.linked <= EPS}
                     title={r.qty - r.linked <= EPS ? 'All of it is linked to the BOQ' : `Link ${fq(r.qty - r.linked, r.unit)} ${r.unit} of ${r.code} to a BOQ item${r.linked > EPS ? ' — the rest is linked already' : ''}`}
-                    onClick={() => onLink(r, flt)} />
+                    onClick={() => onLink(r, q)} />
                 </td>
               </tr>
             ))}

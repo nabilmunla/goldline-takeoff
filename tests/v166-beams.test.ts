@@ -60,7 +60,7 @@ test('import against the schedule: new, changed (each field), the same; a typed 
   const plan = planBeamImport(m, [{ name: 'b-1', w: 0.3, d: 0.6, r: null }, { name: 'B2', w: 0.25, d: 0.5 }, { name: 'B3', w: 0.4, d: 0.75, r: 170 }, { name: 'B3', w: 9, d: 9 }]);
   assert.deepEqual(plan.rows.map((r) => r.k), ['same', 'changed', 'new']);
   assert.deepEqual(plan.rows[1].ch, [['d', 0.45, 0.5]]);
-  assert.deepEqual(plan.dupes, ['B3']);
+  assert.deepEqual(plan.several.map((x) => [x.tag, x.pick, x.sizes.map((z) => [z.label, z.n])]), [['B3', '400 x 750', [['400 x 750', 1], ['9000 x 9000', 1]]]]);
   assert.deepEqual(plan.missing.map((t) => t.name), ['B9']);
   const take = new Map<string, true>(plan.rows.map((r) => [r.key, true]));
   const r = applyBeamPlanOps(plan, take, ['#a', '#b'], m.beamTypes.length);

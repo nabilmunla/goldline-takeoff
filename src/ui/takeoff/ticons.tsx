@@ -67,6 +67,9 @@ const PATHS: Record<string, ReactElement | ReactElement[]> = {
   misc: [<rect key="a" x="2.5" y="6.5" width="11" height="6.5" rx="0.8" />, <path key="b" d="M8 6.5v6.5M5 9.5h1M10 9.5h1M4 6.5V4h8v2.5" />],
   copy: [<rect key="a" x="5" y="5" width="8.5" height="8.5" rx="1.2" />, <path key="b" d="M3 10.5V3.5A1 1 0 014 2.5h6.5" />],
   path: [<path key="a" d="M2.5 12l3-8 5 2.5 3 6.5z" />, <circle key="b" cx="2.5" cy="12" r=".9" fill="currentColor" />, <circle key="c" cx="5.5" cy="4" r=".9" fill="currentColor" />],
+  // v0.24 a sheet in its own window; two panes side by side
+  popout: [<path key="a" d="M9.5 2.5h4v4M13.5 2.5L8 8" />, <path key="b" d="M12.5 9.5v4h-10v-10h4" />],
+  side: [<rect key="a" x="2" y="3" width="12" height="10" rx="1.5" />, <path key="b" d="M8 3v10" />, <path key="c" d="M8 3h4.5A1.5 1.5 0 0114 4.5v7a1.5 1.5 0 01-1.5 1.5H8z" fill="currentColor" opacity=".35" stroke="none" />],
   layers: [<path key="a" d="M8 2.5l6 3-6 3-6-3z" />, <path key="b" d="M2 8.5l6 3 6-3M2 11.5l6 3 6-3" />],
 };
 

@@ -63,13 +63,13 @@ export function MenuList({ entries, close }: { entries: (MenuEntry | null | fals
 
 const eyePath = 'M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z';
 /** the eye: all shown / none / some (half-faded); faded = a heading above it is hidden */
-export function EyeBtn({ state, faded, onClick, title }: { state: 'all' | 'none' | 'mixed'; faded?: boolean; onClick: () => void; title?: string }) {
+export function EyeBtn({ state, faded, onClick, onOnly, title }: { state: 'all' | 'none' | 'mixed'; faded?: boolean; onClick: () => void; /** Alt+click (0.24) */ onOnly?: () => void; title?: string }) {
   return (
     <button
       className={'eyebtn ' + state + (faded ? ' faded' : '')}
       data-eye={state}
-      title={title ?? (state === 'none' ? 'Hidden on the drawing — click to show' : state === 'mixed' ? 'Some of it is hidden on the drawing — click to hide all' : 'Shown on the drawing — click to hide')}
-      onClick={(e) => { e.stopPropagation(); onClick(); }}
+      title={title ?? (state === 'none' ? 'Hidden on the drawing — click to show' : state === 'mixed' ? 'Some of it is hidden on the drawing — click to hide all' : 'Shown on the drawing — click to hide') + (onOnly ? ' · Alt+click: show only this' : '')}
+      onClick={(e) => { e.stopPropagation(); if (e.altKey && onOnly) onOnly(); else onClick(); }}
       onMouseDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       draggable={false}

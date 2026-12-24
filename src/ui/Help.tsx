@@ -24,7 +24,7 @@ export type SectionId = 'general' | 'qto';
 export const SECTIONS: Section[] = [
   {
     id: 'general', title: 'Everywhere', items: [
-      { keys: ['F1'], what: 'This list of shortcuts' },
+      { keys: ['F1', '?'], what: 'This list of shortcuts (? when you are not typing)' },
       { keys: ['Ctrl+Z', 'Ctrl+Y'], what: 'Undo / redo your own changes' },
       { keys: ['Esc'], what: 'Close a dialog or menu, cancel typing' },
       { keys: ['Right-click'], what: 'Everything you can do with what is under the mouse' },
@@ -114,7 +114,7 @@ function ShortcutsPanel({ first, onClose }: { first: SectionId | null; onClose: 
       <div className="modal shortcuts">
         <div className="sc-head">
           <h2>Keyboard and mouse</h2>
-          <input autoFocus className="input" placeholder="Find a shortcut — e.g. “move”, “take-off”, “paste”" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input autoFocus className="input" placeholder="Find a shortcut, e.g. “move”, “take-off”, “paste”" value={q} onChange={(e) => setQ(e.target.value)} />
           <button className="btn" onClick={onClose}>Close <kbd>Esc</kbd></button>
         </div>
         <div className="sc-body">
@@ -139,7 +139,7 @@ function ShortcutsPanel({ first, onClose }: { first: SectionId | null; onClose: 
           <span className="faint">Open this list any time with <kbd>F1</kbd> or the keyboard button at the top.</span>
           <span className="grow" />
           <UpdateStatusLine />
-          <button className="btn sm ghost" title="Something not working? This copies what is needed to look into it (app version, recent errors, the log) — no prices, no BOQ" onClick={() => { onClose(); askProblemReport(); }}>Copy a problem report</button>
+          <button className="btn sm ghost" title="Something not working? This copies what is needed to look into it (app version, recent errors, the log). No prices, no BOQ" onClick={() => { onClose(); askProblemReport(); }}>Copy a problem report</button>
         </div>
       </div>
     </div>

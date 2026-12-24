@@ -456,7 +456,7 @@ export class PdfEngine {
     });
   }
 
-  /** builds the snapping index for a page (once per engine); resolves with the number of line pieces */
+  /** builds the snapping index for a page (once per engine); resolves with the number of line pieces (-1: too many to snap to) */
   prepareSnap(key: string, pg: number): Promise<number> {
     const k = key + '#' + pg;
     const have = this.snapReady.get(k);

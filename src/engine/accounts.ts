@@ -119,7 +119,8 @@ export const normCode = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '')
 /**
  * Roles, deactivation, the tender-price tick, where the projects live and who may open a project
  * count only when changed by someone allowed to: an administrator (at that moment), or for a
- * project the person who created it (sharing their own project). A change written any other way
+ * project the person who created it (sharing their own project - never its shown name or its place in the bin:
+ * administrators only). A change written any other way
  * (an old or tampered copy of the app) is kept in the history but ignored. Worked out from the
  * history in time order, so every PC gets the same answer whatever order it read the journals in.
  * (The names on changes are written by the app itself: real protection is the folder permissions.)
@@ -130,8 +131,10 @@ interface Trusted { v: Value; s: string }
 // is worked out from - who was an administrator when, BH-038)
 const trustCache = new WeakMap<Store, { ver: number; map: Map<string, Trusted>; accepted: Set<string> }>();
 const GUARDED_USER = new Set(['role', 'active', 'price']);
+/** a project's shown name and its place in the bin (projbin.ts): administrators only, its owner too gets no exception */
+const ADMIN_PROJ = new Set(['nm', 'bin']);
 const guarded = (eid: string, f: string) =>
-  (eid.startsWith('user:') && GUARDED_USER.has(f)) || eid === CFG || (eid.startsWith('proj:') && (f === 'owner' || f === 'everyone' || f.startsWith('u:')));
+  (eid.startsWith('user:') && GUARDED_USER.has(f)) || eid === CFG || (eid.startsWith('proj:') && (f === 'owner' || f === 'everyone' || f.startsWith('u:') || ADMIN_PROJ.has(f)));
 
 /** a change to this field counts only when an administrator made it (see trustedValues) */
 export const isGuarded = guarded;
@@ -172,7 +175,7 @@ export function trustedValues(store: Store): Map<string, Trusted> {
     for (const e of group) {
       const isAdmin = setup || cur.has(e.a);
       let ok = isAdmin;
-      if (!ok && e.eid.startsWith('proj:')) {
+      if (!ok && e.eid.startsWith('proj:') && !ADMIN_PROJ.has(e.f)) {
         const owner = val(e.eid, 'owner');
         if (e.f === 'owner') ok = owner === undefined && e.v === e.a; // the creator, once
         else ok = !!e.a && owner === e.a; // owners share their own project
@@ -353,6 +356,12 @@ export function setBackupFolderOps(which: 'team', path: string | null, r?: Roots
     ops.push([CFG, 'bakPrevTeam', prev.length ? JSON.stringify(prev) : null]);
   }
   return ops;
+}
+
+/** what the team calls the total's column in a filled copy of a BOQ (null: the app's own name). Administrators set it, in that window */
+export const totalHeadOf = (store: Store): string | null => cfgPath(store, 'totalHead');
+export function setTotalHeadOps(name: string): Op[] {
+  return [[CFG, 'totalHead', name.replace(/[\s\u0000-\u001f]+/g, ' ').trim().slice(0, 40) || null]];
 }
 
 export function setRootsOps(r: { qto: string | null }): Op[] {

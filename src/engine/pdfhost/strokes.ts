@@ -22,7 +22,7 @@ export interface MergeResult { out: Uint8Array; strokesIn: number; strokesOut: n
 
 /**
  * Merge runs of strokes in a decoded content stream. `out` is the new content in pieces (to be
- * compressed). Returns null when there is little to gain (not worth a rewrite).
+ * compressed). Returns null when there is little to gain (less than 4x fewer strokes: not worth a rewrite).
  */
 export function mergeStrokes(src: Uint8Array, minStrokes = MIN_STROKES): MergeResult | null {
   const n = src.length;
@@ -108,6 +108,8 @@ export function mergeStrokes(src: Uint8Array, minStrokes = MIN_STROKES): MergeRe
         flushPending(); flushPath();
         emit(segStart, i);
         segStart = i;
+        // (one of the result's strokes too: not counted, a page that shrank 1.1x passed for 4x - B7-1)
+        strokesOut++;
       }
       continue;
     }

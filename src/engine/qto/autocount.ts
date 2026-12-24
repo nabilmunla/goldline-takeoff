@@ -31,14 +31,23 @@ function touches(a: Word, b: Word): boolean {
 
 /**
  * Where a tag is written on a sheet. exact: the whole word (or 2-3 touching words) is the tag;
- * starts: words beginning with it ("D" finds D01, D02, ... - not DOOR SCHEDULE: at most 6 more characters);
+ * starts: words beginning with it ("D" finds D01, D02, ... - not DOOR SCHEDULE: at most 6 more
+ * characters); a tag typed with its number ("D01") also finds itself and D01A;
  * contains: words with it inside. The same text drawn twice on top of itself (bold in CAD exports) is one.
  */
 export function findTags(words: Word[], q: string, mode: TagMode): Found[] {
   const nq = tagKey(q);
   if (!nq) return [];
-  // starts: what follows the tag is short and has a number in it (D -> D01, D12A; not DOOR, not D alone)
-  const ok = (k: string) => (mode === 'exact' ? k === nq : mode === 'starts' ? k.startsWith(nq) && k.length > nq.length && k.length <= nq.length + 6 && /\d/.test(k.slice(nq.length)) : k.includes(nq));
+  // starts: what follows the tag is short and has a number in it (D -> D01, D12A; not DOOR, not D alone).
+  // Typed with its number (D01), the tag is complete: itself, and a letter after it (D01A), count too
+  const full = /\d/.test(nq);
+  const near = (k: string) => k.startsWith(nq) && k.length <= nq.length + 6;
+  const longer = (k: string) => near(k) && k.length > nq.length && /\d/.test(k.slice(nq.length));
+  const ok = (k: string) => (mode === 'exact' ? k === nq : mode === 'starts' ? longer(k) || (full && near(k)) : k.includes(nq));
+  // pieces that touch must make the full tag or a numbered one - not "D01" + the word under it
+  const joined = (k: string) => (mode === 'starts' ? longer(k) || (full && k === nq) : ok(k));
+  // a word that needs no joining with its neighbours: for "starts", "D01" may still continue ("D01" + "2")
+  const alone = mode === 'starts' ? longer : ok;
   const out: Found[] = [];
   const used = new Set<number>();
   const take = (from: number, to: number, text: string) => {
@@ -51,7 +60,7 @@ export function findTags(words: Word[], q: string, mode: TagMode): Found[] {
     // a tag drawn in pieces that touch ("D" + "01"): read together - the longest that is the tag, and
     // only when the first piece is not the tag on its own
     let done = false;
-    if (mode !== 'contains' && !ok(tagKey(words[i].t))) {
+    if (mode !== 'contains' && !alone(tagKey(words[i].t))) {
       for (let len = 3; len >= 2 && !done; len--) {
         const j = i + len - 1;
         if (j >= words.length) continue;
@@ -62,7 +71,7 @@ export function findTags(words: Word[], q: string, mode: TagMode): Found[] {
         for (let x = i + 1; x <= j && fine; x++) if (ok(tagKey(words.slice(x, j + 1).map((w) => w.t).join('')))) fine = false;
         if (!fine) continue;
         const t = words.slice(i, j + 1).map((w) => w.t).join('');
-        if (ok(tagKey(t))) { take(i, j, t); done = true; }
+        if (joined(tagKey(t))) { take(i, j, t); done = true; }
       }
     }
     if (done) continue;

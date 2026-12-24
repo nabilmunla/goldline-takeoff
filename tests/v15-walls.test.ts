@@ -287,7 +287,8 @@ test('door schedule: re-import preview by tag, field by field; placed rows never
   assert.equal(byTag.get('D01')!.k, 'changed');
   assert.deepEqual(byTag.get('D01')!.ch.map((c) => c[0]).sort(), ['desc', 'sh']);
   assert.equal(byTag.get('D04')!.k, 'new');
-  assert.deepEqual(plan.dupes, ['D04']);
+  // (0.24.0: two sizes, one door each: both named, as many doors, so the first in the file)
+  assert.deepEqual(plan.several.map((x) => [x.tag, x.pick, x.sizes.map((z) => [z.label, z.n])]), [['D04', '1500x2400', [['1500 x 2400', 1], ['9000 x 9000', 1]]]]);
   // D02 (unplaced, imported) and DX1 (unplaced, added in the app) are not in the file
   assert.deepEqual(plan.missing.map((x) => [x.tag, x.placed, x.app]), [['D02', 0, false], ['DX1', 0, true]]);
   // take only the height of D01 (not the description); drop D02
@@ -390,7 +391,7 @@ test('a wall marks the project format 3: 0.14.0 (format 2) opens it view only, 0
     await s.open();
     return s;
   };
-  assert.equal(DATA_FORMAT, 14); // v0.22.0 selling rules; v0.21.0 % of tender lines; v0.20.0 composite resources, packages; v0.19.0 build-up variables, groups, off lines, templates; v0.18.1 substructure, stair types, own figures per segment; v0.18.0 rooms by their ceilings, structure round 2; v0.17.0 structural; v0.16.5: an additional wall as an area; v0.16.4: soffit / bulkheads / upturns (v0.16.0's 4: rooms; format 3 stays what walls mark)
+  assert.equal(DATA_FORMAT, 15); // v0.24.0 parts on other sheets, areas with a height; v0.23.0 BOQ hubs; v0.22.0 selling rules; v0.21.0 % of tender lines; v0.20.0 composite resources, packages; v0.19.0 build-up variables, groups, off lines, templates; v0.18.1 substructure, stair types, own figures per segment; v0.18.0 rooms by their ceilings, structure round 2; v0.17.0 structural; v0.16.5: an additional wall as an area; v0.16.4: soffit / bulkheads / upturns (v0.16.0's 4: rooms; format 3 stays what walls mark)
   const { dir } = await createProject(nodefs, tmp(), 'Walls', 'Omar', 'PC1', []);
   // a plain length: still readable by 0.14.0
   const a = await open(dir, 'Omar', '0.15.0', DATA_FORMAT, BASE_FORMAT);
