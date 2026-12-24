@@ -1343,7 +1343,11 @@ export function TakeoffView(props: {
     const at = pkRef.current;
     const k = ready.key + '#' + fpg;
     let w = wordsCache.current.get(k);
-    if (!w) { w = await engine.words(ready.key, fpg); wordsCache.current.set(k, w); }
+    if (!w) {
+      // (a sheet that can't be read: said, the button did nothing without a word - 0.24.0)
+      try { w = await engine.words(ready.key, fpg); } catch (e) { toast(`The words of this sheet could not be read: ${String((e as Error)?.message ?? e)}`); return null; }
+      wordsCache.current.set(k, w);
+    }
     if (pkRef.current !== at) { toast('Another sheet was opened while the marks of the last one were being read: nothing was marked.'); return null; }
     return findTags(w, q, mode);
   };
@@ -1543,7 +1547,8 @@ export function TakeoffView(props: {
       // v0.18 putting an overlaid sheet in place: Esc stops it (Backspace: the last point again)
       if (imgPlaceRef.current && e.key === 'Escape') { e.preventDefault(); setImgPlace(null); return; }
       if (ovrCropRef.current && e.key === 'Escape') { e.preventDefault(); setOvrCrop(false); return; }
-      if (far.key(e)) return;
+      // (a dialog open over it has the keys: Enter put the ceiling in place behind it - 0.24.0)
+      if (!dialog && !qsAny('.scrim:not(.clear)') && far.key(e)) return;
       if (alignRef.current) {
         if (e.key === 'Escape') { e.preventDefault(); setAlign(null); return; }
         if (e.key === 'Backspace') { e.preventDefault(); setAlign({ ...alignRef.current, pts: alignRef.current.pts.slice(0, -1) }); return; }

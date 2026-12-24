@@ -708,7 +708,8 @@ export function RoomProps(p: RoomPropsP) {
               <pre className="rm-work" data-workingtext>{lines.join('\n')}</pre>
               <button className="btn sm ghost" onClick={async () => {
                 const t = lines.join('\n');
-                if (!gt().clipboard?.(t)) { try { await navigator.clipboard.writeText(t); } catch { /* */ } }
+                // ("Copied" only when it is)
+                if (!gt().clipboard?.(t)) { try { await navigator.clipboard.writeText(t); } catch { return; } }
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
               }}>{copied ? 'Copied' : 'Copy'}</button>
@@ -915,7 +916,10 @@ export function LinkRoomDialog({ model, ids, room0, to0, onClose, onCommit }: {
       else ops.push(...r.ops);
     }
     if (!ops.length) { setErr(bad[0] ?? 'Nothing to link.'); return; }
-    if (onCommit(ops, items.length > 1 ? `Linked ${items.length} take-offs to room` : 'Linked to room', room)) onClose();
+    const n = items.length - bad.length;
+    if (!onCommit(ops, n > 1 ? `Linked ${n} take-offs to room` : 'Linked to room', room)) return;
+    // (one that can't be linked is named: "Linked 3 take-offs" was said for 2 - 0.24.0)
+    if (bad.length) setErr(`Linked: ${n} of ${items.length}. ${bad.join(' ')}`); else onClose();
   };
   const title = items.length === 1 ? `Link “${items[0].name}” to a room` : `Link ${items.length} take-offs to a room`;
   return (

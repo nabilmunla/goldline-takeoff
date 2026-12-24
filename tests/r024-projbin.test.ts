@@ -169,7 +169,7 @@ test('delete: a backup first, nothing in the project folder changes; everyone\'s
 });
 
 test('no backup, no deletion: a full disk, a journal that can\'t be read, a folder that isn\'t there, no way to the team folder', async () => {
-  const { data, dir, meta, boss, backup } = await team();
+  const { data, dir, meta, boss, sara, backup } = await team();
   const pc = pcFs();
   const admin = await open(accountsDir(nodefs, data), 'boss', pc.fs);
   const wrote = () => batchesOf(accountsDir(nodefs, data)).some((b) => b.o.some((o) => o[1] === 'bin'));
@@ -192,7 +192,7 @@ test('no backup, no deletion: a full disk, a journal that can\'t be read, a fold
   await deleteProject({ accounts: admin, who: 'boss', backup: backup(pc.fs) });
   await settle(admin, boss);
   assert.ok(isBinned(boss.store, meta.id));
-  await admin.close(); await boss.close();
+  await admin.close(); await boss.close(); await sara.close();
 });
 
 test('the open project takes its new name over (its exports go by it); what the question says of it', async () => {

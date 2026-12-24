@@ -224,6 +224,8 @@ export function CopyDialog({ model, from, count, onClose, onCopy }: { model: Qto
   const shown = sheets.filter(({ d }) => !f || d.title.toLowerCase().includes(f) || d.name.toLowerCase().includes(f) || d.grp.toLowerCase().includes(f));
   const k = (d: string, pg: number) => pageKey(d, pg);
   const same = sheets.filter(({ d }) => d.grp === fromD?.grp);
+  const seen = new Set(shown.map(({ d, pg }) => k(d.id, pg)));
+  const hidden = [...sel].filter((x) => !seen.has(x)).length;
   return (
     <Modal title="Copy to other sheets" onClose={onClose} wide sub={<>{count} shape{count > 1 ? 's' : ''} will be copied to the same position on each sheet you tick — the quick way through typical floors. Check every sheet afterwards for walls that moved.</>}>
       <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
@@ -242,6 +244,7 @@ export function CopyDialog({ model, from, count, onClose, onCopy }: { model: Qto
         ))}
       </div>
       <div className="actions">
+        {hidden > 0 && <span className="hint" data-copyhidden>{hidden} of the ticked sheets {hidden === 1 ? 'is' : 'are'} not shown by the filter.</span>}
         <button className="btn ghost" onClick={onClose}>Cancel</button>
         <button className="btn primary" disabled={!sel.size} onClick={() => onCopy([...sel].map((x) => ({ dwg: x.slice(0, x.lastIndexOf('.')), pg: Number(x.slice(x.lastIndexOf('.') + 1)) })))}>Copy to {sel.size} sheet{sel.size === 1 ? '' : 's'}</button>
       </div>
@@ -306,8 +309,10 @@ export function NoteDialog({ model, on, pinned, onClose, onSave }: { model: QtoM
   textRef.current = text;
   useEffect(() => watchDraft(() => (textRef.current.trim() ? 'a note' : '')), []);
   const it = target ? model.itemById.get(target) : null;
+  // Esc or a press beside the window with a note written: asked first (it was gone without a word - 0.24.0)
+  const [ask, setAsk] = useState(false);
   return (
-    <Modal title={pinned ? 'Note on the drawing' : 'New note'} onClose={onClose}>
+    <Modal title={pinned ? 'Note on the drawing' : 'New note'} onClose={() => (text.trim() ? setAsk(true) : onClose())}>
       <div className="row">
         <textarea className="input" style={{ height: 110, padding: 10 }} autoFocus value={text} placeholder="e.g. Ceiling heights not shown on L03 — assumed 2.8 m as L02. Please confirm." onChange={(e) => setText(e.target.value)} />
       </div>
@@ -327,7 +332,8 @@ export function NoteDialog({ model, on, pinned, onClose, onSave }: { model: QtoM
         {it && <span className="hint">Shown with the take-off “{it.name}”.</span>}
       </div>
       <div className="actions">
-        <button className="btn ghost" onClick={onClose}>Cancel</button>
+        {ask && <span className="hint" data-noteask>The note is not saved.</span>}
+        <button className="btn ghost" data-notedrop onClick={onClose}>{ask ? 'Drop it' : 'Cancel'}</button>
         <button className="btn primary" disabled={!text.trim()} onClick={() => onSave(text, to, target)}>Save note</button>
       </div>
     </Modal>
@@ -367,12 +373,14 @@ export function LinkDialog({ model, item, readOnly, onClose, onCommit, toast, by
   // (v0.16: additional items listed on their own once the BOQ is here; matched temporary lines are their BOQ line)
   const adds = boqHere ? dms.filter((d) => d.add && !d.map) : [];
   const temps = boqHere ? dms.filter((d) => !d.add && !d.map) : dms;
-  const f = parseNum(factor) ?? 1;
+  // (empty is 1; what is not a number is refused as 0 is: "2x" was linked at 1 without a word - 0.24.0)
+  const fx = parseNum(factor);
+  const f = fx === undefined ? NaN : fx ?? 1;
   const linked = new Set((model.linksByItem.get(item.id) ?? []).map((l) => l.to));
   const link = (to0: string, unit: string, label: string) => {
     // a factor of 0 or less is refused (it turned the BOQ line's quantity negative, or 0 became 1 without a word -
     // 0.23.2, DeepSeek #11; openings and deductions are given on the take-off itself)
-    if (!(f > 0)) { toast(<span>The factor must be more than 0 — it is “×{factor}”.</span>); return; }
+    if (!(f > 0)) { toast(<span>The factor must be a number above 0 — it is “×{factor}”.</span>); return; }
     // a line of the BOQ copy that is this take-off's own additional item: linked to the item itself
     const to = linkTarget(model, to0);
     let m = ms ?? measureForUnit(unit, item) ?? mainMeasure(item);
@@ -439,7 +447,7 @@ export function LinkDialog({ model, item, readOnly, onClose, onCommit, toast, by
           <input className="input sm ref" placeholder="Ref" value={nd.ref} onChange={(e) => setNd({ ...nd, ref: e.target.value })} />
           <input className="input sm" placeholder="Description" value={nd.desc} onChange={(e) => setNd({ ...nd, desc: e.target.value })} />
           <select className="input sm unit" value={nd.unit} onChange={(e) => setNd({ ...nd, unit: e.target.value })}>{['m2', 'm', 'm3', 'nr', 'kg', 'item'].map((u) => <option key={u}>{u}</option>)}</select>
-          <button className="btn sm primary" disabled={!nd.desc.trim() || !(f > 0)} title={f > 0 ? '' : 'The factor must be more than 0'} onClick={() => {
+          <button className="btn sm primary" disabled={!nd.desc.trim() || !(f > 0)} title={f > 0 ? '' : 'The factor must be a number above 0'} onClick={() => {
             const d = dummyOps(model, nd);
             const m = ms ?? measureForUnit(nd.unit, item) ?? mainMeasure(item);
             if (!onCommit([...d.ops, ...linkOps(item.id, d.id, m, f).ops], 'Temporary line + link', ms)) return;
@@ -453,7 +461,7 @@ export function LinkDialog({ model, item, readOnly, onClose, onCommit, toast, by
       <div className="actions"><button className="btn" onClick={onClose}>Close</button></div>
       {addNew && (
         <AddDialog model={model} mode="link" onClose={() => setAddNew(false)} onSave={(fd) => {
-          if (!(f > 0)) { toast(<span>The factor must be more than 0 — it is “×{factor}”.</span>); return; }
+          if (!(f > 0)) { toast(<span>The factor must be a number above 0 — it is “×{factor}”.</span>); return; }
           const d = additionalItemOps(model, fd, by ?? { username: '', name: '' });
           const m = ms ?? measureForUnit(fd.unit, item) ?? mainMeasure(item);
           if (!onCommit([...d.ops, ...linkOps(item.id, d.id, m, f).ops], 'Additional item + link', ms)) return;

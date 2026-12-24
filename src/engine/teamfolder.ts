@@ -220,7 +220,8 @@ async function removeCopied(fs: CopyFs, src: string, copy: string, skip?: (name:
     if (now) {
       if (seen?.has(s)) {
         const was = seen.get(s);
-        ok = !was || (was.size === now.size && was.mtime === now.mtime);
+        // (not known how it was: it stays, unless nothing here can tell)
+        ok = !was ? !fs.stat : (was.size === now.size && was.mtime === now.mtime);
       } else {
         const there = await statOf(fs, d);
         ok = !there || there.mtime >= now.mtime;
@@ -381,6 +382,7 @@ export async function checkNewTeamFolder(fs: FsApi, from: string, to: string, ro
   let meta: AccountsMeta | null = null;
   try { meta = await accountsMeta(fs, to); } catch { return 'The accounts in that folder can’t be read.'; }
   const theirs = typeof meta?.id === 'string' ? meta.id : null;
+  if (meta && !meta.moved && !theirs) return 'The accounts in that folder can’t be read. Choose an empty folder.';
   if (theirs && theirs !== mine) return 'That folder has accounts of its own already (another team folder). Choose an empty folder.';
   return null;
 }

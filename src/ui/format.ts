@@ -15,7 +15,7 @@ export function parseNum(raw: string): number | null | undefined {
   // commas: thousands separators ("1,250.50") are dropped; a single comma with no point is a
   // decimal comma ("1,5" = 1.5); anything else ("1,2,3", "1.234,56") is not a number
   if (s.includes(',')) {
-    if (/^[-+]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+    if (/^[-+]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
     else if (/^[-+]?\d*,\d+$/.test(s)) s = s.replace(',', '.');
     else return undefined;
   }

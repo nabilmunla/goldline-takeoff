@@ -6,6 +6,7 @@ import type { XWorkbook, XSheet } from '../xlsx';
 import type { Op } from '../types';
 import { cellStat, colStats, countHead, headsAbove, isTableRow, HEAD_ROWS, headsAt, headsOne, holdsSizes, inLentUnit, markColumn, noThk, pairOf, roundOf, sizeOf, unitOfHeading, type ColStat, type SizeMode, type Unit } from './doorsched';
 import { tagKey, type Found } from './autocount';
+import { plainCommas } from '../boqimport';
 import { sheetsThatFit, type SheetRead } from './schedsheets';
 import { commonest, mergeMarks, type MarkReader, type MarkSizes } from './schedmarks';
 import { beamTypeOps, memberTypeOps, segTagsManyOps } from './ops';
@@ -179,22 +180,23 @@ function beamFromRow(row: { v: unknown }[], cols: BeamCols, units: Partial<Recor
   // (v0.18.1 a stair: a column for each figure)
   if (cat === 'stair') {
     // (fresh eyes: a column not in the file is not "empty": undefined - an update leaves that figure as it is)
-    const g = (k: 'tr' | 'ri' | 'w' | 'd' | 't') => (cols[k] !== undefined ? inUnit(k, cell(k)) : undefined) as number | null;
+    // (nor is an empty cell, or one without a figure, "-" or "TBC": it took the figure in the app away - 0.24.0)
+    const g = (k: 'tr' | 'ri' | 'w' | 'd' | 't') => (cols[k] !== undefined && /\d/.test(String(cell(k) ?? '')) ? inUnit(k, cell(k)) : undefined) as number | null;
     const o: BeamIn = { name, w: g('w'), d: g('d'), t: g('t'), tr: g('tr'), ri: g('ri') };
     // (0.24.0 tread and riser in one cell, in the order its heading names them)
     if (cols.sz !== undefined) { const p = pairOf(cell('sz'), units.sz, sideOf(cat)); if (p) { const [tr, ri] = riserFirst ? [p[1], p[0]] : p; o.tr ||= tr; o.ri ||= ri; } }
     if (!o.tr || !o.ri) return null;
-    if (cols.r !== undefined) { const t = String(cell('r') ?? '').replace(/,/g, '').match(/^\s*(\d+(?:\.\d+)?)/); o.r = t ? Number(t[1]) : null; }
+    if (cols.r !== undefined) { const t = plainCommas(String(cell('r') ?? '')).match(/^\s*(\d+(?:\.\d+)?)/); o.r = t ? Number(t[1]) : null; }
     return o;
   }
   // (v0.18 a counted shear wall "3000 x 250", a footing "1500 x 1500 x 500" - or a column for each figure)
   if (cat === 'swall' || cat === 'ftg') {
-    const nums = String(cell('sz') ?? '').toLowerCase().replace(/,/g, '').split(/[x×*]/).map((p) => { const mm = p.match(/(\d+(?:\.\d+)?)\s*(mm|cm|m)?/); return mm ? sizeOf(mm[1] + (mm[2] ?? (units.sz || ''))) : null; });
+    const nums = plainCommas(String(cell('sz') ?? '').toLowerCase()).split(/[x×*]/).map((p) => { const mm = p.match(/(\d+(?:\.\d+)?)\s*(mm|cm|m)?/); return mm ? sizeOf(mm[1] + (mm[2] ?? (units.sz || ''))) : null; });
     const g = (k: 'w' | 'd' | 't', i: number) => (cols[k] !== undefined ? inUnit(k, cell(k)) : null) ?? (cols.sz !== undefined ? nums[i] ?? null : null);
     const o: BeamIn = { name, w: g('w', 0), d: g('d', 1) };
     if (cat === 'ftg') o.t = g('t', 2);
     if (o.w === null || o.d === null || (cat === 'ftg' && !o.t)) return null;
-    if (cols.r !== undefined) { const t = String(cell('r') ?? '').replace(/,/g, '').match(/^\s*(\d+(?:\.\d+)?)/); o.r = t ? Number(t[1]) : null; }
+    if (cols.r !== undefined) { const t = plainCommas(String(cell('r') ?? '')).match(/^\s*(\d+(?:\.\d+)?)/); o.r = t ? Number(t[1]) : null; }
     return o;
   }
   let w = cols.w !== undefined ? inUnit('w', cell('w')) : null;
@@ -213,7 +215,7 @@ function beamFromRow(row: { v: unknown }[], cols: BeamCols, units: Partial<Recor
   const out: BeamIn = { name, w, d };
   if (round) out.round = true;
   if (cols.r !== undefined) {
-    const t = String(cell('r') ?? '').replace(/,/g, '').match(/^\s*(\d+(?:\.\d+)?)/);
+    const t = plainCommas(String(cell('r') ?? '')).match(/^\s*(\d+(?:\.\d+)?)/);
     out.r = t ? Number(t[1]) : null;
   }
   return out;

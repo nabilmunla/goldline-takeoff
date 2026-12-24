@@ -131,4 +131,6 @@ export interface SyncStatus {
   lastSyncAt: number;
   corruptLines: number;
   segments: number;
+  /** what waits to be sent could not be written on this PC either (its disk is full): only in memory */
+  notKept?: boolean;
 }

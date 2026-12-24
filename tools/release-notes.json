@@ -1,4 +1,14 @@
 {
+  "0.24.1": [
+    "Fixes found by a last full check after 0.24.0.",
+    "From 0.23: everything new in 0.24 is in this version, listed on the release page. Update all PCs the same day. Until then 0.23 shows a project View only once it uses something new, and a BOQ is changed on 0.24 only.",
+    "From 0.23, totals can differ: a cut-out or shadow gap drawn twice counts once; a bulkhead drawn across a room in 0.23 must be drawn again; importing a door schedule again can change door sizes.",
+    "Quantities: a window that starts high in a wall length linked to a room is taken off only as far as the room's height; too much was taken off. Repeat ×N now counts for a wall or skirting finish drawn away from its room. A few totals can go up.",
+    "Excel: a number written as text with a decimal comma (1,5) was read as 15, in a BOQ and in door and member schedules. 1,250 is still read as 1250. Check what you imported from such a file.",
+    "Importing a stair schedule again: an empty cell no longer removes the figure in the app.",
+    "If the shared folder is away and this PC's disk is full, the app says your changes are not saved, and saves them all as soon as there is room.",
+    "A note you are writing is not lost by Esc. A link factor that is not a number (2x) is refused; it was taken as 1. Copy to other sheets says when ticked sheets are hidden by the filter."
+  ],
   "0.24.0": [
     "Update all PCs the same day. Until then 0.23 shows a project View only once it uses something new, and a BOQ is changed on 0.24 only.",
     "False ceilings, bulkheads and shadow gaps can be drawn on another sheet, such as the ceiling plan, and still belong to the room.",

@@ -655,7 +655,9 @@ export function linkedQty(m: Pick<QtoModel, 'shapesByItem' | 'openingsByShape' |
         if (!o.ln) continue;
         const z = openingSize(m, o);
         if (!z.w) continue;
-        const oh = z.h ? Math.min(z.h, p.rh) : p.rh;
+        // (from its sill, as on the take-off itself: a high window was taken off whole - 0.24.0)
+        const sill = o.sill ?? 0;
+        const oh = z.h ? Math.max(0, Math.min(sill + z.h, p.rh) - Math.min(sill, p.rh)) : p.rh;
         // (a length with no height had the door's width off its length: back on above the door; one with a height had nothing off its length)
         v += (it.h ? -z.w * oh : z.w * (p.rh - oh)) * s.m * k;
       }
@@ -823,7 +825,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
     for (const ln of m.shapesByItem.get(p.id) ?? []) {
       if (ln.k !== 'line') continue;
       const g = outlineFor(gs, seen(ln));
-      if (!g) { flags.add('offOutline'); freeLen += shapeQtyAt(m, ln, null).len; continue; }
+      if (!g) { flags.add('offOutline'); freeLen += shapeQtyAt(m, ln, null).len * ln.m; continue; } // (its Repeat ×N was left out - 0.24.0)
       const st = stretchOn(m, g, seen(ln));
       if (st.off > 0.15) flags.add('offOutline');
       byG.set(g, merge([...(byG.get(g) ?? []), ...st.iv]));

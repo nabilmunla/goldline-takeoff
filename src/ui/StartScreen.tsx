@@ -340,6 +340,8 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
           others={visible.map((r) => ({ dir: r.p.dir, name: r.name }))}
           onClose={() => setShowNew(false)}
           onCreate={async (pname, from) => {
+            // (its owner and who may open it are written in the accounts: not made without them)
+            if (auth.accounts.readOnly || auth.accounts.newerApp) throw new Error('The accounts are view only on this PC (or a newer version of the app wrote them): update the app first. Nothing was created.');
             // its BOQ: a new one (imported later, in the BOQ tab), or the one another take-off uses
             let hub: { id: string; name: string } | null = null;
             if (from) {

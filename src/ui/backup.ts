@@ -27,6 +27,8 @@ const folderName = (dir: string) => dir.replace(/[\\/]+$/, '').split(/[\\/]/).po
 /** the sessions open in this window (to know whether anything is still waiting to be sent) */
 export const openSessions = new Set<ProjectSession>();
 export const pendingTotal = () => [...openSessions].reduce((a, s) => a + s.pendingCount, 0);
+/** some of them could not be written on this PC either (a full disk): closing the app loses them */
+export const someNotKept = () => [...openSessions].some((s) => !!s.getStatus().notKept && s.pendingCount > 0);
 /**
  * A session of this project open in this window (the estimate on screen, a take-off on screen or
  * linked to the estimate on screen): background work writes through it rather than opening a second

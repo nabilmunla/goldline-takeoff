@@ -88,9 +88,12 @@ export function decodeXml(s: string): string {
   return s;
 }
 
+const attrRe = new Map<string, RegExp>();
 const attr = (tag: string, name: string): string | null => {
   // double or single quotes (some generators write name='value')
-  const m = new RegExp('\\b' + name + '=(?:"([^"]*)"|\'([^\']*)\')').exec(tag);
+  let re = attrRe.get(name);
+  if (!re) attrRe.set(name, (re = new RegExp('\\b' + name + '=(?:"([^"]*)"|\'([^\']*)\')')));
+  const m = re.exec(tag);
   return m ? m[1] ?? m[2] : null;
 };
 /** "<x:c r=…>" (a namespace prefix on every tag, written by some exporters) -> "<c r=…>" */
@@ -298,7 +301,7 @@ function parseSheet(name: string, state: XSheet['state'], xml: string, shared: s
   const merges: XSheet['merges'] = [];
   const mBlock = /<mergeCells\b[^>]*>([\s\S]*?)<\/mergeCells>/.exec(xml)?.[1];
   if (mBlock) {
-    const re = /<mergeCell\b[^>]*ref="([A-Z]+\d+):([A-Z]+\d+)"/g;
+    const re = /<mergeCell\b[^>]*ref=["']([A-Z]+\d+):([A-Z]+\d+)["']/g;
     let m: RegExpExecArray | null;
     while ((m = re.exec(mBlock))) {
       const a = cellRef(m[1]), b = cellRef(m[2]);

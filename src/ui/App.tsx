@@ -14,7 +14,7 @@ import { ISun, IMoon } from './icons';
 import { HelpProvider, HelpButton } from './Help';
 import { UpdateProvider, UpdateButton, ProblemReports } from './Update';
 import { CountAsk, WebReport } from './Privacy';
-import { keepBackedUp, closeWithBackup, sendLeftovers, leftoverCount, openSessions, pendingTotal, setBackupRoots } from './backup';
+import { keepBackedUp, closeWithBackup, sendLeftovers, leftoverCount, openSessions, pendingTotal, someNotKept, setBackupRoots } from './backup';
 import { forgetIssuedCodes } from './People';
 
 /** changes this PC holds for projects that are not open: counted and sent (see Shell) */
@@ -180,7 +180,7 @@ export function App() {
             <h2>Not sent yet</h2>
             <p className="sub">
               {closeAsk.n} change{closeAsk.n > 1 ? 's have' : ' has'} not reached the shared folder yet — it isn't reachable from this PC right now.
-              {' '}{closeAsk.n > 1 ? 'They are' : 'It is'} kept safely on this PC and sent the next time you open Goldline Takeoff with the shared folder reachable.
+              {' '}{someNotKept() ? <b>This PC’s disk can’t be written to: {closeAsk.n > 1 ? 'they are' : 'it is'} lost if you close now. Make room on the disk first.</b> : <>{closeAsk.n > 1 ? 'They are' : 'It is'} kept safely on this PC and sent the next time you open Goldline Takeoff with the shared folder reachable.</>}
             </p>
             <div className="actions">
               <button className="btn" onClick={() => closeAsk.resolve(true)}>Close anyway</button>

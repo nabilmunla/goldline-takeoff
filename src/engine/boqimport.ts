@@ -104,12 +104,17 @@ export interface FilePlan {
 }
 
 // ---------------------------------------------------------------- helpers
+/**
+ * The commas of the numbers in a text: thousands ("1,250.50", "1,50,000") go, a single one that can't be that is a decimal
+ * comma ("1,5", "12,50", "0,900"). They all went before: "1,5" was read as 15, a door of "0,9" as 9 m (0.24.0).
+ */
+export const plainCommas = (t: string) => t.replace(/\d[\d,]*,\d+(?:\.\d+)?/g, (n) => (/^\d+,\d+$/.test(n) && !/^[1-9]\d{0,2},\d{3}$/.test(n) ? n.replace(',', '.') : n.replace(/,/g, '')));
 const NUM_RE = /^\s*\(?-?[\d,]*\.?\d+\)?\s*$/;
 export function parseNumber(v: unknown): number | null {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
   if (typeof v !== 'string' || !NUM_RE.test(v)) return null;
   const neg = /^\s*\(.*\)\s*$/.test(v) || /^\s*-/.test(v);
-  const n = Number(v.replace(/[(),\s-]/g, ''));
+  const n = Number(plainCommas(v).replace(/[(),\s-]/g, ''));
   return Number.isFinite(n) ? (neg ? -n : n) : null;
 }
 
@@ -291,6 +296,8 @@ export function analyseSheet(wb: XWorkbook, name: string, force?: { headerRow: n
     plan.reason = SKIP_SHEET_RE.test(name.trim()) ? 'cover / summary page' : 'no BOQ columns (Description, Qty, Unit…)';
     return plan;
   }
+  // (a header picked by hand on a sheet whose rows are all hidden)
+  if (!raw[headerIdx]) { plan.reason = 'no rows to read (empty or hidden)'; return plan; }
   plan.cols = header;
   plan.headerRow = raw[headerIdx].r;
   const headerTexts = raw[headerIdx] ? [...raw[headerIdx].texts.entries()].map(([c, t]) => c + '=' + t.toLowerCase()).join('|') : '';

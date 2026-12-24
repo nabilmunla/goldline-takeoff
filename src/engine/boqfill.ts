@@ -412,7 +412,7 @@ export function fillWorkbook(bytes: Uint8Array, t: FillTarget, nameOf?: (usernam
   const styles = numStyles(files['xl/styles.xml'] ? strFromU8(files['xl/styles.xml']) : '');
   const people = peopleOf(t, nameOf), heads = [...people.map((p) => p.head), totalHead];
   const bySheet = new Map<number, FillLine[]>();
-  for (const l of t.lines) bySheet.set(l.si, [...(bySheet.get(l.si) ?? []), l]);
+  for (const l of t.lines) { const at = bySheet.get(l.si); if (at) at.push(l); else bySheet.set(l.si, [l]); }
   const read: { lines: FillLine[]; held: Set<FillLine> }[] = [];
   for (const [si, lines] of bySheet) {
     const sp = t.file.sheets[si];
@@ -655,7 +655,7 @@ export function pricedWorkbook(bytes: Uint8Array, t: PriceTarget): PriceResult {
   const { parts, wbXml, relsXml } = sheetParts(files);
   const res: PriceResult = { bytes, priced: 0, texts: 0, total: 0, skipped: [], added: 0, addSheet: null, newCols: [], asValues: 0 };
   const bySheet = new Map<number, PriceLine[]>();
-  for (const l of t.lines) bySheet.set(l.si, [...(bySheet.get(l.si) ?? []), l]);
+  for (const l of t.lines) { const at = bySheet.get(l.si); if (at) at.push(l); else bySheet.set(l.si, [l]); }
   for (const [si, lines] of bySheet) {
     const sp = t.file.sheets[si];
     const part = sp ? parts.get(sp.name) : undefined;

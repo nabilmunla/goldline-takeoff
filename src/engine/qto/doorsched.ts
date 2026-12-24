@@ -4,6 +4,7 @@
 // (0.24.0, item 13: whether the sizes are in two columns or in one is read from the cells, not only the headings)
 import { colName, type XWorkbook, type XSheet } from '../xlsx';
 import type { DoorIn } from './ops';
+import { plainCommas } from '../boqimport';
 import { sheetsThatFit, type SheetRead } from './schedsheets';
 
 export type DoorCol = 'tag' | 'desc' | 'loc' | 'sw' | 'sh' | 'cw' | 'ch' | 'ssz' | 'csz';
@@ -142,7 +143,7 @@ export interface ColStat {
 
 /** a column's round size: "Ø500", "500 dia", "500Ø", and "D500" when that is the whole cell (A4-2) */
 export function roundOf(v: unknown): number | null {
-  const t = String(v ?? '').toLowerCase().replace(/,/g, '').trim();
+  const t = plainCommas(String(v ?? '').toLowerCase()).trim();
   // ("D01" is a door's tag, "300 x D600" a width and a depth)
   const d = /^d\s*(\d+(?:\.\d+)?)\s*(mm|cm|m)?$/.exec(t);
   if (d && (d[2] || (Number(d[1]) >= 100 && !/^d\s*0/.test(t)))) return sizeOf(d[1] + (d[2] ?? ''));
@@ -475,7 +476,7 @@ export function inLentUnit(v: unknown, unit: Unit, fits: (m: number) => boolean 
 export function sizeOf(v: unknown): number | null {
   if (v === null || v === undefined || v === '') return null;
   if (typeof v === 'number') return v > 0 ? (v > 20 ? v / 1000 : v) : null;
-  const t = String(v).toLowerCase().replace(/,/g, '').trim();
+  const t = plainCommas(String(v).toLowerCase()).trim();
   const m = t.match(/^(\d+(?:\.\d+)?)\s*(mm|cm|m)?$/);
   if (!m) return null;
   const n = Number(m[1]);
@@ -506,7 +507,7 @@ export function heightFirst(v: unknown): boolean | null {
   return one === two ? null : one === 'h' || (!one && two === 'w');
 }
 function pairIn(v: unknown, lent: Unit): [number, number] | null {
-  const t = String(v ?? '').toLowerCase().replace(/,/g, '');
+  const t = plainCommas(String(v ?? '').toLowerCase());
   // numbers joined by x / × / * / "/", each with what is written around it (W, H, mm, brackets)
   const m = t.match(/(\d+(?:\.\d+)?)\s*(mm|cm|m)?[\s()wh]*[x×*\/][\s()wh]*(\d+(?:\.\d+)?)\s*(mm|cm|m)?(?:[\s()wh]*[x×*][\s()wh]*(\d+(?:\.\d+)?)\s*(mm|cm|m)?)?/);
   if (!m) return null;

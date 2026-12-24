@@ -420,6 +420,8 @@ export class ProjectSession {
     }
     this.closed = true;
     if (!this.pumping) SEGS_IN_USE.delete(this.fs.join(this.journalsDir, this.segName));
+    // (room made on the disk since the last try: the queue is kept now, not lost)
+    if (this.status.notKept && this.pending.length) this.localChain = this.localChain.then(() => this.keepAll()).catch((e) => this.notKept(e));
     await this.localChain;
     if (!this.pending.length) await this.local.remove(this.outboxPath).catch(() => {});
     for (let i = 0; i < 30 && this.presWriting; i++) await sleep(50);
@@ -509,9 +511,7 @@ export class ProjectSession {
       this.store.apply(b).changed.forEach((x) => changed.add(x));
       const line = encodeLine(b);
       this.pending.push(line);
-      this.localChain = this.localChain.then(() => this.local.append(this.outboxPath, line)).catch((e) => {
-        this.setStatus({ lastError: 'Local outbox: ' + String(e?.message ?? e) });
-      });
+      this.localChain = this.localChain.then(() => (this.status.notKept ? this.keepAll() : this.local.append(this.outboxPath, line))).catch((e) => this.notKept(e));
     }
     if (opts.recordUndo !== false) {
       this.undoStack.push({ changes, created, made: batches[0].s, label: label ?? 'Edit' });
@@ -522,6 +522,16 @@ export class ProjectSession {
     this.emitChange(changed);
     this.pump();
     return batches[batches.length - 1];
+  }
+
+  /** a change could not be written on this PC (a full disk): it is in memory only, and the queue's file may end in half
+   *  a line. Said (`notKept`); from here the whole queue is written afresh, at the next change and at every try to send */
+  private notKept(e: unknown) {
+    this.setStatus({ notKept: true, lastError: 'Local outbox: ' + String((e as Error)?.message ?? e) });
+  }
+  private async keepAll() {
+    await this.local.writeAtomic(this.outboxPath, this.pending.join(''));
+    this.setStatus({ notKept: false });
   }
 
   canUndo() { return this.undoStack.length > 0; }
@@ -681,6 +691,7 @@ export class ProjectSession {
           // start a fresh journal segment for the retry.
           this.newSegment();
           this.setStatus({ state: 'offline', lastError: String(e?.message ?? e) });
+          if (this.status.notKept) this.localChain = this.localChain.then(() => (this.status.notKept ? this.keepAll() : undefined)).catch((x) => this.notKept(x));
           await sleep(backoff);
           backoff = Math.min(backoff * 2, 10000);
         }
@@ -694,7 +705,9 @@ export class ProjectSession {
       this.writePresence();
       this.localChain = this.localChain
         .then(async () => {
-          if (!this.pending.length) await this.local.writeAtomic(this.outboxPath, '');
+          if (this.pending.length) return; // (a change made meanwhile: its own step writes on - the whole queue afresh if some of it was not kept)
+          await this.local.writeAtomic(this.outboxPath, '');
+          if (this.status.notKept) this.setStatus({ notKept: false });
         })
         .catch(() => {});
     }
