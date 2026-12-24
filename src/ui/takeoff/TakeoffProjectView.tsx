@@ -155,6 +155,7 @@ export function TakeoffProjectView(props: {
     if (status.notKept && status.pending) { dot = 'bad'; text = `Not saved yet: ${status.pending} change${status.pending > 1 ? 's' : ''}. This PC’s disk can’t be written to: make room, and keep the app open`; }
     else if (status.state === 'offline') { dot = 'bad'; text = status.pending ? `Server not reachable — ${status.pending} change${status.pending > 1 ? 's' : ''} kept safely on this PC` : 'Server not reachable — retrying…'; }
     else if (status.state === 'saving' || status.pending) { dot = 'busy'; text = 'Saving…'; }
+    else if (status.unread) { dot = 'bad'; text = `${ro ? 'Not up to date' : 'Your changes are saved'}: ${status.unread} file${status.unread > 1 ? 's' : ''} of others in the project can’t be read now, so quantities may be missing. Trying again…`; }
     else { dot = 'ok'; text = ro ? 'Up to date with the server' : 'All changes saved to the server'; }
   }
 

@@ -20,6 +20,7 @@ import type { Value } from '../types';
 import type { Store } from '../store';
 import { countsAs, nearestSeg, offLength, openingSize, segLensAt, shapeQtyAt, scaleAt, type ItemQty, type QtoModel, type Shape, type TItem, type Opening } from './model';
 import { arcCircle, arcPoints, bbox, dist, pointInPoly, polyInside, polysOverlap, segDist } from './geometry';
+import { ownParts } from './openspots';
 import type { Pt } from './geometry';
 import { nearlyWhole, placeOf, toOutline, type Place, type PlaceModel } from './crosssheet';
 import type { PartNo } from './finishes';
@@ -77,10 +78,12 @@ export interface RoomSettings {
   /** v0.25 the faces of what is cut out of the room (a column, a shaft) are walls of it: skirting, wall finish, plaster... go
    *  round them as they go round the room. Off unless ticked: a room as before */
   cfw: boolean;
+  /** v0.25.3 the wall finish height it was given by its heading's default: while hw is still that, it follows the default */
+  hwd: number | null;
 }
-export const ROOM_SETTING_FIELDS = ['fc', 'wc', 'hw', 'kc', 'hs', 'cc', 'cm', 'gc', 'gm', 'pc', 'pm', 'pu', 'pl', 'phc', 'pvc', 'ch', 'cs', 'rmh', 'fe', 'php', 'ppf', 'plc', 'bc', 'bn', 'cfw'] as const;
+export const ROOM_SETTING_FIELDS = ['fc', 'wc', 'hw', 'kc', 'hs', 'cc', 'cm', 'gc', 'gm', 'pc', 'pm', 'pu', 'pl', 'phc', 'pvc', 'ch', 'cs', 'rmh', 'fe', 'php', 'ppf', 'plc', 'bc', 'bn', 'cfw', 'hwd'] as const;
 export const CODE_FIELDS = new Set(['fc', 'wc', 'kc', 'cc', 'gc', 'pc', 'phc', 'pvc', 'plc', 'bc']);
-export const LEN_FIELDS = new Set(['hw', 'hs', 'pu', 'pl', 'ch', 'rmh', 'fe', 'php']);
+export const LEN_FIELDS = new Set(['hw', 'hwd', 'hs', 'pu', 'pl', 'ch', 'rmh', 'fe', 'php']);
 /** v0.18 how far above a false ceiling the wall finish goes, unless the room says otherwise */
 export const FINISH_ABOVE_FC = 0.1;
 
@@ -242,7 +245,7 @@ export function readRoom(store: Store, it: TItem): Room {
   const g = (f: string) => store.get(it.id, f);
   return {
     id: it.id, it, name: it.name, desc: strV(g('desc')), times: it.x || 1, par: it.par, born: store.cell(it.id, 'kind')?.s ?? '',
-    fc: strV(g('fc')), wc: strV(g('wc')), hw: nonneg(g('hw')), kc: strV(g('kc')), hs: nonneg(g('hs')),
+    fc: strV(g('fc')), wc: strV(g('wc')), hw: nonneg(g('hw')), hwd: nonneg(g('hwd')), kc: strV(g('kc')), hs: nonneg(g('hs')),
     cc: strV(g('cc')), cm: g('cm') === 'manual' ? 'manual' : 'auto', gc: strV(g('gc')), gm: g('gm') === 'all' ? 'all' : g('gm') === 'pick' ? 'pick' : '',
     pc: strV(g('pc')), pm: g('pm') === 'up' ? 'up' : g('pm') === 'full' ? 'full' : '', pu: nonneg(g('pu')), pl: nonneg(g('pl')), phc: strV(g('phc')), pvc: strV(g('pvc')),
     ch: nonneg(g('ch')), cs: g('cs') === true, cnn: strV(g('cnn')), cnv: strV(g('cnv')),
@@ -409,7 +412,10 @@ interface Outline {
   A: number;
   mixed: boolean;
   badHoles: number;
+  /** what comes off: its doors and openings (v0.25.3 where two lie over each other, in pieces that do not) */
   ops: OpenGeo[];
+  /** the doors and openings themselves */
+  placed: OpenGeo[];
   /** the faces of a cut-out: the outline it is cut out of (the room is on the other side of these edges) */
   of?: Outline;
 }
@@ -452,6 +458,31 @@ function posOn(m: GeoModel, g: Pick<Outline, 's' | 'lens' | 'cum'>, seg: number,
   return g.cum[seg] + Math.min(L, part ?? t * L);
 }
 
+/** v0.25.3 the doors and openings of an outline with what two of them share taken once: the lower one whole, of the other what
+ *  is left, in pieces (a stretch and a height each). None over another: as they are */
+function apart(list: OpenGeo[]): OpenGeo[] {
+  const on = list.filter((x) => x.w && !x.q.onOpen), topOf = (x: OpenGeo) => (x.h ? x.sill + x.h : Infinity);
+  const meet = (x: OpenGeo, y: OpenGeo) => x !== y && ivLen(ivAnd(x.iv, y.iv)) > 0.001 && Math.min(topOf(x), topOf(y)) - Math.max(x.sill, y.sill) > 0.001;
+  const over = new Set(on.filter((x) => on.some((y) => meet(x, y))));
+  if (!over.size) return list;
+  const out: OpenGeo[] = [];
+  const done: OpenGeo[] = [];
+  for (const x of [...over].sort((a, b) => a.sill - b.sill || (a.o.id < b.o.id ? -1 : 1))) {
+    const near = done.filter((y) => meet(x, y));
+    // the heights where something changes: each band of it, less the stretches taken already there
+    const zs = [...new Set([x.sill, topOf(x), ...near.flatMap((y) => [y.sill, topOf(y)])])].filter((z) => z >= x.sill && z <= topOf(x)).sort((a, b) => a - b);
+    for (let i = 0; i + 1 < zs.length; i++) {
+      const z0 = zs[i], z1 = zs[i + 1];
+      let iv = x.iv;
+      for (const y of near) if (y.sill < z1 - EPS && topOf(y) > z0 + EPS) iv = ivSub(iv, y.iv);
+      const w = ivLen(iv);
+      if (w > 0.001) out.push({ ...x, iv, w, sill: z0, h: z1 === Infinity ? null : z1 - z0 });
+    }
+    done.push(x);
+  }
+  return list.flatMap((x) => (over.has(x) ? out.filter((y) => y.o === x.o) : [x]));
+}
+
 function outlineOf(m: GeoModel, s: Shape): Outline {
   const sl = segLensAt(m, s);
   const lens = sl.lens.map((x) => x ?? 0);
@@ -464,7 +495,7 @@ function outlineOf(m: GeoModel, s: Shape): Outline {
   let P = 0, openLen = 0;
   lens.forEach((l, i) => (open[i] ? (openLen += l) : (P += l)));
   const aq = shapeQtyAt(m, s, null);
-  const g: Outline = { s, rep: s.m, scaled: sl.scaled && aq.scaled, lens, cum, T, open, gap, W, P, openLen, A: aq.area, mixed: !!aq.mixed || sl.mixed, badHoles: aq.badHoles, ops: [] };
+  const g: Outline = { s, rep: s.m, scaled: sl.scaled && aq.scaled, lens, cum, T, open, gap, W, P, openLen, A: aq.area, mixed: !!aq.mixed || sl.mixed, badHoles: aq.badHoles, ops: [], placed: [] };
   for (const o of m.openingsByShape.get(s.id) ?? []) {
     if (!o.room) continue;
     const z = openingSize(m, o);
@@ -473,8 +504,9 @@ function outlineOf(m: GeoModel, s: Shape): Outline {
     const tag = (o.k === 'door' ? (o.door ? m.doorById.get(o.door)?.tag : '') || o.tag || 'Door' : o.tag || 'Opening');
     const q: RoomOpeningQ = { id: o.id, shape: s.id, seg: o.seg, k: o.k, tag, w: z.w, h: z.h, sill, onOpen };
     const c = posOn(m, g, o.seg, o.t, [o.x, o.y]);
-    g.ops.push({ o, q, iv: z.w ? cyc(c - z.w / 2, z.w, T) : [], w: z.w, h: z.h, sill });
+    g.placed.push({ o, q, iv: z.w ? cyc(c - z.w / 2, z.w, T) : [], w: z.w, h: z.h, sill });
   }
+  g.ops = apart(g.placed);
   return g;
 }
 
@@ -669,7 +701,7 @@ export function gapOnOther(m: GapModel, room: { id: string; parts: RoomPart[] },
 
 /** what a linked take-off brings to its room, at face value (its own Times, deductions and waste), read from its quantity `q`.
  *  The one rule: each person's share of it goes by the same (peoplesplit.ts, `q` and `m` of his shapes alone) */
-export function linkedQty(m: Pick<QtoModel, 'shapesByItem' | 'openingsByShape' | 'doorById'>, p: RoomPart, q: ItemQty | undefined): { v: number; note?: string } {
+export function linkedQty(m: Pick<QtoModel, 'shapesByItem' | 'openingsByShape' | 'doorById' | 'pages' | 'regions'>, p: RoomPart, q: ItemQty | undefined): { v: number; note?: string } {
   const it = p.it;
   if (!q) return { v: 0 };
   const isLine = it.kind === 'line' || it.kind === 'wall';
@@ -681,7 +713,9 @@ export function linkedQty(m: Pick<QtoModel, 'shapesByItem' | 'openingsByShape' |
       // (v0.18 doors / openings on the length: off the linked height by their own height, not the whole of it)
       let v = q.len * p.rh;
       const k = (it.x || 1) * (1 + (it.waste || 0) / 100);
-      for (const s of m.shapesByItem.get(it.id) ?? []) for (const o of m.openingsByShape.get(s.id) ?? []) {
+      for (const s of m.shapesByItem.get(it.id) ?? []) {
+      const along = ownParts(m, s, (o) => !!o.ln && offLength(it, o) && !!openingSize(m, o).w), up = ownParts(m, s, (o) => !!o.ln && !!openingSize(m, o).w);
+      for (const o of m.openingsByShape.get(s.id) ?? []) {
         if (!o.ln) continue;
         const z = openingSize(m, o);
         if (!z.w) continue;
@@ -689,7 +723,8 @@ export function linkedQty(m: Pick<QtoModel, 'shapesByItem' | 'openingsByShape' |
         const sill = o.sill ?? 0;
         const oh = z.h ? Math.max(0, Math.min(sill + z.h, p.rh) - Math.min(sill, p.rh)) : p.rh;
         // (what had its width off the length: back on above it; what had nothing off its length: its area off)
-        v += (offLength(it, o) ? z.w * (p.rh - oh) : -z.w * oh) * s.m * k;
+        v += ((offLength(it, o) ? (along ? along(o, null) : z.w) * p.rh : 0) - (up ? up(o, p.rh) : z.w * oh)) * s.m * k;
+      }
       }
       return { v: Math.max(0, v) };
     }
@@ -752,7 +787,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
 
   // the room's doors and openings (on wall edges, with a size)
   const openings: RoomOpeningQ[] = [];
-  for (const g of gs) for (const x of g.ops) {
+  for (const g of gs) for (const x of g.placed) {
     openings.push(x.q);
     if (x.q.onOpen) flags.add('doorOnOpen');
     // (v0.25.0 a width alone does come off the skirting: said so - OpeningNote.tsx)

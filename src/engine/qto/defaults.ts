@@ -4,7 +4,7 @@
 import type { Op } from '../types';
 import type { Store } from '../store';
 import { materialize } from './headings';
-import type { QtoModel } from './model';
+import type { QtoModel, TItem } from './model';
 import type { RoomSettings } from './rooms';
 
 export interface Defaults { rmh: number | null; hw: number | null; hs: number | null; wh: number | null; ch: number | null }
@@ -53,22 +53,39 @@ export function setDefaultOps(m: Pick<QtoModel, 'itemTree'>, at: string, k: DefF
 }
 
 /** v0.25.2 (Nabil: "change the default for multiple rooms under a certain heading") the wall finish height of the rooms already there
- *  follows its default: those with an empty box, or still at the default it had. One typed in a room stays */
+ *  follows its default: those with an empty box, or still at the height a default gave them. One typed in a room stays, the same
+ *  figure or not (v0.25.3) */
 export function roomsFollowing(m: Pick<QtoModel, 'fin' | 'defs' | 'headingById'>, at: string, v: number | null, may: (room: string) => boolean = () => true): Op[] {
   const defs = new Map(m.defs), mine = { ...(defs.get(at) ?? none()), hw: v }; defs.set(at, mine);
   const ops: Op[] = [];
   for (const r of m.fin.rooms) {
     const was = defaultsAt(m, r.par).v.hw, to = defaultsAt({ defs, headingById: m.headingById }, r.par).v.hw, has = r.hw ?? null;
-    if (to !== was && (has === null || has === was) && may(r.id)) ops.push([r.id, 'hw', to]);
+    if (to !== was && (has === null || has === r.hwd) && may(r.id)) ops.push([r.id, 'hw', to], [r.id, 'hwd', to]);
   }
   return ops;
 }
+
+const CONC = ['col', 'sw', 'shear', 'rw'];
+/** v0.25.3 (Nabil: "changing defaults seem to not work for older already placed items") what is there already under the project or the
+ *  heading `at`, takes this default of it and has another height, or none: counted under its box, and changed when asked to */
+export function notAtDefault(m: Pick<QtoModel, 'fin' | 'items' | 'defs' | 'headingById'>, at: string, k: DefField, may: (item: string) => boolean = () => true): { id: string; v: number | null }[] {
+  const to = m.defs.get(at)?.[k] ?? null;
+  if (to === null) return [];
+  const has = (it: TItem): number | null | undefined => {
+    if (k === 'wh') return it.kind === 'wall' && !it.sk ? it.h ?? null : undefined;
+    if (k === 'ch') return CONC.includes(it.sk ?? '') ? it.h ?? null : undefined;
+    return m.fin.roomById.get(it.id)?.[k];
+  };
+  return m.items.flatMap((it) => { const v = has(it); return v !== undefined && v !== to && defaultsAt(m, it.par).from[k] === at && may(it.id) ? [{ id: it.id, v }] : []; });
+}
+export const toDefaultOps = (ids: string[], k: DefField, v: number): Op[] => ids.flatMap((id): Op[] => (k === 'hw' ? [[id, 'hw', v], [id, 'hwd', v]] : [[id, k === 'wh' || k === 'ch' ? 'h' : k, v]]));
 
 /** a new room's settings: a height the room it is made like did not have, or had only from the defaults of its own heading, is the
  *  one of the heading the new room is in; one typed for that room stays */
 export function withRoomDefaults(m: M, par: string, s: Partial<RoomSettings>, like?: { par: string }): Partial<RoomSettings> {
   const to = defaultsAt(m, par).v, was = like ? defaultsAt(m, like.par).v : null, r = { ...s };
-  for (const k of ['rmh', 'hw', 'hs'] as const) if (to[k] !== null && ((r[k] ?? null) === null || (was && r[k] === was[k]))) r[k] = to[k];
+  for (const k of ['rmh', 'hs'] as const) if (to[k] !== null && ((r[k] ?? null) === null || (was && r[k] === was[k]))) r[k] = to[k];
+  if (to.hw !== null && ((r.hw ?? null) === null || r.hw === r.hwd)) r.hw = r.hwd = to.hw;
   return r;
 }
 

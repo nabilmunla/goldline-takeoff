@@ -53,13 +53,13 @@ test('M1 a second door on the same spot is found, beside it and above it are fre
   assert.equal(openingHere(build(s3), 'sh:w', P(7, 3)), null);
 });
 
-test('M1 two windows over each other: the figure stays, the 1.80 m² that comes off twice is said', () => {
+test('M1 two windows over each other: the 1.80 m² they share comes off once, and is said', () => {
   const m = build(base(wall, door('w', 4, 3), win('w', 7, 3, 1.5, 1.5, 0.9), win('w', 7.3, 3, 1.5, 1.5, 0.9)));
-  near(Q(m, 'w').area, 24 - 1.89 - 4.5, 'the rule is as it was');
+  near(Q(m, 'w').area, 24 - 1.89 - 2.7, 'v0.25.3 it came off twice');
   const c = openingClashes(m, m.itemById.get('ti:w')!);
   assert.equal(c.length, 1);
   assert.equal(c[0].ids.length, 2);
-  assert.equal(clashText(m, c[0], m.openings), '2 openings overlap here: 1.80 m² comes off twice');
+  assert.equal(clashText(m, c[0], m.openings), '2 openings overlap here: the 1.80 m² they share comes off once');
 });
 
 test('M1 the same door twice, a wall of its own height, both faces, small ones left in', () => {

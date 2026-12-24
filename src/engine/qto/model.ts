@@ -71,6 +71,7 @@ import type { Cell, Value } from '../types';
 import polygonClipping, { type Polygon as PcPolygon } from 'polygon-clipping';
 const pcIntersection = polygonClipping.intersection, pcUnion = polygonClipping.union;
 import { arcPoints, bbox, centroid, flatten, pathArea, pathLengthY, polyArea, polyLengthY, pointInPoly, polyInside, polysOverlap, segLengthY, toPts, yRatio, type Box, type Pt } from './geometry';
+import { ownParts } from './openspots';
 import { unitFactor } from './units';
 import { buildFinishes, needsFormatFinishes, type FinModel } from './finishes';
 import { pageSheetId } from './revisions';
@@ -339,6 +340,8 @@ export interface Opening {
    *  length or a wall) */
   room?: boolean;
   sill?: number | null;
+  /** v0.25.3 in a room: the opening of the wall beside it that it stands for. It goes when that one goes, and has its size */
+  wo?: string;
 }
 
 /** A heading in the take-off list (headings nest) */
@@ -1339,6 +1342,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     }
     return (madeFrom.get(id) ?? []).flatMap((p) => partsFor(p, depth + 1));
   };
+  const ofWalls: Opening[] = [];
   for (const [id, ent] of opRaw) {
     const g = (f: string) => ent.get(f)?.v;
     const x = num(g('x')), y = num(g('y'));
@@ -1378,6 +1382,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     if (m.itemById.get(sh.ti)?.kind === 'room') {
       o.room = true;
       o.sill = k === 'door' ? 0 : Math.max(0, num(g('sill')) ?? 0);
+      if (typeof g('wo') === 'string') { o.wo = g('wo') as string; ofWalls.push(o); continue; }
       m.roomOpenings.push(o);
       (m.openingsByShape.get(sh.id) ?? m.openingsByShape.set(sh.id, []).get(sh.id)!).push(o);
       continue;
@@ -1393,6 +1398,18 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     if (k === 'open') o.sill = Math.max(0, num(g('sill')) ?? 0);
     m.openings.push(o);
     (m.openingsByShape.get(sh.id) ?? m.openingsByShape.set(sh.id, []).get(sh.id)!).push(o);
+  }
+  // v0.25.3 a room's door that stands for one of the wall beside it: read from that one, so there is no copy to go out of date
+  if (ofWalls.length) {
+    const by = new Map([...m.openings, ...m.roomOpenings].map((o) => [o.id, o]));
+    for (const o of ofWalls) {
+      const w = by.get(o.wo!), sh = str(store.get(o.wo!, 'sh'));
+      if (w) { o.k = w.k; o.door = w.door; o.tag = w.tag; o.w = w.w; o.h = w.h; o.uns = w.uns; o.sill = w.k === 'door' ? 0 : w.sill || o.sill; }
+      // (not seen here and not deleted: on somebody's private wall, kept with its own size)
+      else if ([o.wo!, sh, str(store.get(sh, 'ti'))].some((e) => store.get(e, 'del') === true)) continue;
+      m.roomOpenings.push(o);
+      (m.openingsByShape.get(o.sh) ?? m.openingsByShape.set(o.sh, []).get(o.sh)!).push(o);
+    }
   }
   m.openings.sort(byId);
   m.roomOpenings.sort(byId);
@@ -1542,6 +1559,7 @@ export function openingSize(m: Pick<QtoModel, 'doorById'>, o: Opening): { w: num
 
 /** v0.25.0 (M2) an opening on a length takes its width off it: only on one with no height (else its area comes off), and only
  *  when it reaches the floor - a window with a sill leaves the skirting under it */
+type OpenModel = Parameters<typeof ownParts>[0];
 export const offLength = (it: Pick<TItem, 'h'>, o: Pick<Opening, 'sill'>): boolean => !it.h && !((o.sill ?? 0) > 0);
 
 /** a beam segment's size: its type (tag) or the take-off's default type */
@@ -1905,6 +1923,9 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
   if (it.kind === 'wall' && m.openingsByShape) {
     const lb = it.lb ?? LINTEL_DEFAULT.lb, ld = it.ld ?? LINTEL_DEFAULT.ld, lw = it.d ?? it.lw ?? LINTEL_DEFAULT.lw;
     for (const s of m.shapesByItem.get(it.id) ?? []) {
+      const top = (isConcWall(it.sk) ? concWallH(it, s) : it.h) || 0;
+      // (v0.25.3 what two openings share comes off once)
+      const own = top ? ownParts(m as OpenModel, s, (o) => { const z = openingSize(m as Pick<QtoModel, 'doorById'>, o), l = o.sill ?? 0, a = z.w && z.h ? z.w * Math.max(0, Math.min(l + z.h, top) - Math.min(l, top)) : 0; return a > 0 && (it.dmin === null || a > it.dmin + 1e-9); }) : null;
       for (const o of m.openingsByShape.get(s.id) ?? []) {
         const { w, h } = openingSize(m as Pick<QtoModel, 'doorById'>, o);
         if (o.k === 'door') q.doors += s.m; else q.opens += s.m;
@@ -1916,16 +1937,17 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
         const sill0 = o.sill ?? 0;
         const a = w && h ? w * (wh ? Math.max(0, Math.min(sill0 + h, wh) - Math.min(sill0, wh)) : h) : 0;
         if (a > 0 && wh && (it.dmin === null || a > it.dmin + 1e-9)) {
-          q.dedArea += a * s.m;
+          const net = own ? own(o, wh) : a;
+          q.dedArea += net * s.m;
           if (isConcWall(it.sk)) {
-            const tag = s.sg[o.seg] ?? null; const wt = wallTypeOf(m, it, tag); const k = wt ? wt.id : tagBase(tag) || ''; placed.set(k, (placed.get(k) ?? 0) + a * s.m);
+            const tag = s.sg[o.seg] ?? null; const wt = wallTypeOf(m, it, tag); const k = wt ? wt.id : tagBase(tag) || ''; placed.set(k, (placed.get(k) ?? 0) + net * s.m);
             // (its two sides, its top unless it reaches the wall's, and its sill when it has one)
             const round = 2 * (a / w!) + (sill0 + h! < wh - 1e-9 ? w! : 0) + (sill0 > 0 ? w! : 0);
             if (it.dfw) edges.set(k, (edges.get(k) ?? 0) + round * (tagOwn(tag).w ?? s.xw ?? wt?.w ?? 0) * s.m);
           }
           // (v0.18.1 a retaining wall's waterproofing: the opening's part below the waterproofing's top, on each face -
           // from its sill)
-          if (it.sk === 'rw' && it.wsd && w && h) { const top = Math.min(it.wvh ?? wh, wh), sill = o.sill ?? 0; wpOff += w * Math.max(0, Math.min(sill + h, top) - Math.min(sill, top)) * (it.wfc ?? 1) * s.m; }
+          if (it.sk === 'rw' && it.wsd && w && h) { const top = Math.min(it.wvh ?? wh, wh), sill = o.sill ?? 0; wpOff += (own ? own(o, top) : w * Math.max(0, Math.min(sill + h, top) - Math.min(sill, top))) * (it.wfc ?? 1) * s.m; }
         }
         else if (a > 0 && wh) q.keptOpenings += s.m;
         // (v0.17 a shear wall is concrete: no lintels)
@@ -1941,6 +1963,8 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
   // it - their width off the length; with a height, their width × height (no higher than the length's) off the area
   if (it.kind === 'line' && m.openingsByShape) {
     for (const s of m.shapesByItem.get(it.id) ?? []) {
+      const own = ownParts(m as OpenModel, s, (o) => { const z = openingSize(m as Pick<QtoModel, 'doorById'>, o), H = it.h, l = o.sill ?? 0; if (!z.w) return false; if (!H) return offLength(it, o);
+        const a = z.w * (z.h ? Math.max(0, Math.min(l + z.h, H) - Math.min(l, H)) : H); return a > 0 && (it.dmin === null || a > it.dmin + 1e-9); });
       for (const o of m.openingsByShape.get(s.id) ?? []) {
         const { w, h } = openingSize(m as Pick<QtoModel, 'doorById'>, o);
         if (o.k === 'door') q.doors += s.m; else q.opens += s.m;
@@ -1950,8 +1974,8 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
           const sill = o.sill ?? 0;
           const a = w * (h ? Math.max(0, Math.min(sill + h, it.h) - Math.min(sill, it.h)) : it.h);
           if (a <= 0) continue;
-          if (it.dmin === null || a > it.dmin + 1e-9) q.dedArea += a * s.m; else q.keptOpenings += s.m;
-        } else if (offLength(it, o)) q.dedLen += w * s.m;
+          if (it.dmin === null || a > it.dmin + 1e-9) q.dedArea += (own ? own(o, it.h) : a) * s.m; else q.keptOpenings += s.m;
+        } else if (offLength(it, o)) q.dedLen += (own ? own(o, null) : w) * s.m;
       }
     }
   }

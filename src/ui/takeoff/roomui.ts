@@ -152,13 +152,16 @@ export function roomLines(m: QtoModel, roomId: string): FinLine[] {
 }
 
 /** what the Properties panel shows for the selection: a room (and the finish in it that was clicked), or null */
-export function roomSelection(m: QtoModel, picked: Set<string>, selItems: TItem[]): { room: string; focus: string | null } | null {
+/** `was`: the room each finish seen here belongs to. One that is gone (removed, or its making undone) leaves its room picked */
+export function roomSelection(m: QtoModel, picked: Set<string>, selItems: TItem[], was?: Map<string, string>): { room: string; focus: string | null } | null {
   if (selItems.length === 1 && selItems[0].kind === 'room' && m.fin.roomById.has(selItems[0].id)) return { room: selItems[0].id, focus: null };
   if (selItems.length === 0 && picked.size === 1) {
     // a room's own finish (its shapes clicked on the drawing, or its line in the list)
     const id = [...picked][0];
     const p = m.fin.partById.get(id);
     if (p && (p.rk === 'add' || p.rk === 'ceil') && m.fin.roomById.has(p.room)) return { room: p.room, focus: p.rk === 'ceil' ? 'ceiling' : p.id };
+    const home = m.itemById.has(id) ? undefined : was?.get(id);
+    if (home && m.fin.roomById.has(home)) return { room: home, focus: null };
   }
   return null;
 }
@@ -168,7 +171,7 @@ export function roomSelection(m: QtoModel, picked: Set<string>, selItems: TItem[
  *  not `cs`: that is how the room was made */
 export function roomIsBlank(r: Room, m?: Pick<QtoModel, 'defs' | 'headingById'>): boolean {
   // (v0.25 nor the heights it was made with: defaults.ts)
-  return ROOM_SETTING_FIELDS.every((k) => k === 'cs' || (m && isDefault(m, r.par, k, r[k])) || (k === 'cm' ? r.cm === 'auto' : r[k] === null || r[k] === '' || r[k] === false));
+  return ROOM_SETTING_FIELDS.every((k) => k === 'cs' || k === 'hwd' || (m && isDefault(m, r.par, k, r[k])) || (k === 'cm' ? r.cm === 'auto' : r[k] === null || r[k] === '' || r[k] === false));
 }
 
 const FLAG_TEXT: Record<string, string> = {

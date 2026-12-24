@@ -749,7 +749,7 @@ export class ProjectSession {
       this.checkFormat();
       const was = this.saidUnread;
       this.saidUnread = this.unread.size ? `${this.unread.size} journal file${this.unread.size > 1 ? 's' : ''} could not be read: ${[...this.unread.values()].pop()}` : null;
-      const said = this.saidUnread !== null || was !== null ? { lastError: this.saidUnread } : {};
+      const said = this.saidUnread !== null || was !== null ? { lastError: this.saidUnread, unread: this.unread.size } : {};
       if (this.status.state === 'offline' && !this.pending.length) this.setStatus({ state: 'online', ...said });
       else this.setStatus({ lastSyncAt: this.now(), ...said });
     } catch (e: any) {
@@ -783,7 +783,7 @@ export class ProjectSession {
       if (e) { failed++; lastErr = e; }
     }
     if (failed && failed >= names.length) throw lastErr;
-    if (failed && initial) this.setStatus({ lastError: `${failed} journal file${failed > 1 ? 's' : ''} could not be read: ${String((lastErr as any)?.message ?? lastErr)}` });
+    if (failed && initial) this.setStatus({ unread: failed, lastError: `${failed} journal file${failed > 1 ? 's' : ''} could not be read: ${String((lastErr as any)?.message ?? lastErr)}` });
     // lines that were unreadable when first read (a write still landing): read them again a few times
     if (!initial) {
       for (const [n, st] of this.segs) {

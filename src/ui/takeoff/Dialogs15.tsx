@@ -829,8 +829,8 @@ export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, 
   const [nw, setNw] = useState(mmOf(current?.w));
   const [nh, setNh] = useState(mmOf(current?.h));
   const [ns, setNs] = useState(mmOf(current?.sill));
-  const [notIn, setNotIn] = useState<string[]>([]);
-  const alsoIn = also.map((r) => r.shape).filter((x) => !notIn.includes(x));
+  // (v0.25.3 off until ticked: a door on a wall is the wall's alone, as in 0.24)
+  const [alsoIn, setAlsoIn] = useState<string[]>([]);
   const box = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLInputElement>(null);
   // opened by a click on the drawing: the click's own mousedown gives the drawing the keyboard after
@@ -946,7 +946,7 @@ export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, 
         {also.length > 0 && (
           <div className="opick-also" data-alsoin title="It corrects the finishes of these rooms. It is counted once, on the wall.">
             <span>Also in</span>
-            {also.map((r) => <label key={r.shape} className="check tp"><input type="checkbox" checked={!notIn.includes(r.shape)} onChange={(e) => setNotIn(e.target.checked ? notIn.filter((x) => x !== r.shape) : [...notIn, r.shape])} /> {r.name}</label>)}
+            {also.map((r) => <label key={r.shape} className="check tp"><input type="checkbox" checked={alsoIn.includes(r.shape)} onChange={(e) => setAlsoIn(e.target.checked ? [...alsoIn, r.shape] : alsoIn.filter((x) => x !== r.shape))} /> {r.name}</label>)}
           </div>
         )}
         {counter ? <p className="hint">Not on a wall (core, partition): counted in the door schedule, no lintel. The next clicks count the same door.</p> : room ? (k === 'door' ? <p className="hint">In a room: it corrects the room’s finishes only, never a door count.</p> : null) : conc ? null : <label className="check tp"><input type="checkbox" checked={lint} onChange={(e) => setLint(e.target.checked)} /> Lintel over it</label>}

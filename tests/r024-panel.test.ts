@@ -31,7 +31,7 @@ test('naming a room takes the last one\'s settings only while nothing at all is 
   assert.ok(roomIsBlank(room({ cs: true })) && roomIsBlank(room({})), 'as made');
   const typed: F = { cm: 'manual', gm: 'all', pm: 'up', ppf: true, bn: true, cfw: true };
   const NUM = ['hw', 'hs', 'pu', 'pl', 'ch', 'rmh', 'fe', 'php'];
-  for (const k of ROOM_SETTING_FIELDS) {
+  for (const k of ROOM_SETTING_FIELDS.filter((x) => x !== 'hwd')) {
     if (k === 'cs') continue; // (how the room was made, not something set)
     assert.ok(!roomIsBlank(room({ cs: true, [k]: typed[k] ?? (NUM.includes(k) ? 2.7 : 'XX-01') })), `${k} is set: nothing may be written over it`);
   }

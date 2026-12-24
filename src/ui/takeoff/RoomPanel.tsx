@@ -9,7 +9,8 @@ import type { Box } from '../../engine/qto/geometry';
 import type { QtoModel, TItem } from '../../engine/qto/model';
 import { roomWorking, bulkheadUnderside, CAT_NAME, type FinCat, type Room, type RoomPart } from '../../engine/qto/rooms';
 import { partName } from '../../engine/qto/finishes';
-import { repeatLess, setRoomOps, addFinishOps, setFinishPartOps, removeFinishOps, newestRoom, setCeilingModeOps, setShadowGapOps, setWaterproofingOps, linkToRoomOps, unlinkFromRoomOps, linkableTo, setFinishCodeOps, fromTemplate, soffitFirstOps, setOpeningSillOps, removeRoomOpeningOps, addBulkheadOps, addUpturnOps, setPartExtraOps, ceilingNoteOps, wallAreaOps, wallReplaceOps, addMiscOps, miscUnitOps, dupMiscOps, setMiscOps, MISC_UNIT_LABEL, setEdgeOps } from '../../engine/qto/roomops';
+import { ownOpeningOps, repeatLess, setRoomOps, addFinishOps, setFinishPartOps, removeFinishOps, newestRoom, setCeilingModeOps, setShadowGapOps, setWaterproofingOps, linkToRoomOps, unlinkFromRoomOps, linkableTo, setFinishCodeOps, fromTemplate, soffitFirstOps, setOpeningSillOps, removeRoomOpeningOps, addBulkheadOps, addUpturnOps, setPartExtraOps, ceilingNoteOps, wallAreaOps, wallReplaceOps, addMiscOps, miscUnitOps, dupMiscOps, setMiscOps, MISC_UNIT_LABEL, setEdgeOps } from '../../engine/qto/roomops';
+import { sillIn } from './Dialogs15';
 import { startRoomMode, onRoomModeDone, onRoomMode, roomModeDone, type RoomMode } from './roommode';
 import { CodeBox } from './CodeBox';
 import { Help } from './RoomHelp';
@@ -364,8 +365,7 @@ export function RoomProps(p: RoomPropsP) {
       </div>
     );
   };
-  /** the one removed may be the one picked (just added): the room is picked again, else its panel closes */
-  const removeOwn = (part: string, label: string) => { if (p.onCommit(removeFinishOps(model, part), label)) p.onPick(new Set([id])); };
+  const removeOwn = (part: string, label: string) => { p.onCommit(removeFinishOps(model, part), label); };
   const addLinePart = (ak: 'bh' | 'up') => {
     const r = ak === 'bh' ? addBulkheadOps(model, p.me, id) : addUpturnOps(model, p.me, id);
     if (!r) return;
@@ -678,7 +678,7 @@ export function RoomProps(p: RoomPropsP) {
             <div key={o.id} className={'rf-door' + (o.onOpen ? ' bad' : '')} data-opening={o.id}>
               <span className="fn"><b>{o.tag}</b> {o.w ? f2(o.w) : '?'} × {o.h ? f2(o.h) : '?'}</span>
               {o.k === 'open' ? (
-                <label className="rf-sill">sill <input className="input xs num" disabled={ro} defaultValue={f2(o.sill)} key={o.id + o.sill} onBlur={(e) => { const n = readSize(e.target.value, true); if (n === undefined) e.target.value = f2(o.sill); else if ((n ?? 0) !== o.sill) p.onCommit(setOpeningSillOps(o.id, n), 'Opening sill'); }} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} /></label>
+                <label className="rf-sill">sill <input className="input xs num" disabled={ro} defaultValue={f2(o.sill)} key={o.id + o.sill} onBlur={(e) => { const n = sillIn(e.target.value), own = model.roomOpenings.find((x) => x.id === o.id); if (n === undefined) e.target.value = f2(o.sill); else if ((n ?? 0) !== o.sill) p.onCommit([...(own ? ownOpeningOps(own) : []), ...setOpeningSillOps(o.id, n)], 'Opening sill'); }} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} /></label>
               ) : <span className="faint">door</span>}
               {o.onOpen && <span className="bad" title="An open edge has no wall: not deducted">on an open edge</span>}
               {!ro && <button className="x" title="Remove" onClick={() => p.onCommit(removeRoomOpeningOps(o.id), 'Removed ' + (o.k === 'door' ? 'door' : 'opening') + ' from room')}>×</button>}
@@ -1035,7 +1035,12 @@ export function useRoomPanel(o: {
   // a room made to be drawn (New › Room): its finishes show under it
   useEffect(() => { const a = o.activeId; if (a && model.fin.roomById.has(a) && !(model.shapesByItem.get(a) ?? []).length) ensureOpen(a); }, [o.activeId]);
   const [linkDlg, setLinkDlg] = useState<{ ids: string[]; room?: string; to?: string } | null>(null);
-  const sel = roomSelection(model, o.picked, o.selItems);
+  // v0.25.3 the finish picked is gone (removed here, by Undo or by somebody else): its room is what is picked then
+  const homes = useRef(new Map<string, string>());
+  for (const x of model.fin.partById.values()) homes.current.set(x.id, x.room);
+  const sel = roomSelection(model, o.picked, o.selItems, homes.current);
+  const lost = sel && !sel.focus && !o.picked.has(sel.room) && !o.selItems.length ? sel.room : null;
+  useEffect(() => { if (lost) o.onPick(new Set([lost])); }, [lost]);
   // an additional finish picked elsewhere (the drawing, the Summary): its room opens in the list
   useEffect(() => { if (sel && sel.focus && sel.focus !== 'ceiling') ensureOpen(sel.room); }, [sel?.room, sel?.focus]);
   const pickLine = (ids: Set<string>, f: { room: string; key: string } | null) => {
@@ -1073,7 +1078,6 @@ export function useRoomPanel(o: {
       onRemove={(id) => {
         const x = model.fin.partById.get(id);
         o.onCommit(removeFinishOps(model, id), x?.ak === 'bh' ? 'Removed bulkhead' : x?.ak === 'up' ? 'Removed upturn' : 'Removed additional finish');
-        if (one === id) o.onPick(new Set([roomId]));
       }}
       eyeOf={(ti) => o.hiddenOwn.has(ti)}
       onEye={o.onEye}
@@ -1086,7 +1090,7 @@ export function useRoomPanel(o: {
     const room = model.fin.roomById.get(sel.room)!;
     const part = sel.focus ? model.fin.partById.get(sel.focus) : null;
     // (v0.16.4 a bulkhead / an upturn: the room's own panel, its row in focus - its settings are there)
-    if (part && part.rk === 'add' && !part.ak) props = <PartProps key={part.id} model={model} part={part} ro={ro} rm={rm} onGoTo={o.onGoTo} onCommit={o.onCommit} onPick={o.onPick} onDelete={(id) => { o.onCommit(removeFinishOps(model, id), 'Removed additional finish'); o.onPick(new Set([room.id])); }} />;
+    if (part && part.rk === 'add' && !part.ak) props = <PartProps key={part.id} model={model} part={part} ro={ro} rm={rm} onGoTo={o.onGoTo} onCommit={o.onCommit} onPick={o.onPick} onDelete={(id) => o.onCommit(removeFinishOps(model, id), 'Removed additional finish')} />;
     else {
       const f = sel.focus ?? (focus && focus.room === room.id ? focus.key : null);
       props = (

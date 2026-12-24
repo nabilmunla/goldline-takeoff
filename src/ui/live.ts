@@ -7,7 +7,7 @@ export function calmStatus(set: (s: SyncStatus) => void): (s: SyncStatus) => voi
   let last = '';
   return (s) => {
     // "checked … ago" needs a fresh time now and then, not every tick
-    const k = [s.state, s.pending, s.lastError ?? '', s.corruptLines, s.notKept, Math.floor(s.lastSyncAt / 10000)].join('|');
+    const k = [s.state, s.pending, s.lastError ?? '', s.corruptLines, s.unread ?? 0, s.notKept, Math.floor(s.lastSyncAt / 10000)].join('|');
     if (k !== last) { last = k; set(s); }
   };
 }

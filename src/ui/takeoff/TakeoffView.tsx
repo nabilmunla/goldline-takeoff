@@ -64,7 +64,8 @@ import { needsStructFormat } from '../../engine/qto/structformat';
 import { needsFormat25 } from '../../engine/qto/v25';
 import { continuedTags, isTypedLine, lineTypesFor } from '../../engine/qto/owntype';
 import { segCountedAt } from '../../engine/qto/beamends';
-import { countRefusal } from '../../engine/qto/samespot';
+import { ShutOutDialog } from './ShutOutDialog';
+import { countRefusal, onCounted } from '../../engine/qto/samespot';
 import { inTable } from '../../engine/qto/marktable';
 import { TypePick } from './StructLines';
 import { ScaleDialog, RegionDialog, VIEWPORT_TAKES, type ScaleWhere, CopyDialog, NoteDialog, LinkDialog, RepeatDialog, MoveToItemDialog, type ScaleDir } from './Dialogs';
@@ -95,7 +96,7 @@ import { isOn, NO_FILTER, shapeShown } from '../../engine/qto/showfilter';
 import { rectOps } from '../../engine/qto/rectedit';
 import { useFollowRevision } from './sheetload';
 // v0.16 rooms on the drawing (group g1)
-import { duplicateRoomOps, newRoomOps, roomOpeningOps, setOpeningSillOps, pickEdgeLineOps, repeatOps } from '../../engine/qto/roomops';
+import { duplicateRoomOps, newRoomOps, ownOpeningOps, roomOpeningOps, setOpeningSillOps, pickEdgeLineOps, repeatOps } from '../../engine/qto/roomops';
 import { alongOutline, copyWithRoomsOps, deleteShapesOps, edgeFlagFits, edgeToggleOps, hiddenWithRooms, isRoomOutline, nearestOutline, outlineFollowOps, roomDoorRefusal, roomOutlines, tagText, withAttached } from '../../engine/qto/roomdraw';
 import { edgeFlags } from '../../engine/qto/rooms';
 import { onRoomMode, roomModeDone, type RoomMode } from './roommode';
@@ -309,8 +310,8 @@ export function TakeoffView(props: {
   /** v0.25.0 (S1) the opening sizes used, the last one first: the next click puts that one, as with doors */
   const [openSizes, setOpenSizes] = useState<OpenSize[]>([]);
   const openLint = useRef(true);
-  /** v0.25.0 (S2) a door / an opening put on a wall goes in the rooms beside it too: as last ticked in the picker */
-  const alsoOn = useRef(true);
+  /** v0.25.0 (S2) a door / an opening put on a wall goes in the rooms beside it too: as last ticked in the picker (v0.25.3 off until ticked, as in 0.24) */
+  const alsoOn = useRef(false);
   /** v0.25.0 (M1) doors / openings shown on the drawing for a warning of the panel */
   const [openSel, setOpenSel] = useState<ReadonlySet<string> | null>(null);
   /** the Count tool counts doors of the schedule (doors not on a wall: cores, partitions) */
@@ -386,8 +387,15 @@ export function TakeoffView(props: {
   const stepRec = useRef(false);
   /** a change made on the drawing: recorded for a room step's Cancel */
   const onDrawing = <A extends unknown[], R>(fn: (...a: A) => R) => (...a: A): R => { stepRec.current = true; try { return fn(...a); } finally { stepRec.current = false; } };
+  /** a change that older versions would count wrongly, waiting for the answer (ShutOutDialog) */
+  const [shutAsk, setShutAsk] = useState<{ ops: Op[]; label: string } | null>(null);
+  const shutOk = useRef(false);
+  /** the last change waits for it: neither done nor refused */
+  const waits = useRef(false);
   const commit = useCallback((ops: Op[], label: string, opts?: { recordUndo?: boolean }) => {
+    waits.current = false;
     if (!ops.length) return null;
+    const ops0 = ops, label0 = label;
     if (readOnly || session.readOnly) { toast('View only — you can look but not change this take-off.'); return null; }
     // v0.16 (e): other people's shapes are view only (unless switched on); a change of one makes this person a
     // joint owner of it, in its history ("… — Ahmed's shape, also edited by Nabil")
@@ -408,7 +416,11 @@ export function TakeoffView(props: {
     if (needsFormat18(ops as [string, string, unknown][])) session.needFormat(FORMAT_V18);
     if (needsFormat181(ops as [string, string, unknown][])) session.needFormat(FORMAT_V181);
     if (needsFormat24(ops)) session.needFormat(FORMAT_V24);
-    if (needsStructFormat(ops, (id) => modelRef.current.itemById.get(id)?.sk) || needsFormat25(modelRef.current, ops)) session.needFormat(FORMAT_V25);
+    if (needsStructFormat(ops, (id) => modelRef.current.itemById.get(id)?.sk) || needsFormat25(modelRef.current, ops)) {
+      // v0.25.3 it shuts older versions out of the project: asked first, once a project
+      if (session.formatSeen().fmt < FORMAT_V25 && opts?.recordUndo !== false && !shutOk.current) { waits.current = true; setShutAsk({ ops: ops0, label: label0 }); return null; }
+      session.needFormat(FORMAT_V25);
+    }
     const r = session.commit(ops, label, opts);
     // (what the drawing commits during a room step - not the panel's changes meanwhile - for its Cancel)
     if (r && stepRef.current && stepRec.current && opts?.recordUndo !== false) { const mk = session.undoMark(); if (mk) stepMarks.current.push(mk); }
@@ -1672,6 +1684,12 @@ export function TakeoffView(props: {
     return id;
   };
 
+  /** half the size of a count's mark on the sheet as it is shown now (sheet points) */
+  const markNow = (): number => {
+    if (!sheetApi.current) return 4;
+    const a = sheetApi.current.at(0, 0), z = sheetApi.current.at(100, 0), px = 100 / (Math.hypot(z[0] - a[0], z[1] - a[1]) || 100);
+    return Math.max(4, Math.min(9, 6 * Math.sqrt(px / 0.6))) / px;
+  };
   const onShape = (k: 'poly' | 'line' | 'pt', pts: Pt[], b?: number[]): string | null => {
     if (!cur) return null;
     // v0.18 putting an overlaid sheet in place: the click is one of its four points
@@ -1720,8 +1738,7 @@ export function TakeoffView(props: {
     if (!ti) return null;
     // v0.25 one mark is counted once: a second click on it is refused (another take-off's count there is fine)
     if (k === 'pt' && sheetApi.current) {
-      const a = sheetApi.current.at(0, 0), z = sheetApi.current.at(100, 0), px = 100 / (Math.hypot(z[0] - a[0], z[1] - a[1]) || 100);
-      const no = countRefusal(modelRef.current, ti, cur.dwg, cur.pg, pts[0], Math.max(4, Math.min(9, 6 * Math.sqrt(px / 0.6))) / px);
+      const no = countRefusal(modelRef.current, ti, cur.dwg, cur.pg, pts[0], markNow());
       if (no) { toast(no, { color: '#b45309' }); return null; }
     }
     const own = k === 'line' ? pickedType : '';
@@ -1758,7 +1775,7 @@ export function TakeoffView(props: {
   const alsoRows = opick?.choose === 'wall' && tool !== 'room' && tool !== 'line' ? [{ shape: '', name: 'the rooms beside the wall' }] : besideOf(opick);
   const alsoTicked = (also: string[]) => { if (alsoRows.length) alsoOn.current = also.length > 0; };
   /** `also`: the rooms ticked in the picker; not given: a click that repeats the last one - as ticked then, and said */
-  const inRoomsToo = (pk0: typeof opick, also: string[] | undefined, o: { k: 'door' | 'open'; door?: string; tag: string; w?: number; h?: number | null; sill?: number }) => {
+  const inRoomsToo = (pk0: typeof opick, also: string[] | undefined, o: { k: 'door' | 'open'; wo: string; door?: string; tag: string; w?: number; h?: number | null; sill?: number }) => {
     const rooms = besideOf(pk0, { sill: o.sill, h: o.h }).filter((r) => (also ? also.includes(r.shape) : alsoOn.current));
     const names = rooms.map((r) => r.name).join(', ');
     return { ops: alsoInOps(modelRef.current, rooms, { ...o, h: o.k === 'door' ? null : o.h }), text: names && ', also in ' + names, say: () => { if (names && !also) toast(<span>Put on the wall, also in <b>{names}</b> (their finishes only).</span>); } };
@@ -1810,12 +1827,15 @@ export function TakeoffView(props: {
       const id = pk0.edit.id;
       ops.push([id, 'k', 'door'], [id, 'door', door], [id, 'tag', tag], [id, 'w', null], [id, 'h', null], [id, 'lint', lint || inRoom ? null : false]);
       if (pk0.edit.sill) ops.push(...setOpeningSillOps(id, null));
+      ops.unshift(...ownOpeningOps(pk0.edit));
     } else if (inRoom) {
       const r = roomOpeningOps(model, pk0.shape, { k: 'door', x: pk0.p[0], y: pk0.p[1], door, tag });
       if ('error' in r) { toast(r.error, { color: '#b45309' }); setOpick(null); return; }
       ops.push(...r.ops);
-    } else ops.push(...openingOps({ sh: pk0.shape, x: pk0.p[0], y: pk0.p[1], k: 'door', door, tag, w: null, h: null, lint, ln: onLength(pk0.shape) }).ops);
-    if (!pk0.edit && !inRoom) { const r = model.doorById.get(door); rooms = inRoomsToo(pk0, also, { k: 'door', door, tag, h: r ? r.sh ?? r.ch : 'sh' in d ? d.sh : null }); ops.push(...rooms.ops); }
+    } else {
+      const put = openingOps({ sh: pk0.shape, x: pk0.p[0], y: pk0.p[1], k: 'door', door, tag, w: null, h: null, lint, ln: onLength(pk0.shape) }), r = model.doorById.get(door);
+      ops.push(...put.ops); rooms = inRoomsToo(pk0, also, { k: 'door', wo: put.id, door, tag, h: r ? r.sh ?? r.ch : 'sh' in d ? d.sh : null }); ops.push(...rooms.ops);
+    }
     if (!commit(ops, pk0.edit ? 'Changed door' : (inRoom ? 'Room door ' : 'Door ') + tag + (rooms?.text ?? ''))) { setOpick(null); return; }
     rooms?.say();
     setOpick(null);
@@ -1837,16 +1857,19 @@ export function TakeoffView(props: {
     if (pk0.edit) {
       ops = [[pk0.edit.id, 'k', 'open'], [pk0.edit.id, 'door', null], [pk0.edit.id, 'tag', o.tag || null], [pk0.edit.id, 'w', o.w], [pk0.edit.id, 'h', o.h], [pk0.edit.id, 'lint', lint || inRoom ? null : false]];
       ops.push(...setOpeningSillOps(pk0.edit.id, o.sill || null));
+      ops.unshift(...ownOpeningOps(pk0.edit));
     } else if (inRoom) {
       const r = roomOpeningOps(model, pk0.shape, { k: 'open', x: pk0.p[0], y: pk0.p[1], tag: o.tag, w: o.w, h: o.h, sill: o.sill || null });
       if ('error' in r) { toast(r.error, { color: '#b45309' }); setOpick(null); return; }
       ops = r.ops;
-    } else ops = openingOps({ sh: pk0.shape, x: pk0.p[0], y: pk0.p[1], k: 'open', door: null, tag: o.tag, w: o.w, h: o.h, sill: o.sill, lint, ln: onLength(pk0.shape) }).ops;
-    if (!pk0.edit && !inRoom) { rooms = inRoomsToo(pk0, also, { ...o, k: 'open' }); ops.push(...rooms.ops); }
+    } else {
+      const put = openingOps({ sh: pk0.shape, x: pk0.p[0], y: pk0.p[1], k: 'open', door: null, tag: o.tag, w: o.w, h: o.h, sill: o.sill, lint, ln: onLength(pk0.shape) });
+      rooms = inRoomsToo(pk0, also, { ...o, k: 'open', wo: put.id }); ops = [...put.ops, ...rooms.ops];
+    }
     const done = commit(ops, pk0.edit ? 'Changed opening' : (inRoom ? 'Room opening ' : 'Opening ') + mmOf(o.w) + '×' + mmOf(o.h) + (o.sill ? ' sill ' + mmOf(o.sill) : '') + (rooms?.text ?? ''));
     setOpick(null);
-    if (!done || pk0.edit) return;
-    rooms?.say();
+    if ((!done && !waits.current) || pk0.edit) return;
+    if (done) rooms?.say();
     used();
     if (!stepRef.current && !placedWhileDrawing.current) setPlaceArm({ k: 'open', token: Date.now() });
   };
@@ -1983,11 +2006,17 @@ export function TakeoffView(props: {
   };
 
   const onMove = (ids: string[], dx: number, dy: number, copy: boolean) => {
-    const shapes = model.shapes.filter((s) => ids.includes(s.id));
+    let shapes = model.shapes.filter((s) => ids.includes(s.id));
     if (!shapes.length || !cur) return;
     // v0.16 (e): other people's shapes, view only, are neither moved nor copied
     if (refuseLocked(ids)) return;
+    // v0.25.3 nothing is counted twice this way either
+    const twice = onCounted(model, shapes, { d: [dx, dy], mark: markNow(), moved: !copy });
+    if (twice.size && (!copy || twice.size === shapes.length)) return toast(`Not ${copy ? 'copied' : 'moved'}: ${twice.size === 1 ? 'one is' : twice.size + ' are'} counted there already.`, { color: '#b45309' });
     if (copy) {
+      const all = shapes.length;
+      shapes = shapes.filter((s) => !twice.has(s.id));
+      if (twice.size) toast(`${all - twice.size} of ${all} copied: the others are counted there already.`);
       // (v0.16 a room's outline: with its doors / openings and the finishes drawn along / inside it)
       const r = copyWithRoomsOps(model, shapes, { ...cur, rv: ready?.key }, me.username, dx, dy);
       if (!commit(r.ops, 'Copied shapes')) return;
@@ -3282,6 +3311,7 @@ export function TakeoffView(props: {
           }}
         />
       )}
+      {shutAsk && <ShutOutDialog onClose={() => setShutAsk(null)} onGo={() => { const a = shutAsk; setShutAsk(null); shutOk.current = true; try { commit(a.ops, a.label); } finally { shutOk.current = false; } }} />}
       {dialog?.k === 'copy' && cur && (
         <CopyDialog
           model={model}
@@ -3291,10 +3321,13 @@ export function TakeoffView(props: {
           onCopy={(targets) => {
             const shapes = model.shapes.filter((s) => dialog.ids.includes(s.id));
             const ops: Op[] = [];
-            for (const t of targets) ops.push(...copyWithRoomsOps(model, shapes, { ...t, rv: model.dwgById.get(t.dwg)?.hash }, me.username, 0, 0).ops);
+            // (v0.25.3 those counted on that sheet already, at the same place, are not copied onto themselves)
+            let left = 0;
+            for (const t of targets) { const twice = onCounted(model, shapes, { to: t, mark: 1 }); left += twice.size; ops.push(...copyWithRoomsOps(model, shapes.filter((s) => !twice.has(s.id)), { ...t, rv: model.dwgById.get(t.dwg)?.hash }, me.username, 0, 0).ops); }
+            if (!ops.length) return toast('Not copied: they are counted there already.', { color: '#b45309' });
             if (!commit(ops, `Copied to ${targets.length} sheets`)) return;
             setDialog(null);
-            toast(`Copied ${shapes.length} shape${shapes.length > 1 ? 's' : ''} to ${targets.length} sheet${targets.length > 1 ? 's' : ''}, same position.${copyScaleSaid(targets.map((t) => copyScaleOf(model, shapes, t)))} Check each sheet: walls that moved need their nodes adjusted.${notCopied(model, shapes)}`);
+            toast(`Copied ${shapes.length} shape${shapes.length > 1 ? 's' : ''} to ${targets.length} sheet${targets.length > 1 ? 's' : ''}, same position.${copyScaleSaid(targets.map((t) => copyScaleOf(model, shapes, t)))} Check each sheet: walls that moved need their nodes adjusted.${notCopied(model, shapes)}${left ? ` ${left} not copied: counted there already.` : ''}`);
           }}
         />
       )}
@@ -3316,6 +3349,8 @@ export function TakeoffView(props: {
             // (somebody else may have changed them since the list was made)
             const why = moveRefusal(model, model.shapes.filter((s) => dialog.ids.includes(s.id)), model.itemById.get(ti));
             if (why) return toast(why, { color: '#b45309' });
+            const twice = onCounted(model, model.shapes.filter((s) => dialog.ids.includes(s.id)), { ti, mark: 1 }).size;
+            if (twice) return toast(`Not moved: ${twice === 1 ? 'one is' : twice + ' are'} counted in that take-off already.`, { color: '#b45309' });
             if (!commit(dialog.ids.map((id) => [id, 'ti', ti] as Op), 'Moved to another take-off')) return;
             setDialog(null); setSelected(new Set(dialog.ids));
           }}

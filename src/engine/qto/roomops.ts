@@ -4,7 +4,7 @@
 import { generateKeyBetween } from 'fractional-indexing';
 import { randomId } from '../ids';
 import type { Op } from '../types';
-import { nearestSeg, type QtoModel, type Shape, type TItem } from './model';
+import { nearestSeg, type Opening, type QtoModel, type Shape, type TItem } from './model';
 import { withRoomDefaults } from './defaults';
 import { copyShapesOps, newItemOps, geomTagsOps, tagsOf, nextColor, openingOps, shapeOps } from './ops';
 import { outlinesOfRoom, repeatsWithRoom } from './elsewhere';
@@ -147,6 +147,8 @@ export function setRoomOps(m: QtoModel, roomId: string, patch: Partial<RoomSetti
   if (patch.times !== undefined) ops.push([roomId, 'x', patch.times && patch.times > 0 && patch.times !== 1 ? patch.times : null]);
   if (patch.color) ops.push([roomId, 'color', patch.color]);
   ops.push(...settingOps(m, roomId, patch));
+  // (v0.25.3 a wall finish height typed here is the room's own, whatever the heading's default is)
+  if (patch.hw !== undefined && patch.hwd === undefined && m.fin.roomById.get(roomId)!.hwd !== null) ops.push([roomId, 'hwd', null]);
   return ops;
 }
 
@@ -164,14 +166,17 @@ export function setEdgeOps(s: Shape, segs: number[], flag: 'open' | 'gap', on: b
 }
 
 /** a door (from the schedule) or an opening placed in a room - refused on an open edge */
-export function roomOpeningOps(m: QtoModel, shapeId: string, o: { k: 'door' | 'open'; x: number; y: number; door?: string | null; tag?: string; w?: number | null; h?: number | null; sill?: number | null }): { id: string; ops: Op[] } | { error: string } {
+export function roomOpeningOps(m: QtoModel, shapeId: string, o: { k: 'door' | 'open'; x: number; y: number; door?: string | null; tag?: string; w?: number | null; h?: number | null; sill?: number | null; wo?: string }): { id: string; ops: Op[] } | { error: string } {
   const s = m.shapes.find((x) => x.id === shapeId);
   if (!s || m.itemById.get(s.ti)?.kind !== 'room' || s.k !== 'poly') return { error: 'Place it on a room’s outline.' };
   const seg = nearestSeg(s, [o.x, o.y]).seg;
   if (edgeFlags(s.sg[seg]).open) return { error: 'This edge is open (no wall): doors and openings go on wall edges only.' };
-  return openingOps({ sh: shapeId, x: o.x, y: o.y, k: o.k, door: o.door ?? null, tag: o.tag ?? '', w: o.w ?? null, h: o.h ?? null, lint: true, sill: o.k === 'open' ? lenVal(o.sill) : null });
+  const r = openingOps({ sh: shapeId, x: o.x, y: o.y, k: o.k, door: o.door ?? null, tag: o.tag ?? '', w: o.w ?? null, h: o.h ?? null, lint: true, sill: o.k === 'open' ? lenVal(o.sill) : null });
+  return o.wo ? { ...r, ops: [...r.ops, [r.id, 'wo', o.wo]] } : r;
 }
 export const setOpeningSillOps = (id: string, sill: number | null): Op[] => [[id, 'sill', lenVal(sill)]];
+/** v0.25.3 changed by hand in the room: its own from then on, no longer the wall's */
+export const ownOpeningOps = (o: Opening): Op[] => (o.wo ? [[o.id, 'wo', null], [o.id, 'k', o.k], [o.id, 'door', o.door], [o.id, 'tag', o.tag || null], [o.id, 'w', o.w], [o.id, 'h', o.h]] : []);
 export const removeRoomOpeningOps = (id: string): Op[] => [[id, 'del', true]];
 
 const PART_KIND: Record<FinCat, 'line' | 'area'> = { floor: 'area', wall: 'line', skirting: 'line', ceiling: 'area' };

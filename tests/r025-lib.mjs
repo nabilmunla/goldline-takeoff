@@ -37,6 +37,8 @@ export async function open(name, o = {}) {
   const t = await start(name, { files: { 'A-101 Ground floor.pdf': drawing(), 'A-102 First floor.pdf': drawing('% two\n'), 'A-103 Roof.pdf': drawing('% three\n') }, ...o });
   await t.bringIn(); await t.open('Ground floor');
   const page = t.page;
+  // (v0.25.3 the question before a project shuts older versions out: answered at once, but in the test of it)
+  if (!o.ask) await page.evaluate(() => { setInterval(() => document.querySelector('[data-shutgo]')?.click(), 15); });
   /** the view at "fit" */
   t.fit = async () => { const b = await page.locator('.qto-center.live .sheetcanvas canvas').first().boundingBox(); await page.mouse.move(b.x + 6, b.y + b.height - 90); await page.keyboard.press('Home'); await sleep(150); t.box = b; t.s = Math.min((b.width - 40) / W, (b.height - 40) / H); t.ox = (b.width - W * t.s) / 2; t.oy = (b.height - H * t.s) / 2; };
   t.p = (x, y) => [t.box.x + t.ox + x * M * t.s, t.box.y + t.oy + y * M * t.s];

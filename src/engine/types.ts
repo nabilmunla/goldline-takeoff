@@ -131,6 +131,8 @@ export interface SyncStatus {
   lastSyncAt: number;
   corruptLines: number;
   segments: number;
+  /** v0.25.3 files of others in the project that cannot be read now: their changes are missing here */
+  unread?: number;
   /** what waits to be sent could not be written on this PC either (its disk is full): only in memory */
   notKept?: boolean;
 }

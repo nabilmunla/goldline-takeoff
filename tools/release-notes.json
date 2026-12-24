@@ -1,4 +1,12 @@
 {
+  "0.25.3": [
+    "Some quantities can go up a little: where two doors or openings lie over each other, the part they share now comes off once. It came off twice. The take-off's properties and the room panel say where openings overlap. Update all PCs the same day.",
+    "Project settings and a heading's defaults: when take-offs already there have another height, a line under the box offers to change them. One click, and Ctrl+Z brings them back. Nothing changes until you click.",
+    "A door put on a wall goes in the rooms beside it only when you tick them. A room's door ticked that way follows the wall's: removed or changed there, it is removed or changed in the room.",
+    "A counted item dragged, copied or moved onto one counted there already in the same take-off is refused.",
+    "A wall finish height typed in a room stays when the heading's default changes, also when the two were the same. One that a default filled in under 0.25.2 stays too: the line under the box offers to change it.",
+    "The app asks before the first change that makes PCs on 0.24 or older \"View only\" in a project. The status line says when somebody's file cannot be read. The room panel stays open after Undo."
+  ],
   "0.25.2": [
     "Settings start as in 0.24 again: the next outline goes in the room in use, new beams count as drawn, and nothing is copied or ticked by itself. What you made in 0.25.0 and 0.25.1 keeps its settings.",
     "Wall height of a room: empty means up to the soffit. A height you type is for that room only.",

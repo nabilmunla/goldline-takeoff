@@ -162,7 +162,7 @@ export function sillsToAsk(l: BesideOpening[]): { key: string; w: number | null;
 export function takeOverOps(m: QtoModel, l: BesideOpening[], sills: ReadonlyMap<string, number> = new Map()): Op[] {
   const ops: Op[] = [];
   for (const x of l) {
-    const r = roomOpeningOps(m, x.shape, { k: x.o.k, x: x.at[0], y: x.at[1], door: x.o.door, tag: x.o.tag, w: x.o.w, h: x.o.h, sill: x.sill ?? sills.get(sizeKey(x)) ?? null });
+    const r = roomOpeningOps(m, x.shape, { k: x.o.k, x: x.at[0], y: x.at[1], door: x.o.door, tag: x.o.tag, w: x.o.w, h: x.o.h, sill: x.sill ?? sills.get(sizeKey(x)) ?? null, wo: x.o.id });
     if (!('error' in r)) ops.push(...r.ops);
   }
   return ops;
