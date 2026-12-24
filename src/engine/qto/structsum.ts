@@ -3,7 +3,8 @@
 // Steel ratio, Steel, Formwork; ... group by subheading: all columns under subheading GF calculated together").
 // The Structure and Blockwork summaries: read only - totals of the take-offs as they stand, by element (or heading),
 // each row with the take-offs behind it, and which of them are linked to the BOQ for each quantity.
-import { itemKindLabel, itemQty, tagBase, tagOwn, type SegOwn, colTypeOf, segLensAt, shapeOverridden, type Measure, type QtoModel, type Shape, type TagQty, type TItem } from './model';
+import { itemKindLabel, itemQty, isConcWall, tagBase, tagOwn, type SegOwn, colTypeOf, shapeOverridden, type Measure, type QtoModel, type Shape, type TagQty, type TItem } from './model';
+import { segCountedAt } from './beamends';
 import { ownerOf } from './owners';
 import { shareOut } from './peoplesplit';
 import { isOn, itemPasses, shownQty, type ShowFilter } from './showfilter';
@@ -122,13 +123,65 @@ function openingsShare(m: QtoModel, it: TItem, people: ReadonlySet<string>): num
   return all ? mine / all : !it.owner || people.has(it.owner) ? 1 : 0;
 }
 
-export function structSummary(m: QtoModel, mode: SumMode, group: SumGroup = 'el', flt: SumFilter = {}): { rows: SumRow[]; total: SumRow; cols: SumCol[] } {
+/** the take-offs a summary is of, with what is shown */
+function summaryItems(m: QtoModel, mode: SumMode, flt: SumFilter): TItem[] {
   const q = (flt.q ?? '').trim().toLowerCase();
   const show = flt.show && isOn(flt.show) ? flt.show : null, people = show?.people ?? null;
   /** with People: only a take-off with a share of theirs in a column or in its own measure (review 2 M3: a 0 is not listed) */
   const theirs = (it: TItem) => !people || [...sumCols(mode).map((c) => c.ms), ...(mode === 'struct' ? [elMeas(it)] : [])].some((ms) => !!shownQty(m, it.id, ms, show!).shown);
-  const items = m.items.filter((it) => inSummary(it, mode) && underHeads(m, it.par, flt.heads) && (!q || it.name.toLowerCase().includes(q) || elementOf(it, mode).toLowerCase().includes(q))
+  return m.items.filter((it) => inSummary(it, mode) && underHeads(m, it.par, flt.heads) && (!q || it.name.toLowerCase().includes(q) || elementOf(it, mode).toLowerCase().includes(q))
     && (!show || (itemPasses(m, it.id, show) && theirs(it))));
+}
+
+/** v0.25 (tools part 3, M3) what the Structure total leaves out: a take-off with elements that give no concrete, and why; and
+ *  concrete no steel ratio is given for (a typed 0 is one: none wanted). The figures are the take-offs' own */
+export interface SumGap { ti: string; name: string; text: string }
+export interface SumGaps { out: SumGap[]; noSteel: SumGap[] }
+export function structGaps(m: QtoModel, flt: SumFilter = {}): SumGaps {
+  const show = flt.show && isOn(flt.show) ? flt.show : null, people = show?.people ?? null;
+  const res: SumGaps = { out: [], noSteel: [] };
+  const items = summaryItems(m, 'struct', flt);
+  const fig = (v: number, unit: string) => (unit === 'nr' ? String(Math.round(v * 100) / 100) : v.toFixed(2)) + ' ' + unit;
+  const twice = new Set(items.map((it) => it.name).filter((n, i, l) => l.indexOf(n) !== i));
+  for (const it of items) {
+    const all = m.shapesByItem.get(it.id) ?? [];
+    const shapes = people ? all.filter((s) => { const u = ownerOf(m, s); return !u || people.has(u); }) : all;
+    if (!shapes.length) continue;
+    /** the take-off's quantities with these of its shapes only (its waste as in the table, but for a number of elements) */
+    const qtyOf = (l: Shape[], x: TItem = it, noWaste = false) => itemQty({ ...m, shapesByItem: new Map(m.shapesByItem).set(it.id, l) }, x, 0, noWaste);
+    const q = qtyOf(shapes);
+    const name = twice.has(it.name) && it.par ? `${m.headingById.get(it.par)?.name ?? ''} › ${it.name}` : it.name;
+    const why: string[] = [];
+    const counted = it.sk === 'col' || it.sk === 'sw' || it.sk === 'ftg', line = it.kind === 'beam' || isConcWall(it.sk);
+    if (q.unscaled) why.push(`${q.unscaled} drawn on a sheet with no scale`);
+    if (q.untyped > EPS) why.push(it.sk === 'stair' ? 'a flight or landing with sizes missing' : `${fig(q.untyped, counted ? 'nr' : 'm')}, no type or size`);
+    // (those with a size and no height)
+    if (it.sk === 'col' || it.sk === 'sw' || isConcWall(it.sk)) {
+      const low = shapes.filter((s) => !(s.xh ?? it.h));
+      const l = low.length ? qtyOf(low, it, true) : null, n = l ? (counted ? l.cnt : l.len) - l.untyped : 0;
+      if (n > EPS) why.push(`${fig(n, counted ? 'nr' : 'm')}, no height`);
+    }
+    if (!counted && !line && it.sk !== 'stair' && !it.d && q.area > EPS) why.push(`${fig(q.area, 'm²')}, no thickness`);
+    if (why.length) res.out.push({ ti: it.id, name, text: why.join('; ') });
+    // (what a ratio of 1 for what has none would add to the steel, kg, is that concrete, m³)
+    if (it.sr === null || it.sr === undefined) {
+      const w = qtyOf(shapes, { ...it, sr: 1 });
+      const v = w.kg - q.kg;
+      if (v > EPS) {
+        const types = v < q.vol - EPS ? [...w.byTag].filter(([t, e]) => e.kg - (q.byTag.get(t)?.kg ?? 0) > EPS).map(([t]) => typeName(m, t)) : [];
+        res.noSteel.push({ ti: it.id, name, text: `${types.length ? types.join(', ') + ' ' : ''}${fig(v, 'm³')}` });
+      }
+    }
+  }
+  return res;
+}
+const EPS = 1e-6;
+/** the two lines under the table: what stands before the names */
+export const GAP_HEAD: Record<keyof SumGaps, string> = { out: 'Not in the total:', noSteel: 'Concrete without a steel ratio:' };
+
+export function structSummary(m: QtoModel, mode: SumMode, group: SumGroup = 'el', flt: SumFilter = {}): { rows: SumRow[]; total: SumRow; cols: SumCol[] } {
+  const show = flt.show && isOn(flt.show) ? flt.show : null, people = show?.people ?? null;
+  const items = summaryItems(m, mode, flt);
   /** a take-off's figure as shown: the whole, or with People their share (showfilter.ts, the list's own) */
   const figure = (it: TItem, ms: Measure, all: number) => (people ? shownQty(m, it.id, ms, show!).shown : all);
   // (the mesh column only when a slab in view has mesh)
@@ -212,14 +265,15 @@ export function structSummary(m: QtoModel, mode: SumMode, group: SumGroup = 'el'
   return { rows, total, cols };
 }
 
-/** the summary as Excel rows (what is on screen: groups, then their rows) */
-export function structSummaryRows(s: { rows: SumRow[]; total: SumRow; cols: SumCol[] }, mode: SumMode): (string | number | null)[][] {
+/** the summary as Excel rows (what is on screen: groups, then their rows; under the total what it leaves out) */
+export function structSummaryRows(s: { rows: SumRow[]; total: SumRow; cols: SumCol[] }, mode: SumMode, gaps?: SumGaps): (string | number | null)[][] {
   const r3 = (v: number | undefined) => (v === undefined ? null : Math.round(v * 1000) / 1000);
   const head = [mode === 'struct' ? 'Element / take-off' : 'Walls / take-off', mode === 'struct' ? 'Measured' : 'Doors + openings', mode === 'struct' ? 'Unit' : '', ...s.cols.map((c) => `${c.label} (${c.unit})`), ...(mode === 'struct' ? ['Steel ratio (kg/m³)'] : [])];
   const line = (r: SumRow, pad: string): (string | number | null)[] => [pad + r.label, r.meas && r.meas.unit ? r3(r.meas.qty) : null, mode === 'struct' ? r.meas?.unit ?? '' : '', ...s.cols.map((c) => r3(r.qty[c.ms])), ...(mode === 'struct' ? [r.ratio === null ? null : Math.round(r.ratio * 10) / 10] : [])];
   const out: (string | number | null)[][] = [head];
   for (const g of s.rows) { out.push(line(g, '')); for (const c of g.children) out.push(line(c, '    ')); }
   out.push(line(s.total, ''));
+  for (const k of ['out', 'noSteel'] as const) if (gaps?.[k].length) out.push([], [GAP_HEAD[k]], ...gaps[k].map((g) => [`    ${g.name} (${g.text})`]));
   return out;
 }
 
@@ -264,7 +318,7 @@ export function typeInstances(m: QtoModel, cat: InstCat, typeId: string): TypeGr
     for (const s of m.shapesByItem.get(it.id) ?? []) {
       if (LINE_CATS.has(cat)) {
         if (s.k !== 'line') continue;
-        const sl = segLensAt(m, s);
+        const sl = segCountedAt(m, it, s);
         let len = 0;
         const mine: number[] = [];
         sl.lens.forEach((L, i) => { const tag = tagBase(s.sg[i] ?? null); const t = tag && tag.startsWith(pre) ? tag : it.bt; if (t === typeId) { mine.push(i); owns.push(tagOwn(s.sg[i] ?? null)); if (L !== null) len += L * s.m; } });

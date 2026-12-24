@@ -5,7 +5,7 @@ import { crc32hex } from '../crc32';
 import { ID_SALT } from '../legacy';
 import type { Op } from '../types';
 import { toFlat, hasArcs, splitArc, dist, type Pt } from './geometry';
-import { ITEM_COLORS, nearestSeg, doorTagKey, SK_KIND, tagOwn, withTagOwn, type SegOwn, type StructKind, type Kind, type QtoModel, type Shape, type ShapeKind, type Measure, type Opening } from './model';
+import { ITEM_COLORS, nearestSeg, doorTagKey, SK_KIND, tagOwn, withTagOwn, type SegOwn, type StructKind, type Kind, type QtoModel, type Shape, type ShapeKind, type Measure, type Opening, type TItem } from './model';
 import type { Template } from './templates';
 import { endOf, headingForGroup } from './headings';
 import { deleteRoomOps, duplicateRoomOps } from './roomops';
@@ -64,11 +64,12 @@ export function newItemOps(m: QtoModel, owner: string, kind: Kind, t?: Template,
     if (t.h !== undefined) ops.push([id, 'h', t.h]);
     if (t.d !== undefined) ops.push([id, 'd', t.d]);
     if (t.ah !== undefined) ops.push([id, 'ah', t.ah]);
-    if (t.dmin !== undefined) ops.push([id, 'dmin', t.dmin]);
     if (t.ow !== undefined) ops.push([id, 'ow', t.ow]);
     if (t.oh !== undefined) ops.push([id, 'oh', t.oh]);
     if (t.x !== undefined) ops.push([id, 'x', t.x]);
   }
+  // (v0.25 new beams stop at the column faces; those from before count as they did)
+  if (kind === 'beam') ops.push([id, 'bcf', true]);
   return { id, ops };
 }
 
@@ -156,6 +157,8 @@ export function moveShapesOps(shapes: Shape[], dx: number, dy: number, openings?
   const ops: Op[] = [];
   for (const s of shapes) {
     ops.push(...geomOps(s, { pts: shift(s.pts, dx, dy), holes: s.holes.map((h) => shift(h, dx, dy)) }));
+    // (v0.25 a column placed from its mark and dragged on its own: put in its place by hand)
+    if (s.mk && shapes.length === 1) ops.push([s.id, 'mk', false]);
     for (const o of openings?.get(s.id) ?? []) ops.push([o.id, 'x', r2(o.x + dx)], [o.id, 'y', r2(o.y + dy)]);
   }
   return ops;
@@ -173,6 +176,8 @@ export function copyShapesOps(shapes: Shape[], to: { dwg: string; pg: number; rv
     if (s.holes.length) r.ops.push([r.id, 'holes', J(s.holes.map((h) => toFlat(shift(h, dx, dy))))]);
     // (v0.17 a column keeps its own type)
     if (s.mt) r.ops.push([r.id, 'mt', s.mt]);
+    // (v0.25 and whether it stands at its mark's text)
+    if (s.mk !== undefined) r.ops.push([r.id, 'mk', s.mk]);
     // (v0.18 its own figures, a stair's landing)
     for (const f of ['xw', 'xd', 'xt', 'xh', 'xr', 'xn'] as const) if (s[f] !== undefined) r.ops.push([r.id, f, s[f]!]);
     if (s.sp) r.ops.push([r.id, 'sp', s.sp]);
@@ -339,7 +344,7 @@ export function vertexOps(s: Shape, ring: number, idx: number, p: Pt): Op[] {
   // the first / last corner of a closed line: both ends move (one alone opened the outline - a room's
   // wall a gap short at the corner that was dragged)
   const ends = ring === 0 && closedLine(s) && (idx === 0 || idx === s.pts.length - 1);
-  if (ring === 0) return geomOps(s, { pts: s.pts.map((q, i) => (i === idx || (ends && (i === 0 || i === s.pts.length - 1)) ? p : q)) });
+  if (ring === 0) return [...geomOps(s, { pts: s.pts.map((q, i) => (i === idx || (ends && (i === 0 || i === s.pts.length - 1)) ? p : q)) }), ...(s.mk ? [[s.id, 'mk', false] as Op] : [])];
   return geomOps(s, { holes: s.holes.map((h, hi) => (hi === ring - 1 ? h.map((q, i) => (i === idx ? p : q)) : h)) });
 }
 
@@ -666,6 +671,8 @@ export function deleteDoorOps(m: Pick<QtoModel, 'doorById' | 'openings'>, id: st
   return ops;
 }
 
+/** a new take-off made out of another one: its beams stop at the column faces only if that one's do */
+export const likeItsSource = (ops: Op[], from: Pick<TItem, 'bcf'>): Op[] => (from.bcf ? ops : ops.filter((o) => o[1] !== 'bcf'));
 /**
  * A copy of a take-off: its settings, optionally its links to the BOQ (same lines, measures,
  * factors) and its shapes (with their tags; walls with their doors and openings).
@@ -676,6 +683,7 @@ export function duplicateItemOps(m: QtoModel, ti: string, owner: string, opts: {
   // v0.16: a room with its settings, outline (edges, doors, openings) and its own finishes
   if (it.kind === 'room') return duplicateRoomOps(m, ti, owner, opts);
   const r = newItemOps(m, owner, it.kind, undefined, it.par);
+  r.ops = likeItsSource(r.ops, it);
   // right after the original in its heading
   const sib = (m.tree.get(it.par) ?? []);
   const i = sib.findIndex((n) => n.id === it.id);
@@ -699,6 +707,7 @@ export function duplicateItemOps(m: QtoModel, ti: string, owner: string, opts: {
   if (it.dc) ops.push([id, 'dc', true]);
   if (it.mesh) ops.push([id, 'mesh', true]);
   if (it.fdx) ops.push([id, 'fdx', true]);
+  if (it.dfw) ops.push([id, 'dfw', true]);
   for (const f of ['cst', 'tr', 'ri', 'wvh', 'blt', 'blx'] as const) { const v = it[f]; if (v !== null && v !== undefined) ops.push([id, f, v]); }
   for (const f of ['wb', 'wsd', 'bln', 'pe'] as const) if (it[f]) ops.push([id, f, true]);
   if (it.wfc === 2) ops.push([id, 'wfc', 2]);

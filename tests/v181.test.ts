@@ -193,7 +193,7 @@ test('the shadow gap all round: only where a ceiling meets the walls (not a ceil
 });
 
 test('format 9 marks what 0.18.0 would get wrong, and nothing else', () => {
-  assert.equal(DATA_FORMAT, 15); assert.equal(FORMAT_V181, 9); // 0.19 build-up variables / groups = 10; 0.20 composites / packages = 11; 0.21 % of tender lines = 12; 0.22 selling rules = 13
+  assert.equal(DATA_FORMAT, 16); assert.equal(FORMAT_V181, 9); // 0.19 build-up variables / groups = 10; 0.20 composites / packages = 11; 0.21 % of tender lines = 12; 0.22 selling rules = 13
   const yes: [string, string, unknown][] = [['ti:1', 'sk', 'sog'], ['ti:1', 'sk', 'rw'], ['ti:1', 'wb', true], ['ti:1', 'wsd', true], ['ti:1', 'bln', true], ['ti:1', 'pe', true], ['ti:1', 'fdx', true],
     ['rt:1', 'name', 'RW1'], ['sy:1', 'name', 'ST1'], ['lk:1', 'q', 'wpv'], ['lk:1', 'q', 'blv'], ['sh:1', 'sg', J(['bt:1#w=0.4'])], ['sh:1', 'mt', 'sy:1'], ['fl:1', 'g', J([['item', 'wardrobe']])]];
   for (const o of yes) assert.ok(needsFormat181([o]), o.join(' '));

@@ -35,6 +35,8 @@ export function ProjectBackupsDialog(p: { session: ProjectSession; project: Open
   const id = project.id || session.meta.id;
   // administrators, and the person whose take-off it is (their own work)
   const mayRollBack = auth.isAdmin || getAcl(auth.accounts.store, { ...session.meta, id }).owner === auth.account.username;
+  // (v0.25.0 who made a backup is for administrators, and for the person who made it)
+  const noteOf = (n: string | undefined) => (n && (auth.isAdmin || !n.startsWith('Backed up by ') || n === `Backed up by ${auth.account.name}`) ? n : 'made by hand');
   const opts = () => ({ fs: backupFs() as any, root: auth.roots.qto, base: backupBase(auth.roots, 'qto'), kind: 'qto' as const, projectDir: project.dir, folder, projectId: id, projectName: project.name, store: session.store, by: auth.account.username, host: info.host, app: info.version, admins: auth.wasAdmin, like: session.meta });
 
   useEffect(() => {
@@ -96,7 +98,7 @@ export function ProjectBackupsDialog(p: { session: ProjectSession; project: Open
             {days.map((d) => (
               <div key={d.file} className="pbk-row" data-backup-row={d.manual ? 'manual' : 'day'}>
                 <span className="d">{label(d)}</span>
-                <span className="n faint">{d.manual ? notes.get(d.file) ?? 'made by hand' : 'daily'}</span>
+                <span className="n faint">{d.manual ? noteOf(notes.get(d.file)) : 'daily'}</span>
                 {mayRollBack && !p.readOnly && <button className="btn sm" data-rollback disabled={!!busy} onClick={() => setAsk(d)}>Roll back to this…</button>}
               </div>
             ))}

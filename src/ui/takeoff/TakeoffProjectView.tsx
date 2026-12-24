@@ -8,6 +8,7 @@ import { ProjectSession } from '../../engine/session';
 import { isBinned, openAccess, ownNameOps, shownName } from '../../engine/projbin';
 import { DeletedBar } from '../ProjectBin';
 import type { PresenceInfo, SyncStatus } from '../../engine/types';
+import { whoIsSeen } from '../../engine/access';
 import type { QtoModel } from '../../engine/qto/model';
 import { initials, ago } from '../format';
 import { IBack, IUsers } from '../icons';
@@ -76,6 +77,7 @@ export function TakeoffProjectView(props: {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [others, setOthers] = useState<PresenceInfo[]>([]);
+  const seen = useMemo(() => whoIsSeen(others, auth), [others, auth]);
   const [selfLock, setSelfLock] = useViewOnly(project.id);
   const [canWrite, setCanWrite] = useState(false);
   const [mayNot, setRo] = useState(project.readOnly || selfLock);
@@ -90,7 +92,7 @@ export function TakeoffProjectView(props: {
     let alive = true;
     s.onStatus(calmStatus(setStatus));
     s.onPresence(calmPresence(setOthers));
-    s.onConflict((n) => toast(<span><b>{n.byUser}</b> changed the same thing a moment ago — your change was replaced (it is still in the history).</span>, { color: '#d6af67' }));
+    s.onConflict((n) => toast(<span><b>{auth.isAdmin ? n.byUser : 'Somebody else'}</b> changed the same thing a moment ago — your change was replaced (it is still in the history).</span>, { color: '#d6af67' }));
     let keeper: BackupKeeper | null = null;
     s.open().then(() => {
       if (!alive) return;
@@ -137,6 +139,7 @@ export function TakeoffProjectView(props: {
   /** how many take-offs share this BOQ (Export ▾ offers the combined copy from two) */
   const sharing = hub.hub ? takeoffsOn(hub.hub.store, auth.accounts.store).live.length : 1;
   const [showBackups, setShowBackups] = useState(false);
+  const [settings, setSettings] = useState(0);
 
   // what a problem report says about this screen
   useEffect(() => {
@@ -167,11 +170,12 @@ export function TakeoffProjectView(props: {
             {ro && !(canWrite && selfLock) && <span className="ro-badge" title={binned ? 'This project was deleted: you can look and copy, not change' : session?.newerApp ? `Goldline Takeoff ${session.newerApp} has worked in this take-off; this copy is ${info.version}. Update the app to work in it.` : 'You can look but not change this take-off'}>View only</span>}
             {canWrite && session && <ViewOnlySwitch on={selfLock} onChange={toggleSelfLock} />}
             {session && <button className="btn sm ghost no-drag" data-backups title="Back up now, or roll back to a backup" onClick={() => setShowBackups(true)}>Backups</button>}
+            {session && <button className="btn sm ghost no-drag" data-projsettings title="Room height, wall height… that new take-offs start with, for the project or one heading" onClick={() => setSettings((n) => n + 1)}>Settings</button>}
           </div>
           <div className="spacer" />
-          <div className="avatars no-drag" title={others.map((o) => o.u).join('\n')}>
-            {others.slice(0, 6).map((o) => <span key={o.w} className="avatar" style={{ background: o.color }}>{initials(o.u)}</span>)}
-            {others.length > 6 && <span className="avatar more">+{others.length - 6}</span>}
+          <div className="avatars no-drag" title={seen.named.map((o) => o.u).join('\n')}>
+            {seen.named.slice(0, 6).map((o) => <span key={o.w} className="avatar" style={{ background: o.color }}>{initials(o.u)}</span>)}
+            {seen.named.length > 6 && <span className="avatar more">+{seen.named.length - 6}</span>}
           </div>
           {props.themeButton}
           {props.userMenu}
@@ -185,7 +189,7 @@ export function TakeoffProjectView(props: {
         <div className="sheet"><div className="paper-scroll"><div className="empty"><span className="dot busy" /> Opening…</div></div></div>
       ) : (
         <div className="sheet qto-sheet">
-          <TakeoffView session={session} info={info} auth={auth} projectDir={project.dir} readOnly={ro} toast={toast} others={others} onModel={setModel} sharing={sharing}
+          <TakeoffView session={session} info={info} auth={auth} projectDir={project.dir} readOnly={ro} toast={toast} others={seen.named} unnamed={seen.unnamed} onModel={setModel} sharing={sharing} settings={settings}
             linkBox={<HubBox st={hub} session={session} project={project} auth={auth} info={info} readOnly={ro} toast={toast} />} />
           {showBackups && (
             <ProjectBackupsDialog session={session} project={project} auth={auth} info={info} readOnly={ro} toast={(t) => toast(t)} onClose={() => setShowBackups(false)} />
@@ -197,7 +201,7 @@ export function TakeoffProjectView(props: {
         {ro && <span className="s ro">View only</span>}
         <span className="grow" />
         {model && <span className="s">{model.drawings.length} drawings · {model.items.length} take-offs · {model.shapes.length} shapes</span>}
-        <span className="s"><IUsers /> {others.length ? `${others.length + 1} people here` : 'Only you here'}</span>
+        {auth.isAdmin && <span className="s"><IUsers /> {others.length ? `${others.length + 1} people here` : 'Only you here'}</span>}
         {status?.lastSyncAt ? <span className="s" style={{ color: 'var(--text-3)' }}>checked {ago(status.lastSyncAt)}</span> : null}
       </div>
       {toastView}

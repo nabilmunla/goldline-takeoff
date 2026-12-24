@@ -43,9 +43,6 @@
 .scalepop .typed .one { font-weight: 700; font-size: 15px; white-space: nowrap; }
 .scalepop .typed .input { flex: 1; min-width: 0; width: 60px; font-size: 15px; font-weight: 650; }
 .scalepop .typed:has([data-scaletext-y]) .one { font-size: 12px; }
-.scalepop .presets { display: flex; gap: 5px; margin: 8px 0; }
-.scalepop .presets .chip { flex: 1; justify-content: center; padding: 0 4px; }
-.scalepop .fromsheet { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 8px; }
 .scalepop .scope { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
 .scalepop .scope legend { padding: 0; margin-bottom: 4px; font-size: 11px; font-weight: 650; color: var(--text-3); }
 .scalepop .scope .check.off { opacity: 0.55; }
@@ -55,9 +52,6 @@
 .scalepop .mi .lb { flex: 1; }
 .scalepop .mi .faint { font-size: 11.5px; }
 .scalepop .mi.danger .lb { color: var(--danger); }
-.scalepop .big { font-size: 16px; margin: 8px 0 4px; }
-.scalepop .d { margin: 0 0 10px; font-size: 12px; color: var(--text-2); }
-.scalepop .actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* ---------- 2V3: the bar's menus, all in the common popover */
 .menu24 .mi, .revmenu .mi { display: flex; align-items: flex-start; gap: 8px; width: 100%; background: none; border: 0; padding: 6px 8px; border-radius: 6px; cursor: pointer; color: var(--text); text-align: left; }

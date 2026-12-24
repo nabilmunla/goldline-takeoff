@@ -1,4 +1,20 @@
 {
+  "0.25.0": [
+    "Your projects keep their figures. Update all PCs the same day: once a project uses something new, 0.24 opens it View only.",
+    "Check in current projects: picking a type for the next beam or concrete wall also changed earlier ones without a type of their own; beams and columns with an empty Slab box count the slab's thickness too.",
+    "A column cut out of a room: its faces now count in the skirting, wall finish and plaster. In rooms that had cut-outs already, tick it in the room's panel.",
+    "Heights that new rooms, walls and columns start with: for the project (Settings, at the top) or for one floor (right-click its heading). What is made keeps its own.",
+    "Select several rooms in the list to change their heights and codes together.",
+    "Clicked twice on one spot, a door, opening or counted column is refused. Overlapping openings are named on their wall or room.",
+    "Each outline drawn with the Room tool is a new room. \"Continue drawing\" in its panel adds to the same one. A rectangle takes both sides: 8x5.",
+    "What you mark is taken off, whatever its size. A window on a length asks for its sill, so it no longer shortens the skirting.",
+    "A room says which doors and windows of the walls beside it are missing, and takes them over with one click. They are counted once, on the wall.",
+    "Sizes: 200, 200mm and 0.2 are the same. A whole number of 100 or more without a unit is in mm; type 120m for 120 metres, 75mm for 75 mm.",
+    "New beam take-offs stop at the faces of columns clicked in 0.25 (one tick switches it off); older columns count once you confirm them in the beam's panel. The Structure table names what is not in its total.",
+    "Fewer buttons: scale, wall type, schedules and what a room can add are lists. \"What\" above the drawing is now \"Show\".",
+    "Removed: Deductions of a stair (it never reduced the concrete) and Lintel over it on concrete walls (it did nothing).",
+    "Only administrators see who is working in a project. Check for updates is in the menu under your name."
+  ],
   "0.24.1": [
     "Fixes found by a last full check after 0.24.0.",
     "From 0.23: everything new in 0.24 is in this version, listed on the release page. Update all PCs the same day. Until then 0.23 shows a project View only once it uses something new, and a BOQ is changed on 0.24 only.",

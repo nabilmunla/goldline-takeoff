@@ -1,0 +1,19 @@
+/* v0.25 rooms: "+ Add to this room", the doors of the walls beside it, the faces of cut-outs; Finalize: what a total leaves out */
+.sum-table th.sum-first { min-width: 230px; }
+.sum-gap { margin: 10px 22px 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+.sum-gap b { color: var(--warn); font-weight: 650; }
+.sum-gap .linkbtn { font-weight: 600; }
+.sum-gap:last-child { margin-bottom: 14px; }
+.finsum .fin-xls { display: contents; }
+.pop24.addroom25 { display: flex; flex-direction: column; gap: 1px; }
+.addroom25 .input { flex: none; width: 100%; margin-bottom: 4px; }
+.addroom25 button { text-align: left; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.addroom25 button:hover:not(:disabled) { background: var(--surface-3); }
+.addroom25 button.on:not(:disabled) { background: var(--accent-soft); color: var(--accent-strong); }
+.addroom25 button:disabled { color: var(--text-3); cursor: default; }
+.addroom25 .none { padding: 6px 10px; }
+.rm-detail .rm-beside .ask { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
+.rm-detail .rm-beside .ask .input.xs { width: 64px; height: 24px; margin-left: 4px; }
+.rm-detail .rm-draw { display: flex; flex-wrap: wrap; gap: 6px; }
+.rm-detail .rm-faces { font-size: 12px; align-items: flex-start; }
+.finsum > .imp-foot { margin-top: auto; }

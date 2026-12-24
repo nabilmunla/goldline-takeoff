@@ -26,6 +26,7 @@ import { TIcon } from './ticons';
 import { useDismiss } from './ListBits';
 import { ElementSummary, MiscSummary, HeadsFilter, LinkBtn } from './StructSummary';
 import { DoorLinkDialog, DoorsSummary } from './Doors24';
+import { FinExcel, FinFoot } from './FinExcel';
 import type { DoorMeasure } from '../../engine/qto/doorsum';
 import type { Measure } from '../../engine/qto/model';
 import { Modal } from './Dialogs';
@@ -134,6 +135,8 @@ export function FinishesSummary({ model, filter, filterCtl, projectId, projectNa
   const esc = useEscClose(onClose, !!linking || !!linkType || !!linkDoors);
   const drag = useRef<number | null>(null);
   const cur = sameBreakdown(model.fin.breakdowns, byOk, flt);
+  /** where the tabs' Excel button goes */
+  const [foot, setFoot] = useState<HTMLElement | null>(null);
   const exportXlsx = async () => {
     const proj = projectName || 'Take-off';
     const name = excelName(proj + ' - finishes summary' + (cur ? ' - ' + cur.name : ''), shownWords(filterCtl.words, flt.q));
@@ -196,7 +199,7 @@ export function FinishesSummary({ model, filter, filterCtl, projectId, projectNa
   };
 
   return (
-    <>
+    <FinFoot.Provider value={foot}>
       <div className="scrim" onKeyDown={esc.onKeyDown} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         <div ref={esc.box} tabIndex={-1} className="modal finsum" data-finsum>
           <div className="imp-head fin-head">
@@ -226,7 +229,7 @@ export function FinishesSummary({ model, filter, filterCtl, projectId, projectNa
             </div>
           </div>
           <FilterSign ctl={filterCtl} model={model} where="finalize" />
-          {tab === 'misc' && <MiscSummary model={model} filter={filter} atoms={shown.atoms} uncoded={shown.uncoded} readOnly={ro} onLink={linkMisc} />}
+          {tab === 'misc' && <MiscSummary model={model} filter={filter} words={filterCtl.words} projectName={projectName} atoms={shown.atoms} uncoded={shown.uncoded} readOnly={ro} onLink={linkMisc} toast={toast} />}
           {tab === 'doors' && <DoorsSummary model={model} filter={filter} words={filterCtl.words} projectName={projectName} readOnly={ro} noLink={noLink} onLink={(ids, ms) => setLinkDoors({ ids, ms })} toast={toast} />}
           {(tab === 'block' || tab === 'struct') && <ElementSummary key={tab} model={model} mode={tab} filter={filter} words={filterCtl.words} projectId={projectId} projectName={projectName} readOnly={ro} noLink={noLink} onLink={(ids, ms) => onLinkItems?.(ids, ms)} onGoTo={goto} toast={toast} />}
           {tab === 'fin' && <>
@@ -423,7 +426,8 @@ export function FinishesSummary({ model, filter, filterCtl, projectId, projectNa
             <span className="grow" />
             <span className="faint">{tab === 'fin' ? 'Grouping is only a view: links already made never change.' : 'A view of the take-offs as they stand: change them in the take-off list.'}</span>
             {/* v0.16.2 (feedback 2): this view - its levels and filters, or the saved breakdown chosen - to Excel */}
-            {tab === 'fin' && <button className="btn" data-finexport title="This view to Excel: the levels and filters as shown (or the saved breakdown chosen), every level open, with the parts under it" onClick={exportXlsx}>Export to Excel</button>}
+            {tab === 'fin' && <FinExcel onClick={exportXlsx} />}
+            <span ref={setFoot} className="fin-xls" />
             <button className="btn" onClick={onClose}>Close</button>
             {linksOpen && tab === 'fin' && (
               <div className="fs-links" data-linklist>
@@ -459,7 +463,7 @@ export function FinishesSummary({ model, filter, filterCtl, projectId, projectNa
           toast={toast}
         />
       )}
-    </>
+    </FinFoot.Provider>
   );
 }
 

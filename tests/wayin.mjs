@@ -55,8 +55,14 @@ const has = async (page, sel) => (await page.locator(sel).count()) > 0;
 
 /** a typical take-off (Floor tiling, Skirting, Door D1 …): 0.24.0 under "More ▾", before under "Typical" */
 export async function typical(page, name) {
-  if (await has(page, '.qto-new [data-newmore]')) { await page.click('.qto-new [data-newmore]'); await page.click(`.more24 .mi:has-text("${name}")`); }
+  if (await has(page, '.qto-new [data-newmore]')) { await page.click('.qto-new [data-newmore]'); await page.click(`.more24 [data-newtypical]:has-text("${name}")`); }
   else { await page.click('.qto-new button:has-text("Typical")'); await page.click(`.tplmenu .mi:has-text("${name}")`); }
+}
+
+/** a new area, line, count, wall or room take-off: 0.25.0 in the "+ New take-off" list, before a button each */
+export async function newTake(page, kind) {
+  if (!(await has(page, `.qto-new [data-new="${kind}"]`))) await page.click('.qto-new [data-newmore]');
+  await page.click(`[data-new="${kind}"]`);
 }
 
 /** a structural take-off by kind (beam, col, slab …): 0.24.0 under "More ▾", before under "Structure" */
@@ -67,7 +73,7 @@ export async function newStruct(page, kind) {
 
 /** a new heading in the take-off list: 0.24.0 under "More ▾", before a button */
 export async function newHeading(page) {
-  if (await has(page, '.qto-new [data-newmore]')) { await page.click('.qto-new [data-newmore]'); await page.click('.more24 .mi:has-text("Heading")'); }
+  if (await has(page, '.qto-new [data-newmore]')) { await page.click('.qto-new [data-newmore]'); await page.click('.more24 [data-newheading]'); }
   else await page.click('.qto-new button:has-text("Heading")');
 }
 

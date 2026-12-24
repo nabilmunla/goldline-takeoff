@@ -4,6 +4,7 @@
 import type { Op } from '../../engine/types';
 import type { Box } from '../../engine/qto/geometry';
 import { segLensAt, type QtoModel, type TItem } from '../../engine/qto/model';
+import { isDefault } from '../../engine/qto/defaults';
 import { alignBetween, partsElsewhere, placeOps } from '../../engine/qto/crosssheet';
 import { roomTree, CAT_NAME, FIN_CATS, ROOM_SETTING_FIELDS, type FinCat, type FinishNode, type FinishType, type Room } from '../../engine/qto/rooms';
 import { natCmp, numbered, partName, type Breakdown, type FinAtom, type FinFilter, type FinRow, type FinSummary, type GroupKey } from '../../engine/qto/finishes';
@@ -165,14 +166,16 @@ export function roomSelection(m: QtoModel, picked: Set<string>, selItems: TItem[
 /** a room with nothing set yet (codes, heights, modes): naming it may fill in the last room of that name's. Every setting
  *  (0.24, B4-1: a room height, plaster, a ceiling height typed before the name were written over by the other room's);
  *  not `cs`: that is how the room was made */
-export function roomIsBlank(r: Room): boolean {
-  return ROOM_SETTING_FIELDS.every((k) => k === 'cs' || (k === 'cm' ? r.cm === 'auto' : r[k] === null || r[k] === '' || r[k] === false));
+export function roomIsBlank(r: Room, m?: Pick<QtoModel, 'defs' | 'headingById'>): boolean {
+  // (v0.25 nor the heights it was made with: defaults.ts)
+  return ROOM_SETTING_FIELDS.every((k) => k === 'cs' || (m && isDefault(m, r.par, k, r[k])) || (k === 'cm' ? r.cm === 'auto' : r[k] === null || r[k] === '' || r[k] === false));
 }
 
 const FLAG_TEXT: Record<string, string> = {
   over: 'Deductions are larger than a finish — it shows 0.',
   timesDiffer: 'A linked take-off has its own Times, not the room’s — it counts at face value.',
   doorOnOpen: 'A door or opening is on an open edge — not deducted.',
+  noOpenHeight: 'A door or opening has no height: it comes off the skirting only.',
   noSize: 'A door or opening has no size — not deducted.',
   noOutline: 'No outline drawn yet.',
   notArea: 'A shape of the room is not an area — left out.',

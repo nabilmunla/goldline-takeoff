@@ -59,12 +59,48 @@ export function parseTypedLength(s: string): number | null {
 export function typedLabel(s: string): string {
   const L = parseTypedLength(s);
   if (L === null) return s;
-  const f = qtoFmt();
-  let d = f.dm;
-  while (d < 6 && Number(L.toFixed(d)) !== Number(L.toPrecision(12))) d++;
-  let dm = f.dmm;
+  let dm = qtoFmt().dmm;
   while (dm < 3 && Number((L * 1000).toFixed(dm)) !== Number((L * 1000).toPrecision(12))) dm++;
-  return `${fixed(L, d)} m (${fixed(L * 1000, dm)} mm)`;
+  return `${metres(L)} m (${fixed(L * 1000, dm)} mm)`;
+}
+const metres = (L: number): string => {
+  let d = qtoFmt().dm;
+  while (d < 6 && Number(L.toFixed(d)) !== Number(L.toPrecision(12))) d++;
+  return fixed(L, d);
+};
+
+/**
+ * v0.25.0 both sides of a rectangle, typed: "8x5" = 8 m across by 5 m up-down (also "8 x 5", "8×5", "8*5", "8,2x5"). Each side
+ * is read as a typed length; mm or cm said once holds for both ("80x50cm").
+ */
+export function parseTypedSize(s: string): { w: number; h: number } | null {
+  const t = s.trim().split(/\s*[x×*]\s*/i);
+  if (t.length !== 2) return null;
+  const unit = t.map((x) => x.match(/(mm|cm)$/i)?.[0] ?? '');
+  const [w, h] = t.map((x, i) => parseTypedLength(/[a-z]$/i.test(x) ? x : x + unit[1 - i]));
+  return w && h ? { w, h } : null;
+}
+/** the keys that go into a typed length; into the typed sides of a rectangle */
+export const LENGTH_KEY = /^[0-9.,mc]$/i;
+export const SIZE_KEY = /^[0-9.,mcx×* ]$/i;
+/** what the typed sides will be taken as: "8x5" -> "8.000 × 5.000 m"; the second not there yet: "8.000 × …" */
+export function sizeLabel(s: string): string {
+  const z = parseTypedSize(s);
+  if (z) return `${metres(z.w)} × ${metres(z.h)} m`;
+  const w = parseTypedLength(s.replace(/\s*[x×*]\s*$/i, ''));
+  return w ? `${metres(w)} × …` : s;
+}
+/**
+ * The opposite corner of a rectangle with these sides (metres along the sheet's x and y) from a, towards `to`. scaleTo: the
+ * scale a rectangle from a to that point is measured at (its middle can lie in a viewport that a is not in).
+ */
+export function typedCorner(a: Pt, to: Pt, w: number, h: number, scaleTo: (b: Pt) => { x: number; y: number } | null): Pt | null {
+  const at = (sc: { x: number; y: number }): Pt => [a[0] + ((to[0] < a[0] ? -1 : 1) * w) / sc.x, a[1] + ((to[1] < a[1] ? -1 : 1) * h) / sc.y];
+  const s0 = scaleTo(a);
+  if (!s0) return null;
+  const s1 = scaleTo(at(s0));
+  const s2 = s1 && scaleTo(at(s1));
+  return s1 && s2 && s1.x === s2.x && s1.y === s2.y ? at(s1) : at(s0);
 }
 
 /** the ants' dash moves along at a steady speed (screen px per second), whatever the frame rate */

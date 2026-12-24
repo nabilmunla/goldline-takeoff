@@ -1,0 +1,31 @@
+/* v0.25.0 the panels and dialogs of the standard tools (docs/r025/TOOLS-1-STANDARD.md) */
+
+/* one field for a scale, and its list (ScaleField.tsx) */
+.scalefield { position: relative; display: flex; flex: 1; min-width: 0; }
+.scalefield .input { flex: 1; min-width: 0; padding-right: 28px; }
+.scalefield .car { position: absolute; right: 1px; top: 1px; bottom: 1px; width: 26px; border: 0; background: none; color: var(--text-2); font-size: 10px; cursor: pointer; }
+.scalefield .car:hover { color: var(--text); }
+.scalepop .typed { margin-bottom: 10px; }
+.scale1 { display: flex; align-items: center; gap: 6px; max-width: 240px; }
+.pop24.scalelist > div { max-height: 262px; overflow: auto; }
+.scalelist button { display: flex; width: 100%; align-items: baseline; gap: 8px; border: 0; background: none; padding: 5px 8px; border-radius: 5px; cursor: pointer; color: var(--text); font-size: 13px; text-align: left; }
+.scalelist button b { font-weight: 550; min-width: 52px; font-variant-numeric: tabular-nums; }
+.scalelist button.now b { font-weight: 750; }
+.scalelist button:hover { background: var(--surface-3); }
+.scalelist button.on { background: var(--accent-soft); color: var(--accent-strong); }
+.scalelist .faint { font-size: 11.5px; }
+/* the question before measured shapes change */
+.scaleask h4 { margin: 0; font-size: 13px; }
+.scaleask .big { font-size: 16px; margin: 8px 0 4px; }
+.scaleask .d { margin: 0 0 10px; font-size: 12px; color: var(--text-2); }
+.scaleask .actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* the sheets a copy goes to: another scale there, or none (CopyDialog) */
+.warntext { color: var(--warn); font-weight: 600; }
+
+/* a size in metres (SizeBox.tsx): what a figure in mm is read as while it is typed, and one that cannot be read */
+.field .sfx.read .input { padding-right: 74px; }
+.field .sfx.read span { color: var(--accent-strong); font-weight: 600; }
+.field .sfx.bad .input { padding-right: 74px; border-color: var(--danger); color: var(--danger); }
+.field .sfx.bad span { color: var(--danger); font-weight: 600; }
+.field .long { margin-top: 3px; font-size: 11px; line-height: 1.3; color: var(--warn); }

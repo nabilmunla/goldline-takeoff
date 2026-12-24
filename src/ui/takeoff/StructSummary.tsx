@@ -4,8 +4,8 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Measure, QtoModel } from '../../engine/qto/model';
 import { MEASURE_LABEL } from '../../engine/qto/model';
-import { structSummary, structSummaryRows, type SumGroup, type SumMode, type SumRow, type SumCol } from '../../engine/qto/structsum';
-import { miscSummary, type MiscRow, type FinAtom } from '../../engine/qto/finishes';
+import { GAP_HEAD, structGaps, structSummary, structSummaryRows, type SumGroup, type SumMode, type SumRow, type SumCol } from '../../engine/qto/structsum';
+import { miscSummary, miscSummaryRows, type MiscRow, type FinAtom } from '../../engine/qto/finishes';
 import { isOn, type ShowFilter } from '../../engine/qto/showfilter';
 import { excelName, shownWords, viewHead } from './finexport';
 import { writeXlsx } from '../../engine/xlsxwrite';
@@ -13,6 +13,7 @@ import { gt } from '../api';
 import { writeExport } from './exported';
 import { q as fq, useQtoFmt } from './numfmt';
 import { TIcon } from './ticons';
+import { FinExcel } from './FinExcel';
 import { Popover } from './Popover';
 
 /** the heading filter of the summaries: search, the tree; a heading ticked takes everything under it */
@@ -94,6 +95,8 @@ export function ElementSummary({ model, mode, filter, words, projectId, projectN
   const setView = (v: typeof view) => { setView0(v); try { localStorage.setItem(key, JSON.stringify({ g: v.g })); } catch { /* */ } };
   const g: SumGroup = mode === 'block' && view.g === 'type' ? 'el' : view.g;
   const s = useMemo(() => structSummary(model, mode, g, { q: view.q, show: filter }), [model, mode, g, view.q, filter]);
+  /** what the total leaves out, and concrete without a steel ratio (v0.25) */
+  const gaps = useMemo(() => (mode === 'struct' ? structGaps(model, { q: view.q, show: filter }) : { out: [], noSteel: [] }), [model, mode, view.q, filter]);
   /** the same rows with nothing filtered, to say "x of y" where less is shown */
   const whole = useMemo(() => {
     if (!isOn(filter)) return null;
@@ -146,24 +149,24 @@ export function ElementSummary({ model, mode, filter, words, projectId, projectN
     if (!p) return;
     // (0.24.0: a filtered view, or one searched in, says so in its second row and in its name)
     const head = viewHead((projectName ? projectName + ' — ' : '') + what, shown);
-    await writeExport(toast, p, () => writeXlsx([{ name: mode === 'struct' ? 'Structure' : 'Blockwork', rows: [...head, ...structSummaryRows(s, mode)] }]));
+    await writeExport(toast, p, () => writeXlsx([{ name: mode === 'struct' ? 'Structure' : 'Blockwork', rows: [...head, ...structSummaryRows(s, mode, gaps)] }]));
   };
   return (
     <>
       <div className="fs-bar" data-sumbar={mode}>
         <span className="lbl">Group by</span>
-        <span className="seg">
-          {GROUPS.filter((x) => mode === 'struct' || !x.struct).map((x) => <button key={x.k} className={g === x.k ? 'on' : ''} data-sumgroup={x.k} title={x.tip} onClick={() => setView({ ...view, g: x.k })}>{mode === 'block' && x.k === 'el' ? 'Thickness' : x.label}</button>)}
-        </span>
+        <select className="input sm" data-sumgroup value={g} title={GROUPS.find((x) => x.k === g)?.tip} onChange={(e) => setView({ ...view, g: e.target.value as SumGroup })}>
+          {GROUPS.filter((x) => mode === 'struct' || !x.struct).map((x) => <option key={x.k} value={x.k} title={x.tip}>{mode === 'block' && x.k === 'el' ? 'Thickness' : x.label}</option>)}
+        </select>
         <span className="grow" />
         <input className="input sm fs-q" placeholder="Find a take-off" value={view.q} onChange={(e) => setView0({ ...view, q: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape' && view.q) { e.stopPropagation(); setView0({ ...view, q: '' }); } }} />
-        <button className="btn sm" data-sumexport disabled={!s.rows.length} onClick={exportIt}><TIcon k="excel" /> Export…</button>
+        <FinExcel disabled={!s.rows.length} onClick={exportIt} />
       </div>
       <div className="paper-scroll fs-scroll">
         <table className="register fs-table sum-table" data-sumtable={mode}>
           <thead>
             <tr>
-              <th>{mode === 'struct' ? 'Element' : 'Walls'}</th>
+              <th className="sum-first">{mode === 'struct' ? 'Element' : 'Walls'}</th>
               <th className="r" style={{ width: 120 }}>{mode === 'struct' ? 'Measured' : 'Doors + openings'}</th>
               {s.cols.map((c) => <th key={c.ms + c.unit} className="r" style={{ width: 132 }}>{c.label} <small>{c.unit}</small></th>)}
               {mode === 'struct' && <th className="r" style={{ width: 90 }} title="Steel ÷ concrete, worked out">kg/m³ <span className="autotag">auto</span></th>}
@@ -179,6 +182,12 @@ export function ElementSummary({ model, mode, filter, words, projectId, projectN
             )}
           </tbody>
         </table>
+        {(['out', 'noSteel'] as const).map((k) => gaps[k].length > 0 && (
+          <p key={k} className="sum-gap" data-sumgap={k}>
+            <TIcon k="warn" size={13} /> <b>{GAP_HEAD[k]}</b>{' '}
+            {gaps[k].map((x, i) => <span key={x.ti}>{i > 0 && ', '}<button className="linkbtn" title="Show this take-off in the list" onClick={() => onGoTo(x.ti)}>{x.name}</button> ({x.text})</span>)}
+          </p>
+        ))}
       </div>
     </>
   );
@@ -186,9 +195,12 @@ export function ElementSummary({ model, mode, filter, words, projectId, projectN
 
 /** v0.18 Finalize › Miscellaneous (Feedback 3, F): the rooms' miscellaneous items by code and unit, with what
  *  they are, their finishes, the total and a link button (a portion link on the code, as the finishes') */
-export function MiscSummary({ model, filter, atoms, uncoded, readOnly, onLink }: {
+export function MiscSummary({ model, filter, words, projectName, atoms, uncoded, readOnly, onLink, toast }: {
   model: QtoModel;
   filter: ShowFilter;
+  words: string;
+  projectName?: string;
+  toast: (t: ReactNode) => void;
   /** what is shown: showfilter.ts shownAtoms, and the parts without a code among it (finexport.ts finView) */
   atoms: FinAtom[];
   uncoded: FinAtom[];
@@ -201,12 +213,20 @@ export function MiscSummary({ model, filter, atoms, uncoded, readOnly, onLink }:
   const f = q.trim().toLowerCase();
   const noCode = uncoded.filter((a) => a.type === 'Miscellaneous' && (!f || [a.roomName, a.desc, a.role === 'takeoff' ? a.label : ''].some((t) => t.toLowerCase().includes(f)))).length;
   const EPS = 1e-9;
+  const exportIt = async () => {
+    const what = 'miscellaneous summary', shown = shownWords(words, q);
+    const p = await gt().saveFile({ title: 'Export the ' + what, name: excelName((projectName ? projectName + ' - ' : '') + what, shown), filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }] });
+    if (!p) return;
+    const head = viewHead((projectName ? projectName + ': ' : '') + what, shown);
+    await writeExport(toast, p, () => writeXlsx([{ name: 'Miscellaneous', rows: [...head, ...miscSummaryRows(s.rows)] }]));
+  };
   return (
     <div className="sum-wrap" data-miscsum>
       <div className="fs-bar">
         <input className="input sm" style={{ width: 190 }} placeholder="Room name or description" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="grow" />
         {noCode > 0 && <span className="warnt" data-miscnocode title="Give each item a code in its room: only coded items are totalled and linked">{noCode} item{noCode > 1 ? 's' : ''} without a code — not in these totals</span>}
+        <FinExcel disabled={!s.rows.length} onClick={exportIt} />
       </div>
       {s.rows.length === 0 ? (
         <p className="hint" style={{ padding: 18 }}>{isOn(filter) ? 'Nothing here with what is shown.' : <>No miscellaneous items yet. In a room’s settings, under <b>Miscellaneous items</b>: kitchen cabinets, wardrobes, vanities, mirrors… — counted, measured or typed, each with a code.</>}</p>

@@ -26,10 +26,10 @@
 
 /* the list: one row for a new take-off, under the line that says where it goes */
 .qto-items .qto-new.new24 { gap: 3px; padding: 4px 10px 6px; }
-.qto-items .new24 .to24 { flex: 0 0 100%; display: flex; height: 15px; line-height: 15px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
 .qto-items .new24 .btn.sm { height: 25px; padding: 0 6px; font-size: 12px; flex: none; }
-.qto-items .new24 .btn.sm[data-cat] { border-bottom: 2px solid color-mix(in srgb, var(--cat) 60%, transparent); }
-.qto-items .new24 .in24 { display: flex; min-width: 0; white-space: pre; }
+.qto-items .new24 .in24 { display: flex; align-items: center; min-width: 0; white-space: pre; font-size: 11.5px; color: var(--text-2); }
+.more24 .input.sm { width: 100%; }
+.more24 .hint { margin: 4px 8px; }
 .qto-items .new24 .in24 b { overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 600; }
 .qto-items .new24 .x24 { border: 0; background: none; padding: 0 2px; margin-left: 4px; color: var(--text-3); cursor: pointer; font: inherit; flex: none; }
 .qto-items .new24 .x24:hover { color: var(--text); }

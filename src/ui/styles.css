@@ -1089,9 +1089,6 @@ kbd { font-family: var(--font-ui); font-size: 11px; border: 1px solid var(--bord
 .linkopts > .input { flex: 1; min-width: 200px; }
 .linkopts .fx { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--text-2); }
 .scaleres { background: var(--drawer); border: 1px solid var(--border); border-radius: 9px; padding: 9px 12px; margin: -4px 0 14px; font-size: 13px; }
-.scalepick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.scalepick .chip { height: 28px; font-size: 12.5px; }
-.scalepick select.input.sm { width: 110px; }
 .qto-notes .ntlist { flex: 1; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .nt { background: var(--paper); border: 1px solid var(--border); border-left: 4px solid #f2b705; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; }
 .nt.done { opacity: 0.6; border-left-color: var(--border-strong); }
@@ -2182,10 +2179,8 @@ table.qtbl.bytag td, table.qtbl.bytag th { padding: 3px 5px; }
 .rm-detail .rf-f > .field label { margin-bottom: 3px; }
 .rm-detail .rf-opt { display: flex; flex-direction: column; gap: 6px; padding-top: 2px; }
 .rm-detail .rf-ask { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
-.rm-detail .rf-seg { align-self: flex-start; }
 .rm-detail .rf-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
 .rm-detail .rf-add { align-self: flex-start; font-size: 12px; }
-.rm-detail .rf-adds { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .rm-detail .rf-hint { font-size: 11.5px; line-height: 1.35; }
 .rm-detail .seg button:disabled { opacity: 0.45; cursor: default; }
 .rm-detail .rf-subs { display: flex; flex-direction: column; gap: 3px; }
@@ -2378,13 +2373,13 @@ table.qtbl.bytag td, table.qtbl.bytag th { padding: 3px 5px; }
 .qtool-split.on .qtool.caret { color: var(--primary-text); background: transparent; }
 .qtool-split.on .qtool.caret:hover { background: color-mix(in srgb, var(--primary-text) 14%, transparent); }
 .structmenu .mi .kb { margin-left: auto; }
-.sched-tabs { margin: 0 0 10px; }
-.sched-tabs button { padding: 0 14px; }
+.sched-tabs { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 12.5px; color: var(--text-2); }
+.sched-tabs select { width: auto; min-width: 200px; }
 .kindchip.slab, .kindchip.drop, .kindchip.col, .kindchip.shear { background: color-mix(in srgb, #5c7cfa 16%, var(--surface)); color: #364fc7; }
 /* v0.17 (the Structure button is a little wider than the Beam tool it replaced): the helpers as narrow as the rest at 1366 */
 @container (max-width: 760px) { .qto-toolbar .qto-tools.helpers .qtool { min-width: 26px; padding: 0 2px; } }
-.modestrip[data-colstrip] > .faint { padding: 0 4px 0 8px; align-self: center; white-space: nowrap; font-size: 11.5px; }
-.modestrip[data-colstrip] select { height: 26px; max-width: 220px; }
+.modestrip:is([data-colstrip], [data-linetype]) > .faint { padding: 0 4px 0 8px; align-self: center; white-space: nowrap; font-size: 11.5px; }
+.modestrip:is([data-colstrip], [data-linetype]) select { height: 26px; max-width: 220px; }
 
 /* v0.17.1 strips that scroll sideways when too narrow (the tool bar, the sheet tabs): ‹ › at their ends */
 .hscroll { position: relative; flex: none; display: flex; flex-direction: column; min-width: 0; }
@@ -2490,7 +2485,7 @@ table.qtbl.bytag td, table.qtbl.bytag th { padding: 3px 5px; }
 .elbox { margin: 8px 0 4px; border: 1px solid color-mix(in srgb, var(--cat-struct) 45%, var(--border)); border-radius: 7px; background: color-mix(in srgb, var(--cat-struct) 5%, var(--surface)); padding: 7px 9px; }
 .elbox-h { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 4px; }
 .elbox .qd-fields { border: 0; padding: 0; margin: 0; }
-.structmenu .mh.sub { font-size: 10px; opacity: 0.75; margin-top: 4px; border-top: 1px solid var(--border); padding-top: 5px; }
+.tbunder .mi { padding-left: 24px; }
 .modestrip .tip { font-size: 11px; margin-left: 6px; }
 @container (max-width: 1100px) { .modestrip .tip { display: none; } }
 
@@ -2550,7 +2545,6 @@ tr.tyinst > td { padding: 0 0 6px 22px !important; background: color-mix(in srgb
 .tbcustom .tbc-foot { padding: 8px 6px 4px; border-top: 1px solid var(--border); }
 .tbcustom .mh .faint { font-weight: 400; }
 /* the Wall tool's type, under the drawing */
-.modestrip.walltype { margin-right: 6px; }
 /* structure panel: waterproofing / blinding / polythene, segments' own figures */
 .subfields { margin-top: 8px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); display: flex; flex-direction: column; gap: 6px; }
 .subfields .subhead { font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); font-weight: 700; }
@@ -2826,3 +2820,6 @@ input.tp-dn { height: 28px; }
 .anon-example { margin: 0; max-height: 240px; overflow: auto; padding: 10px; border-radius: 8px; background: var(--bg-2, rgba(128, 128, 128, 0.1)); border: 1px solid var(--border); font: 11.5px/1.45 ui-monospace, 'Cascadia Mono', Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
 .modal .err { color: var(--danger, #b3261e); margin: 8px 0 0; }
 .input.bad { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger) inset; }
+/* v0.25 the question under a take-off's type: what was drawn before it */
+.typeask { margin-top: 6px; padding: 7px 9px; font-size: 12.5px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-2, var(--surface)); }
+.typeask .acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }

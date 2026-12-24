@@ -55,7 +55,7 @@ const EVIDENCE: Record<string, string> = {
   'G': "e.key === 'g'", 'F8': "e.key === 'F8'", 'Shift': 'e.shiftKey', 'M': "e.key === 'm'",
   'Alt+wheel': 'e.altKey && aids().loupe', 'Crosshair': "'Crosshair'",
   // Selecting
-  'Click': 'onClick', 'Shift+click': 'e.shiftKey', 'Ctrl+click': 'e.ctrlKey',
+  'Click': 'onClick', 'Ctrl+A': "k === 'a' || k === 'A'", 'Shift+click': 'e.shiftKey', 'Ctrl+click': 'e.ctrlKey',
   'Drag →': 'window (→)', 'Drag ←': 'crossing (←)', 'Shift+drag': 'e.shiftKey', 'Ctrl+drag': 'e.ctrlKey',
   'Drag a shape': "k: 'move'", 'Del': "k === 'Delete'",
   // Nodes
@@ -64,7 +64,7 @@ const EVIDENCE: Record<string, string> = {
   'Drag a corner': 'Alt: this corner alone',
   // While drawing
   'Backspace': "'Backspace'", 'Enter': "k === 'Enter'", 'Space': "e.key === ' '", 'Shift+C': "k === 'c' || k === 'C'",
-  '4200': 'parseTypedLength', '420cm': 'parseTypedLength', '✕ Cancel': '✕ Cancel',
+  '4200': 'parseTypedLength', '420cm': 'parseTypedLength', '8x5': 'parseTypedSize', '✕ Cancel': '✕ Cancel',
   // Moving around
   'Wheel': "'wheel'", 'Middle-drag': 'e.button === 1', 'Right-drag': 'e.button === 2', 'Space+drag': 'spaceDown.current',
   '←': "'ArrowLeft'", '↑': "'ArrowUp'", '→': "'ArrowRight'", '↓': "'ArrowDown'",
@@ -76,11 +76,11 @@ const EVIDENCE: Record<string, string> = {
   // Take-off list
   'Drag': 'onDragStart',
   // Above the drawing: filters
-  'What ▾': 'data-what-btn', 'People ▾': '<span>People</span>', 'Alt+eye': 'e.altKey && onOnly',
+  'Show ▾': 'data-what-btn', 'People ▾': '<span>People</span>', 'Alt+eye': 'e.altKey && onOnly',
   // Export and schedules
   'Export ▾': 'data-exportbtn', 'Subframe': 'data-sub',
   // A room's ceiling on another sheet
-  'Room list': 'data-add="ceiling"', 'Put in place': 'data-putinplace',
+  'Room list': 'data-plus={l.plus}', 'Put in place': 'data-putinplace',
 };
 
 test('every key named in the Help list has a place in the code (EVIDENCE)', () => {
@@ -111,7 +111,7 @@ test('the scale, rectangle, height, filter, ceiling-on-another-sheet and export 
   assert.ok(/rectangle \(in Area and in Length\)/.test(find('P')!.what));
   assert.ok(find('Drag a corner')!.what.includes('Alt+drag'));
   assert.ok(find('Height')!.what.includes('perimeter × height'));
-  assert.ok(find('What ▾')!.what.includes('ceilings, bulkheads, shadow gaps'));
+  assert.ok(find('Show ▾')!.what.includes('ceilings, bulkheads, shadow gaps'));
   assert.ok(find('Alt+eye')!.what.includes('show only this'));
   assert.ok(find('Room list')!.what.includes('+ False ceiling'));
   assert.ok(find('Export ▾')!.what.includes('consultant’s BOQ filled in'));

@@ -5,11 +5,11 @@ import { colorFor } from '../engine/ids';
 import { getAccount, userId, verifySecret, hashSecret, MIN_PASSWORD, ROLE_LABEL } from '../engine/accounts';
 import { initials } from './format';
 import { IUsers } from './icons';
-import { askProblemReport } from './Update';
+import { askProblemReport, UpdateMenuItem, UpdateMenuLine } from './Update';
 import { useEscClose } from './escape';
 import { SettingsDlg, usePrivacyAvailable } from './Privacy';
 
-export function UserMenu({ auth, onSignOut, onManageUsers, onChangePassword, version }: { auth: Auth; onSignOut: () => void; onManageUsers: () => void; onChangePassword: () => void; version?: string }) {
+export function UserMenu({ auth, onSignOut, onManageUsers, onChangePassword }: { auth: Auth; onSignOut: () => void; onManageUsers: () => void; onChangePassword: () => void }) {
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState(false);
   // (Settings only holds what needs a receiver - the user count's switch, the report to the developer)
@@ -41,8 +41,9 @@ export function UserMenu({ auth, onSignOut, onManageUsers, onChangePassword, ver
           <button onClick={() => { setOpen(false); onChangePassword(); }}>Change password</button>
           <button onClick={() => { setOpen(false); askProblemReport(); }} title="Something not working? This copies what is needed to look into it (app version, recent errors, the log) — no prices, no BOQ">Copy a problem report</button>
           {(priv.count || priv.report) && <button onClick={() => { setOpen(false); setSettings(true); }}>Settings</button>}
+          <UpdateMenuItem />
           <button onClick={() => { setOpen(false); onSignOut(); }}>Sign out</button>
-          {version && <div className="umenu-ver faint">Goldline Takeoff {version}</div>}
+          <UpdateMenuLine />
         </div>
       )}
       {settings && <SettingsDlg onClose={() => setSettings(false)} />}

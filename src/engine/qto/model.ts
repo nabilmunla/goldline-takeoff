@@ -65,6 +65,7 @@
 //   op: on a room      the same entity as on walls, plus sill (m; doors 0). Never counted as doors (roomOpenings).
 //   fl:<id>            Finishes portion link: code, unit, g (JSON [[group key, value]...]), flt (JSON filters), to
 //   fb:<id>            saved Finishes breakdown: name, by (JSON group keys), flt (JSON filters), ord, del
+import { readDefaults, type Defaults } from './defaults';
 import type { Store } from '../store';
 import type { Cell, Value } from '../types';
 import polygonClipping, { type Polygon as PcPolygon } from 'polygon-clipping';
@@ -74,6 +75,8 @@ import { unitFactor } from './units';
 import { buildFinishes, needsFormatFinishes, type FinModel } from './finishes';
 import { pageSheetId } from './revisions';
 import { subframeTotal } from './subframe';
+import { beamEnds } from './beamends';
+
 
 export type Kind = 'area' | 'line' | 'count' | 'wall' | 'beam' | 'room';
 export type ShapeKind = 'poly' | 'line' | 'pt';
@@ -230,7 +233,8 @@ export interface TItem {
    *  sides (wsd) up to wvh (null = its full depth / height; a wall: on wfc faces, 1 or 2); blinding under it (bln) blt
    *  thick (0.05) reaching blx past its edges (0.05); polythene under it (pe), over the blinding's extent */
   wb?: boolean; wsd?: boolean; wvh?: number | null; wfc?: 1 | 2; bln?: boolean; blt?: number | null; blx?: number | null; pe?: boolean;
-  /** v0.18 columns / shear walls: the slab thickness that comes off their height (floor to floor typed, the slab not counted twice) */
+  /** v0.18 columns / shear walls (v0.25 core walls): the slab thickness that comes off their height (floor to floor typed,
+   *  the slab not counted twice); 0 = none, null = not said */
   cst?: number | null;
   tr?: number | null;
   ri?: number | null;
@@ -238,6 +242,10 @@ export interface TItem {
   sr?: number | null;
   /** v0.17 beams: upstands (inverted beams, above the slab: no slab off the depth, formwork both sides, no soffit) */
   up?: boolean;
+  /** v0.25 beams: they stop at the faces of the columns counted on their sheet (beamends.ts) */
+  bcf?: boolean;
+  /** v0.25 a core wall: the formwork around the doors and openings on it (its thickness × their sides and top) */
+  dfw?: boolean;
   /** v0.24 a plain area take-off: its height (m) - perimeter × height is its wall area (a shaft's walls drawn on the plan).
    *  A field of its own, never `h`: that is the height of walls and lengths. Read only where it means something (not on
    *  slabs, rafts, stairs, rooms and a room's own finishes: undefined there, whatever is stored) */
@@ -327,7 +335,8 @@ export interface Opening {
   /** v0.18 on a plain length (skirting, a partition measured by its length): its width comes off the length (its
    *  width × height off the area when the length has a height) - never a door count, no lintel */
   ln?: boolean;
-  /** v0.16: in a room (corrects its finishes only - never a door count), and its sill height (m; doors 0) */
+  /** v0.16: in a room (corrects its finishes only - never a door count), and its sill height (m; doors 0; v0.25.0 also on a
+   *  length or a wall) */
   room?: boolean;
   sill?: number | null;
 }
@@ -388,6 +397,9 @@ export interface Shape {
   /** v0.18 (Feedback 3, 7) this element's own figures in place of its type's / its take-off's: size (xw × xd; a
    *  footing's depth xt), height (xh), steel ratio (xr); a stair flight's number of steps (xn) */
   xw?: number; xd?: number; xt?: number; xh?: number; xr?: number; xn?: number;
+  /** v0.25 a column: false = at its centre (clicked or dragged there by hand, or said so in the panel); true = it may not be:
+   *  placed from its mark, at the text - or from before 0.25, when nothing kept which (beamends.ts) */
+  mk?: boolean;
   /** v0.18 a stair's area that is a landing ('l'; else a flight) */
   sp?: 'l';
   /** v0.24 a room's part (ceiling, bulkhead, shadow gap) drawn on another sheet than the room: the id of the outline
@@ -492,6 +504,8 @@ export interface ShapeQty {
   /** area of holes that were deducted / left in (below the threshold) */
   holesDeducted: number;
   holesKept: number;
+  /** how many were left in */
+  nHolesKept: number;
   /** null when the page has no scale yet */
   scaled: boolean;
   /** cut-outs outside the outline or overlapping another one: not deducted (fix them) */
@@ -515,6 +529,10 @@ export interface ItemQty {
   dedLen: number;
   /** openings at or under the threshold that were left in */
   keptOpenings: number;
+  /** (v0.25.0) its cut-outs: what they took off (m²), and those at or under the threshold that were left in */
+  cutOff: number;
+  cutKept: number;
+  nCutKept: number;
   /** shapes crossing a viewport's edge (measured part by part / at their middle) */
   mixed: number;
   /** cut-outs not deducted because they lie outside their area or overlap another */
@@ -543,6 +561,11 @@ export interface ItemQty {
   steps: number;
   /** v0.18.1 a slab: soffit formwork taken off where drop panels and beams are under it (m²) */
   soffitOff: number;
+  /** v0.25 beams that stop at the column faces: the length taken off (m), and per sheet the columns counted on it; not
+   *  there = as drawn */
+  ends?: { off: number; sheets: Map<string, { columns: number; noSize: number; skew: number; near: Set<string> }> };
+  /** v0.25 a core wall: the formwork around its openings, in `form` (m²); not there = none added */
+  edgeForm?: number;
   /** per segment tag (beam type id or text): what the tagged segments come to */
   byTag: Map<string, TagQty>;
 }
@@ -635,6 +658,8 @@ export interface QtoModel {
   openingsByShape: Map<string, Opening[]>;
   /** v0.16: doors / openings placed in rooms - they correct the room's finishes only, never a count */
   roomOpenings: Opening[];
+  /** v0.25 what new take-offs start with: '' = the project, else by heading (defaults.ts) */
+  defs: Map<string, Defaults>;
   /** v0.16: the additional finishes / manual ceiling areas of each room (ti ids, in id order) */
   roomParts: Map<string, string[]>;
   /** v0.16: rooms, finishes, codes, Finishes Summary atoms, portion links, breakdowns (finishes.ts) */
@@ -765,7 +790,7 @@ export function scaleAt(m: Pick<QtoModel, 'pages' | 'regions'>, dwg: string, pg:
 
 /** Raw quantities of one shape, in metres, before item settings. ry: a separate up-down scale (see yRatio). */
 export function shapeQty(s: Shape, sc: number | null, dmin: number | null, ry = 1): ShapeQty {
-  const q: ShapeQty = { cnt: 0, len: 0, area: 0, perim: 0, holesDeducted: 0, holesKept: 0, scaled: sc !== null, badHoles: 0 };
+  const q: ShapeQty = { cnt: 0, len: 0, area: 0, perim: 0, holesDeducted: 0, holesKept: 0, nHolesKept: 0, scaled: sc !== null, badHoles: 0 };
   if (s.k === 'pt') {
     q.cnt = s.pts.length || 1;
     return q;
@@ -787,7 +812,7 @@ export function shapeQty(s: Shape, sc: number | null, dmin: number | null, ry = 
     if (!polyInside(h, s.flat) || good.some((g) => polysOverlap(h, g))) { q.badHoles++; continue; }
     good.push(h);
     const ha = polyArea(h) * a2;
-    if (dmin !== null && ha <= dmin + 1e-9) { q.holesKept += ha; continue; }
+    if (dmin !== null && ha <= dmin + 1e-9) { q.holesKept += ha; q.nHolesKept++; continue; }
     q.holesDeducted += ha;
     q.area -= ha;
     q.perim += polyLengthY(h, true, ry) * sc;
@@ -919,7 +944,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     shapes: [], shapesByPage: new Map(), shapesByItem: new Map(), links: [], linksByItem: new Map(),
     dummies: [], dummyById: new Map(), boqRoots: [], boqById: new Map(), boqImports: new Map(), notes: [], qty: new Map(), targets: new Map(), boqQty: new Map(), boqGone: new Set(),
     beamTypes: [], beamTypeById: new Map(), images: [], overAligns: new Map(), colTypes: [], colTypeById: new Map(), wallTypes: [], wallTypeById: new Map(), swTypes: [], swTypeById: new Map(), rwTypes: [], rwTypeById: new Map(), stairTypes: [], stairTypeById: new Map(), ftgTypes: [], ftgTypeById: new Map(), doors: [], doorById: new Map(), doorsGone: new Map(), openings: [], openingsByShape: new Map(), doorCount: new Map(),
-    roomOpenings: [], roomParts: new Map(), fin: null as unknown as FinModel,
+    defs: new Map(), roomOpenings: [], roomParts: new Map(), fin: null as unknown as FinModel,
   };
   const finRaw: [string, Map<string, Cell>][] = [];
   const hiddenItems = new Set<string>();
@@ -1028,8 +1053,9 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
           // (v0.18.1 substructure: waterproofing bottom / sides (its height, a wall's faces), blinding, polythene)
           wb: g('wb') === true, wsd: g('wsd') === true, wvh: pos(g('wvh')), wfc: g('wfc') === 2 ? 2 : 1, bln: g('bln') === true, blt: pos(g('blt')), blx: num(g('blx')) !== null && num(g('blx'))! >= 0 ? num(g('blx')) : null, pe: g('pe') === true,
           // (v0.18 a slab with A254 mesh; a stair's tread and riser)
-          mesh: kind === 'area' && (g('sk') === 'slab' || g('sk') === 'sog') && g('mesh') === true, fdx: kind === 'area' && g('sk') === 'slab' && g('fdx') === true, tr: pos(g('tr')), ri: pos(g('ri')), cst: pos(g('cst')),
+          mesh: kind === 'area' && (g('sk') === 'slab' || g('sk') === 'sog') && g('mesh') === true, fdx: kind === 'area' && g('sk') === 'slab' && g('fdx') === true, tr: pos(g('tr')), ri: pos(g('ri')), cst: num(g('cst')) !== null && num(g('cst'))! >= 0 ? num(g('cst')) : null,
           sr: num(g('sr')) !== null && num(g('sr'))! >= 0 ? num(g('sr')) : null, up: kind === 'beam' && g('up') === true,
+          bcf: kind === 'beam' && g('bcf') === true, dfw: kind === 'wall' && g('sk') === 'shear' && g('dfw') === true,
         };
         if (!it.rm) it.rk = '';
         // (v0.24 a height: plain areas only)
@@ -1190,6 +1216,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
   m.tree = m.itemTree.tree;
   m.headings = m.itemTree.headings;
   m.headingById = m.itemTree.headingById;
+  m.defs = readDefaults(store, m.headingById.keys());
   for (const it of m.items) it.par = m.itemTree.leafPar.get(it.id) ?? '';
   {
     const order: TItem[] = [];
@@ -1249,6 +1276,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     const s: Shape = {
       id, ti, dwg: sdwg, pg: spg, k: geo.k, pts, b: geo.b, flat: geo.flat, holes: geo.holes,
       m: pos(g('m')) ?? 1, box: geo.box, by: str(g('by')), rv: str(g('rv')), door: str(g('door')) || undefined, mt: str(g('mt')) || undefined,
+      mk: geo.k === 'pt' && m.itemById.get(ti)!.sk === 'col' ? g('mk') !== false : undefined,
       xw: pos(g('xw')) ?? undefined, xd: pos(g('xd')) ?? undefined, xt: pos(g('xt')) ?? undefined, xh: pos(g('xh')) ?? undefined,
       xr: num(g('xr')) !== null && num(g('xr'))! >= 0 ? num(g('xr'))! : undefined, xn: pos(g('xn')) ?? undefined, sp: g('sp') === 'l' ? 'l' : undefined,
       xo: str(g('xo')) || undefined,
@@ -1362,6 +1390,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
       (m.openingsByShape.get(sh.id) ?? m.openingsByShape.set(sh.id, []).get(sh.id)!).push(o);
       continue;
     }
+    if (k === 'open') o.sill = Math.max(0, num(g('sill')) ?? 0);
     m.openings.push(o);
     (m.openingsByShape.get(sh.id) ?? m.openingsByShape.set(sh.id, []).get(sh.id)!).push(o);
   }
@@ -1500,7 +1529,7 @@ export function measuresFor(it: TItem): Measure[] {
 }
 export const mainMeasure = (it: TItem): Measure => measuresFor(it)[0];
 
-export const emptyQty = (): ItemQty => ({ shapes: 0, unscaled: 0, cnt: 0, len: 0, area: 0, gross: 0, perim: 0, vol: 0, dedArea: 0, dedLen: 0, keptOpenings: 0, mixed: 0, badHoles: 0, form: 0, kg: 0, untyped: 0, lvol: 0, llen: 0, lcnt: 0, doors: 0, opens: 0, steps: 0, soffitOff: 0, wph: 0, wpv: 0, blv: 0, pea: 0, byTag: new Map() });
+export const emptyQty = (): ItemQty => ({ shapes: 0, unscaled: 0, cnt: 0, len: 0, area: 0, gross: 0, perim: 0, vol: 0, dedArea: 0, dedLen: 0, keptOpenings: 0, cutOff: 0, cutKept: 0, nCutKept: 0, mixed: 0, badHoles: 0, form: 0, kg: 0, untyped: 0, lvol: 0, llen: 0, lcnt: 0, doors: 0, opens: 0, steps: 0, soffitOff: 0, wph: 0, wpv: 0, blv: 0, pea: 0, byTag: new Map() });
 
 /** size of an opening: a door from the schedule its structural opening (else its clear one); others their own */
 export function openingSize(m: Pick<QtoModel, 'doorById'>, o: Opening): { w: number | null; h: number | null } {
@@ -1510,6 +1539,10 @@ export function openingSize(m: Pick<QtoModel, 'doorById'>, o: Opening): { w: num
   }
   return { w: o.w, h: o.h };
 }
+
+/** v0.25.0 (M2) an opening on a length takes its width off it: only on one with no height (else its area comes off), and only
+ *  when it reaches the floor - a window with a sill leaves the skirting under it */
+export const offLength = (it: Pick<TItem, 'h'>, o: Pick<Opening, 'sill'>): boolean => !it.h && !((o.sill ?? 0) > 0);
 
 /** a beam segment's size: its type (tag) or the take-off's default type */
 export function beamTypeOf(m: Pick<QtoModel, 'beamTypeById'>, it: TItem, tag: string | null | undefined): BeamType | null {
@@ -1537,6 +1570,11 @@ export function colTypeOf(m: Partial<Pick<QtoModel, 'colTypeById' | 'swTypeById'
   // (v0.18 shear walls and footings are counted the same way, each from its own schedule)
   const by = it.sk === 'sw' ? m.swTypeById : it.sk === 'ftg' ? m.ftgTypeById : m.colTypeById;
   return (mt && by?.get(mt)) || (it.bt && by?.get(it.bt)) || null;
+}
+/** the height a concrete wall counts with: its own when typed on it, less the slab for a core wall (v0.25) */
+export function concWallH(it: Pick<TItem, 'h' | 'sk' | 'cst'>, s: Pick<Shape, 'xh'>): number | null {
+  const h = s.xh ?? it.h;
+  return h && it.sk === 'shear' && it.cst ? Math.max(0, h - it.cst) : h;
 }
 /** v0.18 the types a counted element picks from */
 export const typesFor = (m: Pick<QtoModel, 'colTypes' | 'swTypes' | 'ftgTypes'>, sk: StructKind | undefined): MemberType[] => (sk === 'sw' ? m.swTypes : sk === 'ftg' ? m.ftgTypes : sk === 'col' ? m.colTypes : []);
@@ -1685,16 +1723,20 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
   let stairSteps = 0, cwFace = 0;
   const lineKind = isLineKind(it.kind);
   const tagged = lineKind;
+  // (v0.25 beams that stop at the column faces)
+  const ends = beamEnds(m, it);
+  let endsOff = 0;
   for (const s of m.shapesByItem.get(it.id) ?? []) {
     const sq = shapeQtyAt(m, s, it.dmin);
     q.shapes++;
     if (s.k !== 'pt' && !sq.scaled) q.unscaled++;
     if (sq.mixed) q.mixed++;
     q.badHoles += sq.badHoles;
+    q.cutOff += sq.holesDeducted * s.m; q.cutKept += sq.holesKept * s.m; q.nCutKept += sq.nHolesKept * s.m;
     q.cnt += sq.cnt * s.m;
     q.len += sq.len * s.m;
     // (v0.18.1 a concrete wall's own height, when typed on it)
-    if (isConcWall(it.sk)) cwFace += sq.len * (s.xh ?? it.h ?? 0) * s.m;
+    if (isConcWall(it.sk)) cwFace += sq.len * (concWallH(it, s) ?? 0) * s.m;
     q.area += sq.area * s.m;
     q.perim += sq.perim * s.m;
     // v0.17 a column: its type's section × the take-off's height (v0.18: less the slab thickness when given; a
@@ -1774,8 +1816,12 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
       // its two ends when it is not closed - BUG-001)
       const bx = it.blx ?? BLIND_X;
       let rwStrip = 0, wFirst: number | null = null, wLast: number | null = null;
-      sl.lens.forEach((L, i) => {
-        if (L === null) return;
+      ends?.see(s);
+      const off = ends?.off(s, sl.lens);
+      sl.lens.forEach((L0, i) => {
+        if (L0 === null) return;
+        const L = off ? L0 - off[i] : L0;
+        if (off) endsOff += off[i] * s.m;
         const tag = s.sg[i] ?? null;
         if (it.kind === 'beam') {
           const bt = m.beamTypeById ? beamTypeOf(m as Pick<QtoModel, 'beamTypeById'>, it, tagBase(tag)) : null;
@@ -1800,7 +1846,7 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
           const own = tagOwn(tag);
           const e = q.byTag.get(key) ?? q.byTag.set(key, { len: 0, segs: 0, vol: 0, form: 0, kg: 0 }).get(key)!;
           e.len += L * s.m; e.segs += s.m;
-          const ww = own.w ?? s.xw ?? wt?.w ?? null, hh = s.xh ?? it.h;
+          const ww = own.w ?? s.xw ?? wt?.w ?? null, hh = concWallH(it, s);
           if (ww && hh) {
             const v = L * hh * ww * s.m;
             e.vol += v; e.form += 2 * L * hh * s.m; e.kg += v * (own.r ?? s.xr ?? wt?.r ?? it.sr ?? 0);
@@ -1825,7 +1871,10 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
     } else if (it.kind === 'beam' && s.k === 'line' && !sq.scaled) { /* waits for a scale */ }
   }
   const x = it.dc ? 1 : it.x || 1;
+  q.len -= endsOff;
+  if (ends) q.ends = { off: endsOff * x, sheets: ends.sheets };
   q.cnt *= x; q.len *= x; q.area *= x; q.perim *= x; q.untyped *= x;
+  q.cutOff *= x; q.cutKept *= x; q.nCutKept *= x;
   q.wph *= x; q.wpv *= x; q.blv *= x; q.pea *= x;
   for (const e of q.byTag.values()) { e.len *= x; e.segs *= x; e.vol *= x; e.form *= x; e.kg *= x; }
   // derived measures
@@ -1850,6 +1899,8 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
   // walls: the doors and other openings placed on them, and a lintel over each (unless taken off)
   /** v0.17 a shear wall: the openings placed on it by type (its segment's), each off its own thickness */
   const placed = new Map<string, number>();
+  /** v0.25 the formwork around them, by type, when it is ticked */
+  const edges = new Map<string, number>();
   let wpOff = 0;
   if (it.kind === 'wall' && m.openingsByShape) {
     const lb = it.lb ?? LINTEL_DEFAULT.lb, ld = it.ld ?? LINTEL_DEFAULT.ld, lw = it.d ?? it.lw ?? LINTEL_DEFAULT.lw;
@@ -1859,14 +1910,19 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
         if (o.k === 'door') q.doors += s.m; else q.opens += s.m;
         // (v0.18.1 a concrete wall's own height counts as its height - fresh eyes: with the take-off's empty, its
         // openings were not deducted)
-        const wh = isConcWall(it.sk) ? s.xh ?? it.h : it.h;
+        const wh = isConcWall(it.sk) ? concWallH(it, s) : it.h;
         // (v0.18.3 only the part of the opening within the wall's height, from its sill - as a plain length does:
         // an opening taller than the wall took off more than the wall has there - BUG-007)
         const sill0 = o.sill ?? 0;
         const a = w && h ? w * (wh ? Math.max(0, Math.min(sill0 + h, wh) - Math.min(sill0, wh)) : h) : 0;
         if (a > 0 && wh && (it.dmin === null || a > it.dmin + 1e-9)) {
           q.dedArea += a * s.m;
-          if (isConcWall(it.sk)) { const tag = s.sg[o.seg] ?? null; const wt = wallTypeOf(m, it, tag); const k = wt ? wt.id : tagBase(tag) || ''; placed.set(k, (placed.get(k) ?? 0) + a * s.m); }
+          if (isConcWall(it.sk)) {
+            const tag = s.sg[o.seg] ?? null; const wt = wallTypeOf(m, it, tag); const k = wt ? wt.id : tagBase(tag) || ''; placed.set(k, (placed.get(k) ?? 0) + a * s.m);
+            // (its two sides, its top unless it reaches the wall's, and its sill when it has one)
+            const round = 2 * (a / w!) + (sill0 + h! < wh - 1e-9 ? w! : 0) + (sill0 > 0 ? w! : 0);
+            if (it.dfw) edges.set(k, (edges.get(k) ?? 0) + round * (tagOwn(tag).w ?? s.xw ?? wt?.w ?? 0) * s.m);
+          }
           // (v0.18.1 a retaining wall's waterproofing: the opening's part below the waterproofing's top, on each face -
           // from its sill)
           if (it.sk === 'rw' && it.wsd && w && h) { const top = Math.min(it.wvh ?? wh, wh), sill = o.sill ?? 0; wpOff += w * Math.max(0, Math.min(sill + h, top) - Math.min(sill, top)) * (it.wfc ?? 1) * s.m; }
@@ -1895,7 +1951,7 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
           const a = w * (h ? Math.max(0, Math.min(sill + h, it.h) - Math.min(sill, it.h)) : it.h);
           if (a <= 0) continue;
           if (it.dmin === null || a > it.dmin + 1e-9) q.dedArea += a * s.m; else q.keptOpenings += s.m;
-        } else q.dedLen += w * s.m;
+        } else if (offLength(it, o)) q.dedLen += w * s.m;
       }
     }
   }
@@ -1956,7 +2012,7 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
       const other = Math.max(0, q.dedArea - placedSum);
       // (a segment's face: half its formwork - its own height when typed on the wall; one without a thickness: its
       // length × height, as before 0.18.1)
-      const face = (e: TagQty) => (e.form > 0 ? e.form / 2 : e.len * (it.h ?? 0));
+      const face = (e: TagQty) => (e.form > 0 ? e.form / 2 : e.len * (concWallH(it, {}) ?? 0));
       let faces = 0;
       for (const e of q.byTag.values()) faces += face(e);
       for (const [k, e] of q.byTag) {
@@ -1966,6 +2022,8 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
           const f = Math.max(0, (fe - ded) / fe);
           e.vol *= f; e.form *= f; e.kg *= f;
         }
+        const ef = (edges.get(k) ?? 0) * x;
+        if (ef) { e.form += ef; q.edgeForm = (q.edgeForm ?? 0) + ef; }
         q.vol += e.vol; q.form += e.form; q.kg += e.kg;
       }
     } else if (it.sk === 'stair') {
@@ -1999,6 +2057,7 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
     q.len *= f; q.area *= f; q.perim *= f; q.vol *= f; q.form *= f; q.kg *= f;
     q.wph *= f; q.wpv *= f; q.blv *= f; q.pea *= f;
     if (q.warea !== undefined) q.warea *= f;
+    if (q.edgeForm) q.edgeForm *= f;
     // (and the figures by type, which the Structure summary's type rows show: they no longer added up to
     // their element - 0.23.2, DeepSeek #10)
     for (const e of q.byTag.values()) { e.len *= f; e.vol *= f; e.form *= f; e.kg *= f; }

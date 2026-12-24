@@ -53,7 +53,7 @@ export function isUnder(tv: TreeView, a: string, h: string): boolean {
 }
 
 /** ops that make a heading made from a group / folder name a real one (no-op for real headings) */
-function materialize(tv: TreeView, hid: string): Op[] {
+export function materialize(tv: TreeView, hid: string): Op[] {
   const h = tv.headingById.get(hid);
   if (!h || !h.virtual) return [];
   const ops: Op[] = h.par ? materialize(tv, h.par) : [];

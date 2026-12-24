@@ -57,7 +57,10 @@
 //      with a height (`ah`), a link to its wall area (`q` = warea), a door's subframe (`q` = sfr). 0.23 would give the room another soffit and other
 //      wall heights, and count the plan area for the wall area. Marked when used (qto/v24.ts).
 //      (Names, deleted projects, filters, people's columns and the scale box need no mark: they change no figure.)
-export const DATA_FORMAT = 15;
+//  16  Takeoff 0.25.0: beams that stop at the column faces (`bcf`), the formwork around a core wall's openings (`dfw`), the
+//      slab off a core wall's height (`cst` on it). 0.24 would count those beams as drawn and leave the other two out.
+//      Marked when used (qto/v25.ts): every new beam take-off has the first.
+export const DATA_FORMAT = 16;
 /** what opening a project marks it with (the formats above it are marked by what needs them) */
 export const BASE_FORMAT = 1;
 /** a take-off with a separate up-down scale */
@@ -89,6 +92,8 @@ export const FORMAT_V22 = 13;
 export const FORMAT_HUB = 14;
 /** a room's part on another sheet, an area with a height, a link to its wall area (0.24.0, qto/v24.ts) */
 export const FORMAT_V24 = 15;
+/** beams to the column faces, formwork around a core wall's openings, the slab off a core wall (0.25.0, qto/v25.ts) */
+export const FORMAT_V25 = 16;
 
 export function cmpVersion(a: string, b: string): number {
   const split = (v: string) => {

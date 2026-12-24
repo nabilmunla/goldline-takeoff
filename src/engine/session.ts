@@ -14,7 +14,8 @@ import { crc32hex } from './crc32';
 import { randomId, safeName, colorFor } from './ids';
 import { Store, type Overwrite } from './store';
 import { holdsFormat24 } from './qto/v24';
-import { FORMAT_V24 } from './version';
+import { holdsFormat25 } from './qto/v25';
+import { FORMAT_V24, FORMAT_V25 } from './version';
 import type { Batch, FsApi, Op, PresenceInfo, ProjectMeta, SyncStatus, Value } from './types';
 
 export interface SessionOptions {
@@ -127,9 +128,12 @@ export interface StepResult {
   end?: boolean;
 }
 
-/** what a person is told after Undo or Redo (null: nothing to tell, it was all done) */
-export function undoText(r: StepResult | null, dir: 'undo' | 'redo'): string | null {
-  if (!r) return null;
+/** what a person is told after Undo or Redo (null: nothing to tell, it was all done). `named` false: to a quantity surveyor,
+ *  who is not told who else is at work (whoIsSeen) */
+export function undoText(all: StepResult | null, dir: 'undo' | 'redo', named = true): string | null {
+  if (!all) return null;
+  const some = (l?: string[]) => (named || !l?.length ? l : ['somebody else']);
+  const r = { ...all, who: some(all.who), passedWho: some(all.passedWho) };
   const undo = dir === 'undo', key = undo ? 'Ctrl+Z' : 'Ctrl+Y', done = undo ? 'Undone' : 'Redone';
   const by = (who?: string[]) => (who?.length ? (who.length > 1 ? who.slice(0, -1).join(', ') + ' and ' + who[who.length - 1] : who[0]) : '');
   const who = by(r.who), several = (r.who?.length ?? 0) > 1;
@@ -316,6 +320,7 @@ export class ProjectSession {
     const seen = this.formatSeen().fmt;
     // (what is in it counts too: a copy made on 0.23.2 from its own backup can have lost the mark)
     if (own && seen < FORMAT_V24 && (this.opts.dataFormat ?? 0) >= FORMAT_V24 && holdsFormat24(this.store)) own = Math.max(own, FORMAT_V24);
+    if (own && seen < FORMAT_V25 && (this.opts.dataFormat ?? 0) >= FORMAT_V25 && holdsFormat25(this.store)) own = Math.max(own, FORMAT_V25);
     if (own && !this.opts.readOnly && seen < own) {
       this.commit([['project', 'fmt', own], ['project', 'fmtBy', this.opts.appVersion ?? null]], undefined, { recordUndo: false });
     }

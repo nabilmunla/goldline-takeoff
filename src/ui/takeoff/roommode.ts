@@ -2,7 +2,7 @@
 // drawing says when it is done. A tiny per-project event bus, like boqnav.ts, so the panel and the
 // canvas don't need each other's props.
 //
-//   k = 'outline'  draw another outline of the room (area tool, polygon / rectangle / circle modes)
+//   k = 'outline'  continue drawing the room: another outline of it (area tool, polygon / rectangle / circle modes)
 //       'addLine'  draw an additional wall finish / skirting along the room's outline (part = its take-off id)
 //       'addArea'  draw an additional floor / ceiling area inside the room (part = its take-off id)
 //       'ceil'     draw the manual ceiling area(s) (part = the ceiling take-off returned by setCeilingModeOps)

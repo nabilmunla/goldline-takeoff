@@ -391,7 +391,7 @@ test('a wall marks the project format 3: 0.14.0 (format 2) opens it view only, 0
     await s.open();
     return s;
   };
-  assert.equal(DATA_FORMAT, 15); // v0.24.0 parts on other sheets, areas with a height; v0.23.0 BOQ hubs; v0.22.0 selling rules; v0.21.0 % of tender lines; v0.20.0 composite resources, packages; v0.19.0 build-up variables, groups, off lines, templates; v0.18.1 substructure, stair types, own figures per segment; v0.18.0 rooms by their ceilings, structure round 2; v0.17.0 structural; v0.16.5: an additional wall as an area; v0.16.4: soffit / bulkheads / upturns (v0.16.0's 4: rooms; format 3 stays what walls mark)
+  assert.equal(DATA_FORMAT, 16); // v0.25.0 beams to the column faces; v0.24.0 parts on other sheets, areas with a height; v0.23.0 BOQ hubs; v0.22.0 selling rules; v0.21.0 % of tender lines; v0.20.0 composite resources, packages; v0.19.0 build-up variables, groups, off lines, templates; v0.18.1 substructure, stair types, own figures per segment; v0.18.0 rooms by their ceilings, structure round 2; v0.17.0 structural; v0.16.5: an additional wall as an area; v0.16.4: soffit / bulkheads / upturns (v0.16.0's 4: rooms; format 3 stays what walls mark)
   const { dir } = await createProject(nodefs, tmp(), 'Walls', 'Omar', 'PC1', []);
   // a plain length: still readable by 0.14.0
   const a = await open(dir, 'Omar', '0.15.0', DATA_FORMAT, BASE_FORMAT);

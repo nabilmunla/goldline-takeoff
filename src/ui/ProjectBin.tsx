@@ -180,7 +180,8 @@ export function DeletedProjects({ auth, projects, onLook }: { auth: Auth; projec
 
 /** over a project that was deleted while it is open here */
 export function DeletedBar({ auth, binned }: { auth: Auth; binned: Binned }) {
-  const by = listAccounts(auth.accounts.store).find((a) => a.username === binned.by)?.name ?? (binned.by || 'an administrator');
+  // (v0.25.0 a quantity surveyor is not told which administrator)
+  const by = (auth.isAdmin && (listAccounts(auth.accounts.store).find((a) => a.username === binned.by)?.name ?? binned.by)) || 'an administrator';
   const d = new Date(binned.t), today = d.toDateString() === new Date().toDateString();
   const at = binned.t ? `${today ? '' : ' on ' + d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} at ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}` : '';
   return (

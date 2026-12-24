@@ -422,7 +422,7 @@ function Shell(props: {
 
   // a report goes to the shared folder the take-offs are kept in (it may name a project)
   const reportDir = auth.isAdmin || auth.account.role !== 'qs' ? auth.roots.qto : auth.roots.team;
-  const userMenu = <UserMenu auth={auth} version={info.version} onSignOut={() => signOut()} onManageUsers={() => { setProject(null); setHomeTab('people'); }} onChangePassword={() => setModal('password')} />;
+  const userMenu = <UserMenu auth={auth} onSignOut={() => signOut()} onManageUsers={() => { setProject(null); setHomeTab('people'); }} onChangePassword={() => setModal('password')} />;
   const totalHead = { name: totalHeadOf(auth.accounts.store), save: auth.isAdmin ? (name: string) => !!auth.accounts.commit(setTotalHeadOps(name), 'Name of the total column') : null };
   return (
     <TotalHead.Provider value={totalHead}>

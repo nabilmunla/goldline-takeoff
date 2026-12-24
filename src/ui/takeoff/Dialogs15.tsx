@@ -25,10 +25,14 @@ import { writeExport } from './exported';
 import { parseNum } from '../format';
 import { Modal } from './Dialogs';
 import { TIcon } from './ticons';
+import { namedAfter, tagName, takesMarks } from './tagtarget';
 import { ColorButton } from './ColorPicker';
+import { openSizeText, type OpenSize } from './openplace';
 
 /** metres shown as millimetres (door and beam sizes are written in mm on drawings) */
 export const mmOf = (v: number | null | undefined) => (v ? String(Math.round(v * 1000 * 10) / 10) : '');
+/** a sill as typed (m): empty or 0 = from the floor; undefined: no size */
+export const sillIn = (s: string): number | undefined => (/^\s*0*(\.0*)?\s*(mm|cm|m)?\s*$/i.test(s) ? 0 : sizeIn(s) ?? undefined);
 const sizeIn = (s: string): number | null | undefined => {
   const t = s.trim();
   if (!t) return null;
@@ -68,9 +72,11 @@ export const SCHED_LABEL: Record<SchedTab, string> = { doors: 'Doors', beam: 'Be
 export function SchedTabs({ tab, onTab }: { tab: SchedTab; onTab?: (t: SchedTab) => void }) {
   if (!onTab) return null;
   return (
-    <div className="seg sched-tabs" data-schedtabs>
-      {(['doors', 'beam', 'col', 'swall', 'wall', 'rwall', 'ftg', 'stair'] as SchedTab[]).map((t) => <button key={t} type="button" className={tab === t ? 'on' : ''} data-schedtab={t} onClick={() => onTab(t)}>{SCHED_LABEL[t]}</button>)}
-    </div>
+    <label className="sched-tabs">Schedule
+      <select className="input sm" data-schedtabs value={tab} onChange={(e) => onTab(e.target.value as SchedTab)}>
+        {(['doors', 'beam', 'col', 'swall', 'wall', 'rwall', 'ftg', 'stair'] as SchedTab[]).map((t) => <option key={t} value={t}>{SCHED_LABEL[t]}{t === 'swall' ? ' (counted)' : t === 'wall' ? ' (drawn)' : ''}</option>)}
+      </select>
+    </label>
   );
 }
 const MEMBER_NOUN: Record<MemberCat, string> = { beam: 'beam', col: 'column', wall: 'core wall', swall: 'shear wall', ftg: 'footing', rwall: 'retaining wall', stair: 'stair' };
@@ -85,10 +91,9 @@ const SIZE_COLS: Record<MemberCat, [SizeF, string][]> = {
 export const typesOf = (model: QtoModel, cat: MemberCat): BeamType[] => (cat === 'beam' ? model.beamTypes : cat === 'col' ? model.colTypes : cat === 'swall' ? model.swTypes : cat === 'ftg' ? model.ftgTypes : cat === 'rwall' ? model.rwTypes : cat === 'stair' ? model.stairTypes : model.wallTypes);
 
 /** beam / column / shear wall types: sizes, steel ratio, colour; import / update from Excel, export; marks on the drawing */
-export function BeamTypesDialog({ model, readOnly, onCommit, onClose, onAutoTag, toast, cat = 'beam', onTab }: {
+export function BeamTypesDialog({ model, readOnly, onCommit, onClose, toast, cat = 'beam', onTab }: {
   model: QtoModel; readOnly: boolean; onCommit: (ops: Op[], label: string) => boolean; onClose: () => void;
-  /** v0.16.6 the marks on the open sheet tag the beam segments they sit by (null: no sheet / no beams on it) */
-  onAutoTag?: (() => void) | null;
+
   toast: (t: ReactNode) => void;
   /** v0.17 which schedule (beams, columns, shear walls) and the tabs to the others */
   cat?: MemberCat;
@@ -182,11 +187,7 @@ export function BeamTypesDialog({ model, readOnly, onCommit, onClose, onAutoTag,
         {/* v0.18.1 (Feedback 3, 7: "it can be filtered and/or grouped by headings and subheadings") where a type is used: under these headings */}
         <HeadsFilter model={model} heads={heads} onChange={setHeads} />
         <div className="grow" />
-        {!readOnly && onAutoTag !== undefined && (
-          <button className="btn sm" data-beamautotag disabled={!onAutoTag || !types.length} onClick={() => onAutoTag?.()} title={!types.length ? 'Add the types first' : !onAutoTag ? `Open a sheet with ${noun}s measured on it` : `Find the ${noun} marks on the open sheet: each tags the ${noun} it sits by - shown first, kept when you say`}>
-            <TIcon k="auto" /> Tag {noun}s from their marks
-          </button>
-        )}
+
         {types.length > 0 && <button className="btn sm" data-schedexport onClick={exportIt}><TIcon k="excel" /> Export…</button>}
         {!readOnly && <button className="btn sm" data-beamimport disabled={busy} onClick={pick}><TIcon k="excel" /> {types.length ? 'Update from Excel…' : 'Import from Excel…'}</button>}
       </div>
@@ -791,7 +792,9 @@ function DoorImport({ model, files, onBack, onCommit }: { model: QtoModel; files
  * Where a door / an opening was clicked on a wall: pick the door's tag (type to find it, or a new tag
  * to add it to the schedule), or give an opening's size. Opens at the click.
  */
-export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, room, counter }: {
+export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, room, counter, conc, next, sizes = [], also = [] }: {
+  /** v0.25 on a concrete wall: no lintel over it */
+  conc?: boolean;
   k: 'door' | 'open';
   at: [number, number];
   model: QtoModel;
@@ -799,8 +802,14 @@ export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, 
   current?: { door: string | null; tag: string; w: number | null; h: number | null; lint: boolean; sill?: number | null } | null;
   onClose: () => void;
   /** a door from the schedule (id), or a new tag with its structural size (added to the schedule) */
-  onDoor: (d: { id: string } | { tag: string; sw: number | null; sh: number | null }, lint: boolean) => void;
-  onOpen: (o: { w: number; h: number; tag: string; sill?: number }, lint: boolean) => void;
+  onDoor: (d: { id: string } | { tag: string; sw: number | null; sh: number | null }, lint: boolean, also: string[]) => void;
+  onOpen: (o: OpenSize, lint: boolean, also: string[]) => void;
+  /** opened from the bar: for the next clicks, not for a spot */
+  next?: boolean;
+  /** v0.25.0 (S1) the sizes used last: a click takes one */
+  sizes?: OpenSize[];
+  /** v0.25.0 (S2) the rooms beside the wall here: ticked, the door / opening corrects their finishes too */
+  also?: { shape: string; name: string }[];
   /** v0.16.1 a door counted with the Count tool (not on a wall): counted in the schedule, no lintel */
   counter?: boolean;
   /** v0.16: in a room - it corrects the room's finishes only (no lintel); an opening has a sill */
@@ -813,6 +822,8 @@ export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, 
   const [nw, setNw] = useState(mmOf(current?.w));
   const [nh, setNh] = useState(mmOf(current?.h));
   const [ns, setNs] = useState(mmOf(current?.sill));
+  const [notIn, setNotIn] = useState<string[]>([]);
+  const alsoIn = also.map((r) => r.shape).filter((x) => !notIn.includes(x));
   const box = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLInputElement>(null);
   // opened by a click on the drawing: the click's own mousedown gives the drawing the keyboard after
@@ -832,13 +843,15 @@ export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, 
   const sel = pick && pick.q === q ? pick.i : isNew ? -1 : 0;
   const setSel = (i: number) => setPick({ q, i });
   const w = sizeIn(nw), h = sizeIn(nh);
-  // (v0.16 a room's opening: its sill height - empty or 0 = from the floor, an arch)
-  const sill = !room ? 0 : /^\s*0*(\.0*)?\s*(mm|cm|m)?\s*$/i.test(ns) ? 0 : sizeIn(ns);
-  const okSize = !!w && !!h && sill !== undefined && sill !== null;
-  const pickDoor = (d: DoorRow) => onDoor({ id: d.id }, lint);
+  // (v0.16 its sill height - empty or 0 = from the floor, an arch; v0.25.0 asked wherever it goes: a skirting runs on under it)
+  const sill = sillIn(ns);
+  const okSize = !!w && !!h && sill !== undefined;
+  const pickDoor = (d: DoorRow) => onDoor({ id: d.id }, lint, alsoIn);
   // (a size that is not one - "abc" - is not dropped silently: the Add button is off, and so is Enter)
-  const addNew = () => { if (isNew && w !== undefined && h !== undefined) onDoor({ tag: q.trim(), sw: w || null, sh: h || null }, lint); };
-  const doOpen = () => { if (okSize) onOpen({ w: w!, h: h!, tag: q.trim(), ...(room ? { sill: sill as number } : {}) }, lint); };
+  const addNew = () => { if (isNew && w !== undefined && h !== undefined) onDoor({ tag: q.trim(), sw: w || null, sh: h || null }, lint, alsoIn); };
+  const doOpen = () => { if (okSize) onOpen({ w: w!, h: h!, tag: q.trim(), sill: sill! }, lint, alsoIn); };
+  /** the row of the last sizes the arrows are on */
+  const [si, setSi] = useState(-1);
   // the row Enter takes: with a tag that is not in the schedule typed, none (-1: Enter adds the new tag)
   // until an arrow key goes into the rows found - typing part of a tag to find it then picking it with
   // the arrows must work (it used to: arrows did nothing and Enter added "D1" to the schedule)
@@ -850,9 +863,11 @@ export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, 
       setPick((p) => ({ q, i: Math.max(lo, Math.min(shown.length - 1, (p && p.q === q ? p.i : lo === -1 ? -1 : 0) + by)) }));
       return;
     }
+    if (k === 'open' && sizes.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setSi((i) => Math.max(-1, Math.min(sizes.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))); return; }
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (k === 'open') doOpen();
+      if (k === 'open' && sizes[si]) onOpen(sizes[si], lint, alsoIn);
+      else if (k === 'open') doOpen();
       else if (sel >= 0 && shown[sel] && !(e.target as HTMLElement).closest('.opick-new')) pickDoor(shown[sel]);
       else if (isNew) addNew();
     }
@@ -873,7 +888,7 @@ export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, 
   return (
     <div className="scrim lite" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={box} className="opick" style={{ left: at[0] + 12, top: at[1] + 12 }} onKeyDown={onKey}>
-        <div className="mh">{k === 'door' ? (current ? 'Change the door' : 'Door here') : current ? 'Change the opening' : 'Opening here'}</div>
+        <div className="mh">{k === 'door' ? (current ? 'Change the door' : next ? 'Door for the next clicks' : 'Door here') : current ? 'Change the opening' : next ? 'Opening for the next clicks' : 'Opening here'}</div>
         {k === 'door' ? (
           <>
             <input ref={first} className="input sm" autoFocus placeholder="Door tag (type to find, or a new tag)" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -902,26 +917,35 @@ export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, 
           </>
         ) : (
           <>
+            {sizes.length > 0 && (
+              <div className="opick-list" data-lastsizes>
+                {sizes.map((o, i) => <button key={openSizeText(o)} className={'mi' + (i === si ? ' on' : '')} onClick={() => onOpen(o, lint, alsoIn)}>{openSizeText(o)}</button>)}
+              </div>
+            )}
             <div className="opick-sz">
-              <input ref={first} className="input sm num" autoFocus placeholder="W mm" value={nw} onChange={(e) => setNw(e.target.value)} />
+              <input ref={first} className="input sm num" autoFocus placeholder="W mm" value={nw} onChange={(e) => { setNw(e.target.value); setSi(-1); }} />
               <span>×</span>
               <input className="input sm num" placeholder="H mm" value={nh} onChange={(e) => setNh(e.target.value)} />
             </div>
-            {room && (
-              <div className="opick-sz">
-                <span>Sill</span>
-                <input className="input sm num" data-sill placeholder="0" value={ns} onChange={(e) => setNs(e.target.value)} />
-                <span className="faint">0 = from the floor (an arch)</span>
-              </div>
-            )}
+            <div className="opick-sz">
+              <span>Sill</span>
+              <input className="input sm num" data-sill placeholder="0" value={ns} onChange={(e) => setNs(e.target.value)} />
+              <span className="faint">0 = from the floor (an arch)</span>
+            </div>
             <input className="input sm" placeholder="Name (optional: W1, louvre…)" value={q} onChange={(e) => setQ(e.target.value)} />
             <p className="hint">{room ? 'Corrects the room’s finishes only — never counted. Sizes in mm (1200) or m (1.2).' : 'Comes off the wall as a minus in its segment list. Sizes in mm (1200) or m (1.2).'}</p>
           </>
         )}
-        {counter ? <p className="hint">Not on a wall (core, partition): counted in the door schedule, no lintel. The next clicks count the same door.</p> : room ? (k === 'door' ? <p className="hint">In a room: it corrects the room’s finishes only, never a door count.</p> : null) : <label className="check tp"><input type="checkbox" checked={lint} onChange={(e) => setLint(e.target.checked)} /> Lintel over it</label>}
+        {also.length > 0 && (
+          <div className="opick-also" data-alsoin title="It corrects the finishes of these rooms. It is counted once, on the wall.">
+            <span>Also in</span>
+            {also.map((r) => <label key={r.shape} className="check tp"><input type="checkbox" checked={!notIn.includes(r.shape)} onChange={(e) => setNotIn(e.target.checked ? notIn.filter((x) => x !== r.shape) : [...notIn, r.shape])} /> {r.name}</label>)}
+          </div>
+        )}
+        {counter ? <p className="hint">Not on a wall (core, partition): counted in the door schedule, no lintel. The next clicks count the same door.</p> : room ? (k === 'door' ? <p className="hint">In a room: it corrects the room’s finishes only, never a door count.</p> : null) : conc ? null : <label className="check tp"><input type="checkbox" checked={lint} onChange={(e) => setLint(e.target.checked)} /> Lintel over it</label>}
         <div className="opick-act">
           <button className="btn sm" onClick={onClose}>Cancel <kbd>Esc</kbd></button>
-          {k === 'open' && <button className="btn sm primary" disabled={!okSize} onClick={doOpen}>{current ? 'Save' : 'Put it here'} <kbd>↵</kbd></button>}
+          {k === 'open' && <button className="btn sm primary" disabled={!okSize} onClick={doOpen}>{current ? 'Save' : next ? 'Use it' : 'Put it here'} <kbd>↵</kbd></button>}
         </div>
       </div>
     </div>
@@ -933,14 +957,16 @@ export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, 
  * Auto-count by tag on this sheet: the tag is looked for in the sheet's text; what is found is shown on the
  * drawing to keep or leave out, one by one, before anything is counted.
  */
-export function AutoCountDialog({ target, isDoor, find, onClose, onShow }: {
-  /** the count take-off in use (its name), if any */
-  target: string | null;
+export function AutoCountDialog({ items, active, isDoor, find, onClose, onShow }: {
+  items: readonly TItem[];
+  /** the take-off measured into now, if any */
+  active: TItem | null;
   /** v0.16.2: door mode is on - a tag of the door schedule is counted as that door, in "Doors (not on walls)" */
   isDoor?: (text: string) => boolean;
   find: (q: string, mode: TagMode) => Promise<Found[]>;
   onClose: () => void;
-  onShow: (found: Found[], q: string, perTag: boolean) => void;
+  /** into: a take-off chosen in place of the one with the tag's own name */
+  onShow: (found: Found[], q: string, perTag: boolean, into: string | null) => void;
 }) {
   const [q, setQ] = useState('');
   const [mode, setMode] = useState<TagMode>('exact');
@@ -948,6 +974,7 @@ export function AutoCountDialog({ target, isDoor, find, onClose, onShow }: {
   const [res, setRes] = useState<{ q: string; found: Found[] } | null>(null);
   const [off, setOff] = useState<Set<string>>(new Set());
   const [perTag, setPerTag] = useState(true);
+  const [into, setInto] = useState('');
   const groups = res ? byTag(res.found) : [];
   const go = async () => {
     if (!q.trim()) return;
@@ -956,6 +983,7 @@ export function AutoCountDialog({ target, isDoor, find, onClose, onShow }: {
       const found = await find(q.trim(), mode);
       setRes({ q: q.trim(), found });
       setOff(new Set());
+      setInto('');
       // a take-off per tag when the tags are types that repeat (D1 ×12, D2 ×5); not when each tag is one door
       // (a plan's door ids - D-A0101-A, D-A0102-A: 126 take-offs of one each)
       const g = byTag(found);
@@ -968,6 +996,10 @@ export function AutoCountDialog({ target, isDoor, find, onClose, onShow }: {
   const doorGroups = isDoor ? keptGroups.filter((g) => isDoor(g.text)) : [];
   const others = keptGroups.filter((g) => !doorGroups.includes(g));
   const many = others.length > 1;
+  // (v0.25.0 a tag goes into the take-off with its own name; the one measured into is the second choice)
+  const name = res && kept.length ? tagName(kept, res.q) : '';
+  const own = namedAfter(items, name, active);
+  const other = takesMarks(active) && active.id !== own?.id ? active : null;
   return (
     <Modal title="Count by tag on this sheet" onClose={onClose} sub="Finds a tag written on the sheet (door marks, fixture codes, room numbers…). Each one found is shown on the drawing: click any to leave it out, then count the rest.">
       <div className="acrow">
@@ -999,12 +1031,17 @@ export function AutoCountDialog({ target, isDoor, find, onClose, onShow }: {
       {res && kept.length > 0 && (
         <p className="hint" style={{ marginTop: 8 }}>
           {doorGroups.length > 0 && <>{doorGroups.map((g) => g.text).join(', ')}: counted as {doorGroups.length > 1 ? 'doors' : 'a door'} of the door schedule, into “{DOOR_COUNTER_NAME}”.{others.length > 0 ? ' ' : ''}</>}
-          {others.length > 0 && <>{doorGroups.length > 0 ? 'The rest: into ' : 'Into '}{many && perTag ? 'a count take-off per tag' : target ? <>“{target}”</> : <>a new count take-off “{others[0]?.text}”</>}.</>}
+          {others.length > 0 && <>{doorGroups.length > 0 ? 'The rest: into ' : 'Into '}{many && perTag ? 'a count take-off per tag.' : other ? (
+            <select className="input sm" style={{ width: 'auto', color: 'var(--text)' }} data-taginto aria-label="Into which take-off" value={into} onChange={(e) => setInto(e.target.value)}>
+              <option value="">{own ? '' : 'new take-off '}“{name}”</option>
+              <option value={other.id}>“{other.name}”, measured into now</option>
+            </select>
+          ) : own ? <>“{own.name}”.</> : <>a new count take-off “{name}”.</>}</>}
         </p>
       )}
       <div className="actions">
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={!kept.length} onClick={() => onShow(kept, res!.q, many && perTag)}>Show the {kept.length || ''} on the drawing</button>
+        <button className="btn primary" disabled={!kept.length} onClick={() => onShow(kept, res!.q, many && perTag, other && into === other.id && !(many && perTag) ? into : null)}>Show the {kept.length || ''} on the drawing</button>
       </div>
     </Modal>
   );

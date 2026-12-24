@@ -1,15 +1,15 @@
 // v0.24 (item 2) the scale of the sheet: one popover on the chip above the drawing (S opens it too). Type it, take the sheet's
-// own words for it, or measure it; for this sheet, this folder's or every sheet without one.
+// own words for it (ScaleField), or measure it; for this sheet, this folder's or every sheet without one.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { QtoModel } from '../../engine/qto/model';
 import { scaleFromRatio } from '../../engine/qto/geometry';
-import { paperText, scaleTargetsOf, typedRatio, type PageAt, type ScaleScope } from '../../engine/qto/pagescale';
-import { shapesLosingScale } from '../../engine/qto/drawaids';
+import { pageScaleOps, paperText, scaleTargetsOf, typedRatio, type PageAt, type ScaleScope } from '../../engine/qto/pagescale';
+import { shapesChangedBy } from '../../engine/qto/scalechange';
 import { parseNum } from '../format';
 import { Popover } from './Popover';
+import { ScaleAsk, ScaleField, type ScaleChange } from './ScaleField';
 import { TIcon } from './ticons';
 
-export const TYPED = [20, 50, 75, 100, 200, 500];
 export interface ScaleSet { sc: number; label: string; y: { sc: number; label: string } | null; scope: ScaleScope }
 const ratioText = (n: number) => '1:' + String(n);
 
@@ -60,31 +60,25 @@ function Body({ model, cur, sheets, label, note, page, detected, picture, armed,
   const [two, setTwo] = useState<string | null>(null);
   const [scope, setScope] = useState<ScaleScope>('page');
   /** shapes are measured on it: said before anything changes */
-  const [ask, setAsk] = useState<{ s: ScaleSet; n: number; to: string } | null>(null);
+  const [ask, setAsk] = useState<{ s: ScaleSet; q: ScaleChange } | null>(null);
   const box = useRef<HTMLInputElement>(null);
-  const go = useRef<HTMLButtonElement>(null);
   useEffect(() => { box.current?.focus(); }, []);
-  useEffect(() => { if (ask) go.current?.focus(); }, [ask]);
   const n = typedRatio(text, parseNum), n2 = two === null ? null : typedRatio(two, parseNum);
   const wide = (s: ScaleScope) => { const t = scaleTargetsOf(model, cur, sheets, s); return t.targets.length - 1; };
   const [inGroup, inAll] = [wide('group'), wide('all')];
   const set = (x: number | null, y: number | null = null) => {
     if (!x) return;
     const s: ScaleSet = { sc: scaleFromRatio(x), label: ratioText(x), y: y && y !== x ? { sc: scaleFromRatio(y), label: ratioText(y) } : null, scope };
-    const to = s.y ? `X ${s.label} · Y ${s.y.label}` : s.label;
-    const shapes = label && label !== to ? shapesLosingScale(model, cur.dwg, cur.pg).length : 0;
-    if (shapes) setAsk({ s, n: shapes, to });
+    // (the sheet open only: a wider choice goes on sheets without a scale, nothing measured there changes)
+    const c = pageScaleOps(model, { targets: [cur], sc: s.sc, label: s.label, y: s.y });
+    const shapes = shapesChangedBy(model, c.ops);
+    if (shapes) setAsk({ s, q: { n: shapes, from: label, to: c.text } });
     else onSet(s);
   };
+  /** (a picture's paper size is a guess: what is written on it is no help) */
+  const fromSheet = picture ? [] : detected;
   const typed = () => { if (n && (two === null || n2)) set(n, n2); };
-  if (ask) return (
-    <div data-scaleask>
-      <h4>{ask.n} shape{ask.n === 1 ? ' changes' : 's change'} with it</h4>
-      <p className="big">{label} → <b>{ask.to}</b></p>
-      <p className="d">Their lengths and areas are worked out again. One Ctrl+Z puts it back.</p>
-      <div className="actions"><button className="btn" onClick={() => setAsk(null)}>Back</button><button ref={go} className="btn primary" data-scaleset onClick={() => onSet(ask.s)}>Set {ask.to}</button></div>
-    </div>
-  );
+  if (ask) return <ScaleAsk q={ask.q} onBack={() => setAsk(null)} onSet={() => onSet(ask.s)} />;
   const pick = (k: ScaleScope, words: ReactNode, off = false) => (
     <label className={'check' + (off ? ' off' : '')}><input type="radio" name="scalescope" checked={scope === k} disabled={off} data-scalescope={k} onChange={() => setScope(k)} /> <span>{words}</span></label>
   );
@@ -95,14 +89,10 @@ function Body({ model, cur, sheets, label, note, page, detected, picture, armed,
       {picture && <p className="warnline" data-picture>This is a picture, its paper size is a guess. Measure two points.</p>}
       <form className="typed" onSubmit={(e) => { e.preventDefault(); typed(); }}>
         <span className="one">{two === null ? '1 :' : 'Across 1 :'}</span>
-        <input ref={box} className="input" data-scaletext inputMode="decimal" placeholder="e.g. 75" value={text} onChange={(e) => setText(e.target.value)} aria-label="Scale, 1 to" />
-        {two !== null && <><span className="one">Up-down 1 :</span><input className="input" data-scaletext-y inputMode="decimal" value={two} onChange={(e) => setTwo(e.target.value)} aria-label="Up-down scale, 1 to" /></>}
+        <ScaleField input={box} value={text} onChange={setText} onEnter={typed} onPick={(r) => (two === null ? set(r) : setText(String(r)))} detected={fromSheet} now={label} label="Scale, 1 to" />
+        {two !== null && <><span className="one">Up-down 1 :</span><ScaleField hook="data-scaletext-y" value={two} onChange={setTwo} onEnter={typed} onPick={(r) => setTwo(String(r))} detected={fromSheet} label="Up-down scale, 1 to" /></>}
         <button className="btn primary" data-scalego disabled={!n || (two !== null && !n2)}>Set</button>
       </form>
-      <div className="presets">{TYPED.map((r) => <button key={r} className={'chip' + (label === ratioText(r) ? ' on' : '')} data-scalepreset={r} onClick={() => (two === null ? set(r) : setText(String(r)))}>1:{r}</button>)}</div>
-      {detected.length > 0 && !picture && (
-        <div className="fromsheet"><span>From the sheet:</span>{detected.slice(0, 3).map((r) => <button key={r} className="btn sm" data-scalefrom={r} onClick={() => set(r)}>Use 1:{r}</button>)}</div>
-      )}
       <fieldset className="scope"><legend>Use it for</legend>
         {pick('page', 'this sheet')}
         {inGroup > 0 && inGroup < inAll && pick('group', <>this folder’s sheets without a scale <span className="faint">(+{inGroup})</span></>)}

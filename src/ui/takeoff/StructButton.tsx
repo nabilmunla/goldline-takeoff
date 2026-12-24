@@ -8,8 +8,8 @@ export type StructTool = 'beam' | 'col' | 'sw' | 'slab' | 'drop' | 'shear' | 'ft
 export const STRUCT_TOOLS: { k: StructTool; label: string; icon: string; key?: string; hint: string; grp?: string }[] = [
   { k: 'beam', label: 'Beam', icon: 'beam', key: 'E', hint: 'Beams by type: concrete, formwork, steel (upstands: tick "Upstand" on the take-off)' },
   { k: 'col', label: 'Column', icon: 'column', hint: 'Click each column: its type from the column schedule (or all at once from the C1, C2 marks on the sheet), × the height' },
-  { k: 'sw', label: 'Shear wall', icon: 'swall', hint: 'Click each shear wall, like columns: its type gives length × thickness, × the height' },
-  { k: 'shear', label: 'Core wall', icon: 'shear', hint: 'Draw it as a wall: length × height × its type\'s thickness; formwork both faces; D / O for openings' },
+  { k: 'sw', label: 'Shear wall (counted)', icon: 'swall', hint: 'Click each shear wall, like columns: its type gives length × thickness, × the height' },
+  { k: 'shear', label: 'Core wall (drawn)', icon: 'shear', hint: 'Draw it as a wall: length × height × its type\'s thickness; formwork both faces; D / O for openings' },
   { k: 'rw', label: 'Retaining wall', icon: 'rw', hint: 'Draw it as a wall: length × height × its type\'s thickness; formwork both faces; waterproofing on one face or both, under it; D / O for openings' },
   { k: 'slab', label: 'Slab', icon: 'slab', hint: 'Draw the slab as an area: × its thickness = concrete; soffit and edges = formwork; steel by ratio; A254 mesh as an option', grp: 'Floors' },
   { k: 'sog', label: 'Slab on grade', icon: 'sog', hint: 'Draw it as an area: × its thickness = concrete; edges = formwork; mesh, waterproofing, blinding and polythene under it as options' },

@@ -29,7 +29,7 @@ const SQ = [0, 0, 6, 0, 6, 4, 0, 4];
 test('naming a room takes the last one\'s settings only while nothing at all is set in it', () => {
   const room = (f: F) => model([...base, ...item('ti:r', 'room', f)]).fin.roomById.get('ti:r')!;
   assert.ok(roomIsBlank(room({ cs: true })) && roomIsBlank(room({})), 'as made');
-  const typed: F = { cm: 'manual', gm: 'all', pm: 'up', ppf: true, bn: true };
+  const typed: F = { cm: 'manual', gm: 'all', pm: 'up', ppf: true, bn: true, cfw: true };
   const NUM = ['hw', 'hs', 'pu', 'pl', 'ch', 'rmh', 'fe', 'php'];
   for (const k of ROOM_SETTING_FIELDS) {
     if (k === 'cs') continue; // (how the room was made, not something set)

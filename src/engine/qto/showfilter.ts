@@ -20,8 +20,8 @@ export type WhatKey = 'floor' | 'skirting' | 'wall' | 'ceiling' | 'soffit' | 'bu
 /** in the order of the What menu, with its words */
 export const WHAT_KEYS: WhatKey[] = ['floor', 'skirting', 'wall', 'ceiling', 'soffit', 'bulkhead', 'gap', 'wp', 'block', 'door', 'struct', 'other'];
 export const WHAT_LABEL: Record<WhatKey, string> = {
-  floor: 'Floors', skirting: 'Skirting', wall: 'Walls', ceiling: 'False ceilings', soffit: 'Soffits', bulkhead: 'Bulkheads', gap: 'Shadow gaps',
-  wp: 'Waterproofing', block: 'Blockwork', door: 'Doors and openings', struct: 'Structure', other: 'Other take-offs',
+  floor: 'Floors', skirting: 'Skirting', wall: 'Wall finishes', ceiling: 'False ceilings', soffit: 'Soffits', bulkhead: 'Bulkheads', gap: 'Shadow gaps',
+  wp: 'Waterproofing', block: 'Blockwork walls', door: 'Doors and openings', struct: 'Structure', other: 'Other take-offs',
 };
 
 /** The four parts are combined with "and"; inside one part, with "or". Never changed in place: a new object per change. */
@@ -108,6 +108,20 @@ export function whatsOf(m: QtoModel, it: TItem): ReadonlySet<WhatKey> {
   const room = it.kind === 'room' ? it.id : it.rk === 'link' ? it.rm ?? '' : '';
   for (const f of m.fin.qty.get(room)?.finishes ?? []) if (it.kind === 'room' || f.key === it.id) out.add(whatOfFinish(m, room, f));
   return out;
+}
+
+const IN_ROOMS: WhatKey[] = ['floor', 'skirting', 'wall', 'ceiling', 'soffit', 'bulkhead', 'gap', 'wp'];
+/**
+ * v0.25.0 the Show menu: what this take-off has, and what can be asked for. With rooms, a finish none of them has can be too
+ * (they are hatched then); anything else that is not there would only leave an empty drawing.
+ */
+export function whatsHere(m: QtoModel): { has: ReadonlySet<WhatKey>; offer: WhatKey[] } {
+  const has = new Set<WhatKey>();
+  for (const it of m.items) for (const k of whatsOf(m, it)) has.add(k);
+  // (doors and openings placed on walls and in rooms are no take-offs of their own)
+  for (const l of m.openingsByShape.values()) if (l.length) { has.add('door'); break; }
+  const rooms = m.items.some((it) => it.kind === 'room');
+  return { has, offer: WHAT_KEYS.filter((k) => has.has(k) || (rooms && IN_ROOMS.includes(k))) };
 }
 
 // ------------------------------------------------------------------ what passes

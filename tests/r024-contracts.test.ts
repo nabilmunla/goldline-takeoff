@@ -8,7 +8,7 @@ import { buildQtoModel, type QtoModel } from '../src/engine/qto/model';
 import { summarize, summarizeByType, miscSummary } from '../src/engine/qto/finishes';
 import { takeoffTotals } from '../src/engine/qto/bridge';
 import { shareOut, round3, splitItem, splitFinish, splitAtom, splitTargets, type Split } from '../src/engine/qto/peoplesplit';
-import { NO_FILTER, WHAT_KEYS, WHAT_LABEL, filterWords, isOn, shapeShown, shownAtoms, shownFinish, shownQty, shownTarget, whatOf, whatOfFinish, whatsOf, type ShowFilter } from '../src/engine/qto/showfilter';
+import { NO_FILTER, WHAT_KEYS, WHAT_LABEL, filterWords, isOn, shapeShown, shownAtoms, shownFinish, shownQty, shownTarget, whatOf, whatOfFinish, whatsHere, whatsOf, type ShowFilter } from '../src/engine/qto/showfilter';
 import { coverageOf } from '../src/engine/qto/coverage';
 import { alignBetween, ghostsOn, nearlyWhole, placeOf, toOutline } from '../src/engine/qto/crosssheet';
 import { binOps, isBinned, renameOps, restoreOps, shownName } from '../src/engine/projbin';
@@ -100,6 +100,14 @@ test('every split is whole; the filter hides what it leaves out and changes no f
   assert.deepEqual(summarize(m, ['room'], undefined, shown), summarize(m, ['room']));
   assert.deepEqual(summarizeByType(m, undefined, shown), summarizeByType(m));
   assert.deepEqual(miscSummary(m, undefined, shown), miscSummary(m));
+});
+
+test('v0.25.0 the Show menu offers what is there: blockwork with doors placed on it is not "Walls: none yet, Doors: none"', () => {
+  const m = job(), only = (kinds: string[], doors: boolean) => whatsHere({ ...m, items: m.items.filter((i) => kinds.includes(i.kind)), openingsByShape: new Map(doors ? [['sh:w', [{ id: 'do:1' }]]] : []) } as unknown as typeof m);
+  assert.deepEqual(only(['wall'], true).offer, ['block', 'door']);
+  assert.deepEqual(only(['wall'], false).offer, ['block']);
+  // with a room, every finish of rooms can be asked for: the rooms without it are hatched
+  assert.ok(whatsHere(m).offer.includes('bulkhead') && !whatsHere(m).has.has('bulkhead'));
 });
 
 test('what a thing is; the sign says it in the same words everywhere', () => {

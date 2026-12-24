@@ -1,10 +1,10 @@
 // v0.24 (items 3 and 5) the one filter of the open take-off (qto/showfilter.ts), as it is worked: its state (useFilter),
-// the button What ▾, and the sign "Showing only: …". People ▾ is in People16.tsx. The same buttons and the same sign serve
+// the button Show ▾, and the sign "Showing only: …". People ▾ is in People16.tsx. The same buttons and the same sign serve
 // the drawing, the list, the BOQ tab and Finalize: set in one, it holds in all.
 // Screen only: nothing here goes into a link, a total that is stored, or a file for the consultant.
 import { useMemo, useRef, useState } from 'react';
 import type { QtoModel } from '../../engine/qto/model';
-import { NO_FILTER, WHAT_KEYS, WHAT_LABEL, filterWords, isOn, whatsOf, type ShowFilter, type WhatKey } from '../../engine/qto/showfilter';
+import { NO_FILTER, WHAT_KEYS, WHAT_LABEL, filterWords, isOn, whatsHere, type ShowFilter, type WhatKey } from '../../engine/qto/showfilter';
 import { Popover } from './Popover';
 
 /** the filter and what changes it, handed to everything that shows it (`filter` = ctl.f, for the engine's functions) */
@@ -58,17 +58,15 @@ export function useFilter(o: { model: QtoModel; projectId: string; qs: boolean; 
   };
 }
 
-/** What ▾: floors, false ceilings, … (several can be ticked) */
+/** Show ▾: floors, false ceilings, … (several can be ticked) */
 export function WhatButton({ ctl, model, className }: { ctl: FilterCtl; model: QtoModel; className?: string }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const { what, only } = ctl.f;
-  /** what this take-off has of it (looked for when the menu opens) */
-  const has = useMemo(() => {
-    const s = new Set<WhatKey>();
-    if (open) for (const it of model.items) for (const k of whatsOf(model, it)) s.add(k);
-    return s;
-  }, [open, model]);
+  /** (looked for when the menu opens) */
+  const here = useMemo(() => (open ? whatsHere(model) : null), [open, model]);
+  // (what is ticked stays in sight, to be taken off)
+  const rows = here ? WHAT_KEYS.filter((k) => here.offer.includes(k) || what?.has(k)) : [], rest = here ? WHAT_KEYS.filter((k) => !rows.includes(k)) : [];
   const tick = (k: WhatKey) => {
     const n = new Set(what ?? []);
     n.has(k) ? n.delete(k) : n.add(k);
@@ -79,7 +77,7 @@ export function WhatButton({ ctl, model, className }: { ctl: FilterCtl; model: Q
     <>
       <button ref={btn} className={'btn sm ghost fltbtn' + (what || only ? ' on' : '') + (open ? ' open' : '') + (className ? ' ' + className : '')} data-what-btn
         title="What is shown: floors, false ceilings, bulkheads … on the drawing, in the list and in Finalize" onClick={() => setOpen((x) => !x)}>
-        <span>What</span>
+        <span>Show:</span>
         <span className="pst">{only ? 'one thing' : !what ? 'all' : now.length === 1 ? WHAT_LABEL[now[0]] : now.length + ' picked'}</span>
         <span className="car">▾</span>
       </button>
@@ -88,14 +86,15 @@ export function WhatButton({ ctl, model, className }: { ctl: FilterCtl; model: Q
           <button className={'mi' + (!what && !only ? ' on' : '')} data-what-all onClick={() => ctl.set({ what: null, only: null })}><span className="ck">{!what && !only ? '✓' : ''}</span><span className="lb">All</span></button>
           {only && <button className="mi on" data-what-only onClick={() => ctl.set({ only: null })}><span className="ck">✓</span><span className="lb">Only the one picked with "Show only this"</span><span className="faint">✕</span></button>}
           <div className="msep" />
-          {WHAT_KEYS.map((k) => (
-            <label key={k} className={'pm-row check tp' + (has.has(k) ? '' : ' none')} data-what={k}>
+          {rows.map((k) => (
+            <label key={k} className={'pm-row check tp' + (here!.has.has(k) ? '' : ' none')} data-what={k}>
               <input type="checkbox" checked={!!what?.has(k)} onChange={() => tick(k)} />
               <span className="lb">{WHAT_LABEL[k]}</span>
-              {!has.has(k) && <span className="faint">{k === 'door' ? 'none from the schedule' : 'none yet'}</span>}
+              {!here!.has.has(k) && <span className="faint">none yet</span>}
             </label>
           ))}
-          <div className="pm-note">On the drawing, rooms without what is ticked are hatched.</div>
+          {rest.length > 0 && <div className="pm-note" data-what-rest>Nothing measured yet of: {rest.map((k) => WHAT_LABEL[k].toLowerCase()).join(', ')}.</div>}
+          {model.items.some((it) => it.kind === 'room') && <div className="pm-note">On the drawing, rooms without what is ticked are hatched.</div>}
         </div>
       </Popover>
     </>

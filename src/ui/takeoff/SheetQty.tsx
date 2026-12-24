@@ -4,7 +4,8 @@
 // header, resized by its corner; where it is and its size are kept on this PC.
 import { activeWin } from '../popout';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KIND_LABEL, itemKindLabel, MEASURE_UNIT, isLineKind, mainMeasure, measureOf, segLensAt, shapeQtyAt, type QtoModel, type Shape } from '../../engine/qto/model';
+import { KIND_LABEL, itemKindLabel, MEASURE_UNIT, isLineKind, mainMeasure, measureOf, shapeQtyAt, type QtoModel, type Shape } from '../../engine/qto/model';
+import { segCountedAt } from '../../engine/qto/beamends';
 import { leavesInOrder } from '../../engine/qto/headings';
 import { sheetQty } from '../../engine/qto/listops';
 import { areaShapes } from '../../engine/qto/sheetshapes';
@@ -172,12 +173,12 @@ export function SheetQtyTable({ model, dwg, pg, flt, hiddenItems, ownerHidden, s
                   );
                 }
                 // a line (length, wall, beam): each segment's length
-                const sl = segLensAt(model, s);
+                const sl = segCountedAt(model, it, s);
                 return (
                   <div key={s.id}>
                     <div className={'sq-row sub' + (selected.has(s.id) ? ' on' : '')} data-sq-shape={s.id} onClick={(e) => onPickShape(s, e.ctrlKey || e.metaKey || e.shiftKey)}>
                       <span className="nm">Line {n}{rep} · {sl.lens.length} segment{sl.lens.length === 1 ? '' : 's'}</span>
-                      <span className="qv num">{sq.scaled ? <>{fq(sq.len * s.m, 'len')} <small>m</small></> : 'no scale'}</span>
+                      <span className="qv num">{sq.scaled ? <>{fq((sl.off ? sl.off.reduce((l, x) => l - x, sq.len) : sq.len) * s.m, 'len')} <small>m</small></> : 'no scale'}</span>
                     </div>
                     {sl.lens.length > 1 && sl.lens.map((L, i) => (
                       <div key={i} className={'sq-row sq-seg' + (segHi && segHi.shape === s.id && segHi.segs.length === 1 && segHi.segs[0] === i ? ' on' : '')} data-sq-seg={s.id + ':' + i} onClick={() => onPickSeg(s, i)}>

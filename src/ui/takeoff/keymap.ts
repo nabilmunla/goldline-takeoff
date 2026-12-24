@@ -39,7 +39,8 @@ export const QTO_KEYS: KeySection[] = [
   {
     title: 'Selecting (Select tool)',
     rows: [
-      { keys: ['Click'], what: 'Select a shape · Shift+click / Ctrl+click: add or take it out' },
+      { keys: ['Click'], what: 'Select a shape: its edge, else the smallest area there · click there again: the next one under it · Shift+click / Ctrl+click: add or take it out' },
+      { keys: ['Ctrl+A'], what: 'Select all the shapes shown on the sheet' },
       { keys: ['Drag →'], what: 'On empty paper, left to right: window, selects what is wholly inside (solid blue box)' },
       { keys: ['Drag ←'], what: 'Right to left: crossing, selects what the box touches (dashed green box)' },
       { keys: ['Shift+drag', 'Ctrl+drag'], what: 'Window / crossing: the shapes go into or out of the selection' },
@@ -66,8 +67,9 @@ export const QTO_KEYS: KeySection[] = [
       { keys: ['Enter', 'Double-click'], what: 'Finish the shape' },
       { keys: ['Esc'], what: 'Stop: a complete shape is kept, loose nodes go · again: clear the ruler / the selection, stop the take-off, back to Select' },
       { keys: ['4.2', '4200', '420cm'], what: 'Type a length + Enter: the next node exactly that far (4.2 = m, 4200 = mm) · keep typing for more' },
+      { keys: ['8x5'], what: 'Rectangle: type both sides + Enter: 8 m across by 5 m up-down, towards the pointer' },
       { keys: ['Space'], what: 'Tap: end this run, start the next in the same take-off' },
-      { keys: ['A', 'L'], what: 'Next segments as arcs (click the end, then a point on the arc) / straight' },
+      { keys: ['A', 'L'], what: 'Next segments as arcs (click the end, then a point on the arc) / straight · L with only the end clicked: a straight side to it · the next shape starts straight' },
       { keys: ['Shift+C'], what: 'Close an area (or cut-out) and finish' },
       { keys: ['✕ Cancel'], what: 'On the bar: throw the shape away (Bring back / Ctrl+Z for 15 s)' },
       { keys: ['Backspace'], what: 'Count: take back the last count' },
@@ -112,7 +114,7 @@ export const QTO_KEYS: KeySection[] = [
   {
     title: 'Above the drawing: filters',
     rows: [
-      { keys: ['What ▾'], what: 'Show only ceilings, bulkheads, shadow gaps or one item (several can be ticked) · also filters the take-off list, the panel and Finalize' },
+      { keys: ['Show ▾'], what: 'Show only ceilings, bulkheads, shadow gaps or one item (several can be ticked) · also filters the take-off list, the panel and Finalize' },
       { keys: ['People ▾'], what: 'Show only the shapes of some people · also filters the take-off list, the panel and Finalize' },
       { keys: ['Alt+eye'], what: 'On the eye of a take-off or a room line: show only this one · Show all clears it' },
     ],

@@ -11,13 +11,15 @@ import { UseWallArea, pickCountsAs } from './AreaHeight';
 import { LinkDialog } from './Dialogs';
 import { moveNodesOps } from '../../engine/qto/headings';
 import { sharedValue } from '../../engine/qto/listops';
-import { parseNum } from '../format';
 import { LINE_WIDTHS } from './numfmt';
-import { mmOf } from './Dialogs15';
+import { DefaultType } from './StructLines';
+import { DropField } from './DropField';
 import { ColorButton } from './ColorPicker';
 import { TIcon } from './ticons';
+import { BoxInput, IDLE, LongSize, type Typing } from './SizeBox';
 import { CodeBox } from './CodeBox';
-import { setFinishCodeOps } from '../../engine/qto/roomops';
+import { setFinishCodeOps, setRoomOps } from '../../engine/qto/roomops';
+import type { Room, RoomSettings } from '../../engine/qto/rooms';
 
 const MIXED = 'Multiple values';
 type When = (it: TItem) => boolean;
@@ -31,8 +33,7 @@ type Field =
       read?: (it: TItem) => number | null; write?: (v: number | null) => Value;
       /** the changes for one take-off, when it is more than the field itself */
       ops?: (m: QtoModel, id: string, v: number | null) => Op[] }
-  | { t: 'text'; f: string; label: string; when: When; title?: string; placeholder?: string }
-  | { t: 'seg'; f: string; label: string; when: When; opts: { v: string | number | null; label: string }[] }
+  | { t: 'seg'; /** v0.25.0 a dropdown in place of its buttons */ drop?: boolean; f: string; label: string; when: When; opts: { v: string | number | null; label: string }[] }
   | { t: 'beamtype'; f: 'bt'; label: string; when: When }
   /** v0.16 (g2): a finish code (the project's code list suggested as you type) */
   | { t: 'code'; f: 'fcode'; label: string; when: When };
@@ -53,12 +54,12 @@ const FIELDS: Field[] = [
   { t: 'num', f: 'lb', label: 'Lintel bearing', suffix: 'm', when: kinds('wall'), placeholder: '0.20', allowZero: true },
   { t: 'num', f: 'ld', label: 'Lintel depth', suffix: 'm', when: kinds('wall'), placeholder: '0.20' },
   { t: 'beamtype', f: 'bt', label: 'Type of segments without one', when: kinds('beam') },
-  { t: 'num', f: 'st', label: 'Slab', suffix: 'm', when: kinds('beam'), placeholder: '0', allowZero: true, write: (v) => v || null },
+  { t: 'num', f: 'st', label: 'Slab', suffix: 'm', when: kinds('beam'), placeholder: 'none', allowZero: true },
   { t: 'code', f: 'fcode', label: 'Finish code', when: (it) => it.kind !== 'room' },
   { t: 'seg', f: 'aq', label: 'Counts as', when: (it) => !!it.ah, opts: [{ v: null, label: 'Wall area' }, { v: 'area', label: 'Plan area' }] },
-  { t: 'seg', f: 'sw', label: 'Lines', when: any, opts: [{ v: null, label: 'As set' }, ...LINE_WIDTHS.map((w) => ({ v: w.k, label: w.label }))] },
+  { t: 'seg', drop: true, f: 'sw', label: 'Lines', when: any, opts: [{ v: null, label: 'As set' }, ...LINE_WIDTHS.map((w) => ({ v: w.k, label: w.label }))] },
   { t: 'seg', f: 'fill', label: 'Fill', when: kinds('area'), opts: [{ v: null, label: 'As set' }, { v: 'hatch', label: 'Hatched' }, { v: 'none', label: 'Outline only' }] },
-  { t: 'seg', f: 'lab', label: 'Numbers', when: any, opts: [{ v: null, label: 'As set' }, { v: 'always', label: 'Always' }, { v: 'hover', label: 'On hover' }, { v: 'never', label: 'Selected only' }] },
+  { t: 'seg', drop: true, f: 'lab', label: 'Numbers', when: any, opts: [{ v: null, label: 'As set' }, { v: 'always', label: 'Always' }, { v: 'hover', label: 'On hover' }, { v: 'never', label: 'Selected only' }] },
 ];
 
 export function MultiProps({ model, items, readOnly: ro, onCommit, onLink, onDelete, onClose, onBeamTypes, picked }: {
@@ -83,8 +84,8 @@ export function MultiProps({ model, items, readOnly: ro, onCommit, onLink, onDel
   const shapes = items.reduce((a, it) => a + (model.qty.get(it.id)?.shapes ?? 0), 0);
   const heads = [...picked].filter((id) => model.headingById.has(id)).map((id) => model.headingById.get(id)!.name);
   const fields = FIELDS.filter((f) => items.every(f.when));
-  const nums = fields.filter((f) => f.t === 'num' || f.t === 'text');
-  const rest = fields.filter((f) => f.t !== 'num' && f.t !== 'text');
+  const nums = fields.filter((f) => f.t === 'num');
+  const rest = fields.filter((f) => f.t !== 'num');
   return (
     <div className="qto-detail multi" data-multiprops>
       <div className="qd-head">
@@ -108,26 +109,13 @@ export function MultiProps({ model, items, readOnly: ro, onCommit, onLink, onDel
           </div>
           {nums.length > 0 && (
             <div className="fields">
-              {nums.map((f) => <SharedField key={f.f + f.label} f={f} items={items} setAll={setAll} setEach={setEach} />)}
+              {/* (others selected: what was typed and not taken goes with the ones it was typed for) */}
+              {nums.map((f) => <SharedField key={f.f + f.label + items.map((it) => it.id).join()} f={f} items={items} setAll={setAll} setEach={setEach} />)}
             </div>
           )}
+          {items.every((it) => it.kind === 'room') && <RoomsShared key={items.map((it) => it.id).join()} model={model} items={items} ro={ro} onCommit={(ops, what) => onCommit(ops, label(what))} />}
           {rest.map((f) => (f.t === 'beamtype' ? (
-            <div key={f.f} className="field l">
-              <label>{f.label}</label>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {(() => {
-                  const s = sharedValue(items, (it) => it.bt);
-                  return (
-                    <select className={'input' + (s.mixed ? ' mixed' : '')} value={s.mixed ? '__mixed' : String(s.v ?? '')} onChange={(e) => e.target.value !== '__mixed' && setAll('bt', e.target.value || null, 'Beam type')}>
-                      {s.mixed && <option value="__mixed" disabled>{MIXED}</option>}
-                      <option value="">— none —</option>
-                      {model.beamTypes.map((t) => <option key={t.id} value={t.id}>{t.name} ({mmOf(t.w)}×{mmOf(t.d)})</option>)}
-                    </select>
-                  );
-                })()}
-                <button type="button" className="btn sm" onClick={onBeamTypes}>Types…</button>
-              </div>
-            </div>
+            <DefaultType key={f.f} model={model} items={items} types={model.beamTypes} cat="beam" what="Beam" ro={ro} onCommit={(ops, what) => onCommit(ops, label(what))} onTypes={onBeamTypes} />
           ) : f.t === 'seg' ? <SharedSeg key={f.f} f={f} items={items} onPick={(v) => (f.f === 'aq' ? pickCountsAs(model, items, v === 'area' ? 'area' : 'warea', onCommit) : setAll(f.f, v, 'Display'))} />
             : f.t === 'code' ? (
               <div key={f.f} className="field l fincode" data-field={f.label}>
@@ -161,45 +149,69 @@ export function MultiProps({ model, items, readOnly: ro, onCommit, onLink, onDel
   );
 }
 
-/** a number (or text) for all: "Multiple values" where they differ; typed = written to all; left alone = kept */
-function SharedField({ f, items, setAll, setEach }: { f: Extract<Field, { t: 'num' } | { t: 'text' }>; items: TItem[]; setAll: (f: string, v: Value, what: string) => void; setEach: (ops: (m: QtoModel, id: string, v: number | null) => Op[], v: number | null, what: string) => void }) {
-  const read = f.t === 'num' && f.read ? f.read : (it: TItem) => val(it, f.f) as number | string | null;
+type RoomKey = 'rmh' | 'fe' | 'hs' | 'hw';
+type RoomCode = 'fc' | 'kc' | 'wc' | 'plc' | 'cc';
+/** v0.25 the heights and codes of several rooms, as in a room's own panel */
+function RoomsShared({ model, items, ro, onCommit }: { model: QtoModel; items: TItem[]; ro: boolean; onCommit: (ops: Op[], what: string) => void }) {
+  const rooms = items.map((it) => model.fin.roomById.get(it.id)).filter((r): r is Room => !!r);
+  if (!rooms.length) return null;
+  const set = (patch: Partial<RoomSettings>, what: string, of = rooms) => onCommit(of.flatMap((r) => setRoomOps(model, r.id, patch)), what);
+  const zoned = rooms.filter((r) => (r.rmh ?? 0) > 0).length, all = zoned === rooms.length;
+  const num = (k: RoomKey, label: string, o: { placeholder?: string; title?: string; allowZero?: boolean } = {}) => (
+    <SharedField f={{ t: 'num', f: k, label, suffix: 'm', when: any, ...o, read: (it) => model.fin.roomById.get(it.id)?.[k] ?? null, ops: (m, id, v) => setRoomOps(m, id, { [k]: v }) }}
+      items={items} setAll={() => undefined} setEach={(ops, v, what) => onCommit(items.flatMap((it) => ops(model, it.id, v)), what)} />
+  );
+  const code = (k: RoomCode, label: string) => {
+    const s = sharedValue(rooms, (r) => r[k] || null);
+    return <div className="field" data-field={label}><label>{label}</label><CodeBox model={model} name={k} value={s.mixed ? '' : String(s.v ?? '')} mixed={s.mixed} disabled={ro} onSave={(c) => set({ [k]: c }, label)} /></div>;
+  };
+  const cut = rooms.filter((r) => (model.fin.qty.get(r.id)?.cuts.n ?? 0) > 0), on = cut.filter((r) => r.cfw).length;
+  return (
+    <div data-roomsshared>
+      <div className="fields">
+        {num('rmh', 'Room height', { placeholder: 'floor to soffit', title: 'Finished floor to the underside of the slab' })}
+        {num('hs', 'Skirting height', { placeholder: 'none', allowZero: true })}
+        {num('hw', all ? 'Finish top' : zoned ? 'Wall height or finish top' : 'Wall height', { placeholder: all ? 'by the ceilings' : 'from floor' })}
+        {zoned > 0 && num('fe', 'Finish above ceiling', { placeholder: '0.10', allowZero: true })}
+      </div>
+      <div className="fields">
+        {code('fc', 'Floor finish')}{code('kc', 'Skirting')}{code('wc', 'Wall finish')}{all && code('plc', 'Plaster')}
+        {rooms.every((r) => r.cs) ? code('cc', 'Soffit') : rooms.every((r) => !r.cs) ? code('cc', 'Ceiling finish') : null}
+      </div>
+      {cut.length > 0 && (
+        <label className="check" data-roomsfaces title="Columns and shafts cut out of the floor: skirting, wall finish and plaster go round them too">
+          <input type="checkbox" disabled={ro} checked={on === cut.length} ref={(e) => { if (e) e.indeterminate = on > 0 && on < cut.length; }} onChange={(e) => set({ cfw: e.target.checked }, e.target.checked ? 'Faces of cut-outs counted as walls' : 'Faces of cut-outs not counted', cut)} />
+          <span>Count the faces of the cut-outs in the skirting and walls ({cut.length} room{cut.length > 1 ? 's' : ''})</span>
+        </label>
+      )}
+    </div>
+  );
+}
+
+/** a number for all: "Multiple values" where they differ; typed = written to all; left alone = kept */
+function SharedField({ f, items, setAll, setEach }: { f: Extract<Field, { t: 'num' }>; items: TItem[]; setAll: (f: string, v: Value, what: string) => void; setEach: (ops: (m: QtoModel, id: string, v: number | null) => Op[], v: number | null, what: string) => void }) {
+  const read = f.read ?? ((it: TItem) => val(it, f.f) as number | null);
   const s = sharedValue(items, read);
-  const shown = s.mixed || s.v === null || s.v === undefined ? '' : String(s.v);
-  const [v, setV] = useState<string | null>(null);
-  const save = () => {
-    if (v === null) return;
-    setV(null);
-    if (v.trim() === shown) return;
-    if (f.t === 'text') { setAll(f.f, v.trim() || null, f.label); return; }
-    const x = parseNum(v);
-    // empty = the default for all; 0 / below: not a size (as in the take-off's own fields)
-    if (x === undefined || (x !== null && (f.allowZero ? x < 0 : x <= 0))) return;
-    if (x === null && s.mixed) return;
+  // (where they differ, emptied is left alone: null is what it has then)
+  const value = s.mixed ? null : (s.v ?? null) as number | null;
+  const [t, setT] = useState<Typing>(IDLE);
+  const save = (x: number | null) => {
     if (f.ops) setEach(f.ops, x, f.label);
     else setAll(f.f, f.write ? f.write(x) : x, f.label);
   };
   return (
-    <div className="field" title={f.title} data-field={f.label}>
+    <div className="field" title={f.title} data-field={f.label} onKeyDown={(e) => e.key === 'Escape' && e.stopPropagation()}>
       <label>{f.label}</label>
-      <div className="sfx">
-        <input
-          className={'input' + (s.mixed && v === null ? ' mixed' : '')}
-          value={v ?? shown}
-          placeholder={s.mixed ? MIXED : f.placeholder ?? '—'}
-          onChange={(e) => setV(e.target.value)}
-          onBlur={save}
-          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setV(null); e.stopPropagation(); } }}
-        />
-        {f.t === 'num' && f.suffix && <span>{f.suffix}</span>}
-      </div>
+      <BoxInput {...{ value, t, setT, onSave: save, size: f.suffix === 'm', zero: f.allowZero, unit: f.suffix, placeholder: s.mixed ? MIXED : f.placeholder ?? '—', cls: s.mixed && t.text === null ? ' mixed' : '' }} />
+      {f.suffix === 'm' && <LongSize value={value} />}
     </div>
   );
 }
 
 function SharedSeg({ f, items, onPick }: { f: Extract<Field, { t: 'seg' }>; items: TItem[]; onPick: (v: string | number | null) => void }) {
   const s = sharedValue(items, (it) => val(it, f.f) || null);
-  const cur = s.mixed ? undefined : (s.v ?? null);
+  const cur = s.mixed ? undefined : ((s.v ?? null) as string | number | null);
+  if (f.drop) return <DropField label={f.label} value={cur} opts={f.opts} onPick={onPick} />;
   return (
     <div className="dispsel" data-field={f.label}>
       <span>{f.label}{s.mixed ? <small className="faint"> · {MIXED}</small> : null}</span>

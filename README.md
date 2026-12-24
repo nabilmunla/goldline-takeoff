@@ -25,7 +25,7 @@ saved in the project as you make it.
 ### 2. Rooms and finishes
 
 Draw a room once and give it its finishes: floor, skirting, walls and ceiling. The quantities are kept per
-room. A typical room is measured once and counted as many times as it occurs. False ceilings, bulkheads and shadow
+room. The doors and windows of the walls beside it can be taken over into the room, to correct its finishes. A typical room is measured once and counted as many times as it occurs. False ceilings, bulkheads and shadow
 gaps can be drawn on another sheet, such as the reflected ceiling plan, and still belong to the room.
 
 ![Rooms and finishes](assets/readme/rooms.png)
@@ -37,7 +37,7 @@ Draw blockwork walls with their height and thickness: length, area and volume, w
 Measure beams, columns, slabs, drop panels, stairs, shear walls, core walls, retaining walls, footings and rafts. Beams,
 columns, walls, footings and stairs take their sizes from your schedules, typed or imported from Excel; slabs, drop
 panels and rafts take the thickness you type. The app works out concrete and formwork, and steel from the ratio (kg/m³)
-you give. Columns, shear walls and footings can be counted from their marks on the drawing.
+you give, and names what is missing from the total. Columns, shear walls and footings can be counted from their marks on the drawing.
 
 **Finalize** adds it all up: finishes, blockwork, doors and structure, each in its own table, ready to link to the BOQ or
 to export to Excel.

@@ -11,11 +11,11 @@
 //   Esc                  v0.16: stops - keeps the shape when it is complete (as Enter), else drops the
 //                        loose nodes; ✕ Cancel on the bar throws it away (Ctrl+Z right after brings it back)
 //   Right-click          Finish / Undo node / Close / Cancel
-//   type a number        after the first node: exact length of the next segment (Enter)
+//   type a number        after the first node: exact length of the next segment (Enter); a rectangle: both sides, 8x5
 //   F8 / Shift           ortho: horizontal / vertical only, ⊥ snap onto take-offs near the pointer
 //                        (Rectangle: Shift = a square)
 //   A / L                next segments as arcs / straight (also on the bar). An arc: click
-//                        where it ends, then a point it passes through.
+//                        where it ends, then a point it passes through (L: a straight side to that end).
 //   Space (tap)          ends this run and starts the next one in the same take-off
 //                        (hold Space and drag = pan, as before)
 //   D / O (walls)        a door / another opening: click where it is on the wall (the wall
@@ -25,21 +25,22 @@
 // Revisions: with `compare`, the previous revision is overlaid — removed lines red,
 // added lines blue, unchanged lines dark.
 import { watchDrawing } from '../closeGuards';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { anyMenuOpen } from './menus';
 import { qsAny } from '../popout';
 import type { PdfEngine, PageSize, Snapped } from './pdfengine';
 import type { Note, Region, Shape, TItem } from '../../engine/qto/model';
 import { rectMove, rectRing } from '../../engine/qto/rectedit';
-import { alignMat, antPhase, applyMat, bitmapLost, circleOf, fsz, hatch, hatches, hexA, invMat, label, paintStat, parseTypedLength, rectOf, segDistTo, slideOnEdge, smallLabel, turnVec, typedLabel, withNode, type Mat6 } from './canvasDraw';
+import { alignMat, antPhase, applyMat, bitmapLost, circleOf, fsz, hatch, hatches, hexA, invMat, label, LENGTH_KEY, paintStat, parseTypedLength, parseTypedSize, rectOf, segDistTo, SIZE_KEY, sizeLabel, slideOnEdge, smallLabel, turnVec, typedCorner, typedLabel, withNode, type Mat6 } from './canvasDraw';
 import { drawGhostHover, drawGhosts, ghostCorner, ghostNames, ghostUnder, type GhostView } from './canvasGhosts';
 import { drawCoverage, drawSpot, filterView, spotUnder, type CanvasFilter, type CoverSpot } from './canvasCoverage';
 import { dot, drawName, insidePoint, LINE_STEP, nameKeeper, type NameAt, type NameIn } from './canvasLabels';
-import { hintFor, MoreKeys, NO_SCALE } from './canvasHints';
+import { ARC_WAITS, hintFor, MoreKeys, NO_SCALE } from './canvasHints';
 import { askLatest } from './canvasSnap';
 import type { Ghost } from '../../engine/qto/crosssheet';
-import { bulgeThrough, dist, flatten, polyLength, scaleText, segDist, segMid, type Box, type Pt } from '../../engine/qto/geometry';
-import { hitShape } from '../../engine/qto/model';
+import { bulgeThrough, centroid, dist, flatten, polyLength, scaleText, segDist, segMid, yRatio, type Box, type Pt } from '../../engine/qto/geometry';
+import { shapesUnder } from '../../engine/qto/pickorder';
+import { holesLeftIn } from '../../engine/qto/holeskept';
 import { bandHalf, bandOutline, boxPicks, endNodeForLength, isEndNode, nearestEdge, nodeOnEdge, orthoHV, perpSnap, segsOf, type BandRun, type Seg } from '../../engine/qto/drawaids';
 import { fixed, qtoFmt, useQtoFmt } from './numfmt';
 import { aids, onAids, setAids } from './aids';
@@ -63,10 +64,12 @@ export interface OpeningMark {
   /** v0.16.4 the edge it is on (its two nodes): dragged by its mark or its tag, it moves along it */
   ea?: Pt;
   eb?: Pt;
+  /** v0.25.0 shown for a warning clicked in the panel */
+  sel?: boolean;
 }
 /** v0.16: what the app can ask of the drawing. keepShape: before another tool / take-off is picked, a complete shape being drawn is
  *  kept (true: one was being drawn). at: the point of the sheet under a point of the window */
-export interface SheetApi { keepShape: () => boolean; at: (clientX: number, clientY: number) => Pt }
+export interface SheetApi { keepShape: () => boolean; at: (clientX: number, clientY: number) => Pt; /** the keyboard back to the drawing */ focus: () => void }
 
 export interface OtherCursor {
   w: string;
@@ -189,9 +192,11 @@ export interface SheetCanvasProps {
   onReplace: (shapeId: string, pts: Pt[], b?: number[], sg?: (string | null)[]) => void;
   /** a segment bent into an arc (or straightened: 0) */
   onBulge: (shapeId: string, seg: number, bulge: number) => void;
-  onHole: (shapeId: string, pts: Pt[]) => void;
+  /** (true: cut out. Refused - over the area's edge, over another one: the drawing offers its outline back) */
+  onHole: (shapeId: string, pts: Pt[]) => unknown;
   onSelect: (ids: string[], additive: boolean) => void;
-  onMove: (ids: string[], dx: number, dy: number, copy: boolean) => void;
+  /** (true: moved) */
+  onMove: (ids: string[], dx: number, dy: number, copy: boolean) => unknown;
   onVertex: (shapeId: string, ring: number, idx: number, p: Pt) => void;
   /** v0.24 a corner of a rectangle dragged: the others follow (rectOps in rectedit.ts). Absent: that corner alone, as before */
   onRect?: (shapeId: string, ring: number, idx: number, p: Pt) => void;
@@ -244,6 +249,8 @@ export interface SheetCanvasProps {
   onOpenEdges?: () => void;
   /** v0.16.1 the door the next click places (the last one used): shown by the bar's Door button, ▾ = another */
   doorChip?: { tag: string; onChange: (client: [number, number]) => void } | null;
+  /** v0.25.0 the same for an opening: the size each click puts */
+  openChip?: { tag: string; onChange: (client: [number, number]) => void } | null;
   /** what is being done (a room step): said on the bar under the drawing, with Done / Cancel */
   stepBar?: { text: string; onDone: () => void; onCancel: () => void } | null;
   /** v0.16.4 a door / an opening dragged along its edge (by its mark or its tag): its new centre */
@@ -279,7 +286,7 @@ interface Detail { bmp: ImageBitmap; x0: number; y0: number; s: number }
 type Drag =
   | { k: 'pan'; sx: number; sy: number; ox: number; oy: number; moved: boolean; button: number }
   | { k: 'box'; a: Pt; b: Pt; additive: boolean }
-  | { k: 'move'; a: Pt; b: Pt; ids: string[]; copy: boolean; skip?: Set<string>; why?: string }
+  | { k: 'move'; a: Pt; b: Pt; ids: string[]; copy: boolean; skip?: Set<string>; why?: string; moved: boolean }
   // (sq: a corner of a rectangle, the others follow - unless Alt is held: free; alt: held when it was grabbed - a click deletes the node)
   | { k: 'vertex'; id: string; ring: number; idx: number; p: Pt; insert: boolean; sx: number; sy: number; moved: boolean; sq?: boolean; free?: boolean; alt?: boolean }
   | { k: 'bend'; id: string; seg: number; p: Pt; sx: number; sy: number; moved: boolean }
@@ -295,6 +302,8 @@ const fa = (n: number) => fixed(n, qtoFmt().da);
 const DRAW_TOOLS: Tool[] = ['area', 'rect', 'circle', 'line', 'hole', 'measure', 'scale'];
 /** tools whose segments can be arcs */
 const ARC_TOOLS: Tool[] = ['area', 'line', 'hole', 'measure'];
+/** how far (px on screen) a press may slip and still be a click: before a shape moves, or the next one under it is taken */
+const SLIP = 5;
 const SNAP_LABEL: Record<string, string> = { end: 'End point', mid: 'Middle', on: 'On line', own: 'Node' };
 
 export function SheetCanvas(p: SheetCanvasProps) {
@@ -377,7 +386,10 @@ export function SheetCanvas(p: SheetCanvasProps) {
   };
   const inBoxPt = (bx: Box, p: Pt) => p[0] >= bx.x0 && p[0] <= bx.x1 && p[1] >= bx.y0 && p[1] <= bx.y1;
   const lastCursorSent = useRef(0);
+  /** Count: the marks of this run, and how many of them there are (v0.25.0: one taken back and put back by Ctrl+Z counts again) */
+  const run = useRef<string[]>([]);
   const counted = useRef(0);
+  useMemo(() => { if (run.current.length) { const on = new Set(p.shapes.map((s) => s.id)); counted.current = run.current.filter((id) => on.has(id)).length; } }, [p.shapes]);
   const lastCount = useRef<{ q: Pt; t: number } | null>(null);
   const restoreT = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(restoreT.current), []);
@@ -434,10 +446,13 @@ export function SheetCanvas(p: SheetCanvasProps) {
     });
   };
   const flash = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const message = (m: string, ms = 4000) => {
+  /** said while another tool is being picked: still said once it is there */
+  const lasting = useRef<string | null>(null);
+  const message = (m: string, ms = 4000, lasts = false) => {
     syncBar(m);
+    lasting.current = lasts ? m : null;
     if (flash.current) clearTimeout(flash.current);
-    flash.current = setTimeout(() => syncBar(null), ms);
+    flash.current = setTimeout(() => { lasting.current = null; syncBar(null); }, ms);
   };
 
   // ---------- coordinates ----------
@@ -934,7 +949,11 @@ export function SheetCanvas(p: SheetCanvasProps) {
         const trace = (r: Pt[]) => r.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
         trace(outer);
         ctx.closePath();
-        s.holes.forEach((hh, hi) => { trace(scr(ringPts(hh, hi + 1))); ctx.closePath(); });
+        // (v0.25.0 a cut-out left in - too small to come off - keeps the area's colour: its edge alone, dashed, below)
+        const lsc = s.holes.length && it.dmin !== null ? pr.scaleAt(centroid(s.flat)) : null;
+        const left = lsc && holesLeftIn(s, lsc.x, it.dmin, yRatio(lsc.x, lsc.y));
+        const cuts = (kept: boolean) => s.holes.forEach((hh, hi) => { if (!!left?.[hi] === kept) { trace(scr(ringPts(hh, hi + 1))); ctx.closePath(); } });
+        cuts(false);
         // (v0.16 a room: a lighter fill - its finishes and doors are drawn over it)
         const fa0 = Math.min(0.85, (sel ? 0.42 : hov ? 0.36 : active ? 0.32 : 0.24) * F.fill * (it.kind === 'room' ? 0.6 : 1));
         if (fillMode === 'hatch') {
@@ -960,12 +979,20 @@ export function SheetCanvas(p: SheetCanvasProps) {
           for (const open of [false, true]) {
             ctx.beginPath();
             for (let i = 0; i < n0; i++) if (edgeFlags(flags[i]).open === open) edge(i).forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-            if (!open) s.holes.forEach((hh, hi) => { trace(scr(ringPts(hh, hi + 1))); ctx.closePath(); });
+            if (!open) cuts(false);
             ctx.setLineDash(open ? [9, 6] : dash);
             ctx.stroke();
           }
           ctx.setLineDash(dash);
         } else ctx.stroke();
+        if (left) {
+          ctx.save();
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          cuts(true);
+          ctx.stroke();
+          ctx.restore();
+        }
         if (flags && (it.kind === 'room' || it.rk === 'ceil' || it.rk === 'add') && flags.some((t) => edgeFlags(t).gap)) {
           const k = insideSign(s);
           ctx.save();
@@ -1008,6 +1035,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       }
       ctx.save();
       ctx.lineCap = 'butt';
+      if (o.sel) { ctx.strokeStyle = 'rgba(245,159,0,0.6)'; ctx.lineWidth = Math.max(7, 2 * half + 2) + 10; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = Math.max(7, 2 * half + 2);
       ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
@@ -1388,8 +1416,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
         const e = arcEnd.current;
         const len = (q: Pt[], bb: number[]) => pr.measure(q, bb, false)?.len ?? null;
         if (tool === 'rect') {
-          const sc = pr.scaleAt([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
-          if (sc) tip.push(`${fm(Math.abs(b[0] - a[0]) * sc.x)} × ${fm(Math.abs(b[1] - a[1]) * sc.y)} m`);
+          const sc = rectScale(a, b);
+          if (sc) tip.push(asSeen(Math.abs(b[0] - a[0]) * sc.x, Math.abs(b[1] - a[1]) * sc.y).map(fm).join(' × ') + ' m');
         } else if (tool === 'circle') {
           const sc = pr.scaleAt(P[0]);
           // (a separate up-down scale makes the circle an ellipse in reality: both half-axes)
@@ -1403,7 +1431,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
           if (l !== null) tip.push(`${fm(l)} m  ${Math.round((ang + 360) % 360)}°${arcMode.current && ARC_TOOLS.includes(tool) ? ' · arc: click where it ends' : ''}`);
         }
       }
-      if (typed.current) tip.push(`→ ${typed.current}▌  = ${typedLabel(typed.current)} (Enter)`);
+      if (typed.current && tool === 'rect') tip.push(`→ ${typed.current}▌  = ${sizeLabel(typed.current)}${parseTypedSize(typed.current) ? ' (Enter)' : ''}`);
+      else if (typed.current) tip.push(`→ ${typed.current}▌  = ${typedLabel(typed.current)} (Enter)`);
       if (pf && P.length) tip.push('⊥ Perpendicular');
       else if (sh && dist([sh.x, sh.y], hv) < 0.01) tip.push(SNAP_LABEL[sh.own ? 'own' : sh.k]);
       else if (P.length && orthoNow() && tool !== 'rect' && !arcEnd.current) tip.push('Ortho');
@@ -1859,15 +1888,24 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const own = of(c.item);
     return own.length ? own : of(props.current.items.get(c.item)?.rm);
   };
-  /** the top shape under the pointer (on a wall / beam band: anywhere on it) */
+  /** the shapes under the pointer (on a wall / beam band: anywhere on it), the one a click takes first */
+  const under = (raw: Pt, tol = 6 / view.current.s) => shapesUnder(props.current.shapes, raw, (s) => tol + bandTol(s), pickable);
+  /** v0.25.0 the shape last picked by a click, and where: a click there again takes the next one under it */
+  const lastPick = useRef<{ p: Pt; id: string } | null>(null);
+  /** the press is that second click: where it began, on screen */
+  const again = useRef<Pt | null>(null);
+  const pickedHere = (raw: Pt) => { const l = lastPick.current; return l && props.current.selected.has(l.id) && dist(l.p, raw) * view.current.s < SLIP ? l.id : null; };
+  /** the shape under the pointer: the one picked there by the last click, else the first */
   const hitAt = (raw: Pt, tol: number): Shape | undefined => {
-    const list = props.current.shapes;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const s = list[i];
-      if (!pickable(s)) continue;
-      if (hitShape(s, raw, tol + bandTol(s))) return s;
-    }
-    return undefined;
+    const l = under(raw, tol), id = pickedHere(raw);
+    return (id && l.find((s) => s.id === id)) || l[0];
+  };
+  const takeNext = (raw: Pt) => {
+    const id = pickedHere(raw), l = under(raw), i = l.findIndex((s) => s.id === id);
+    if (i < 0 || l.length < 2 || props.current.selected.size !== 1) return;
+    const n = l[(i + 1) % l.length].id;
+    lastPick.current = { p: lastPick.current!.p, id: n };
+    props.current.onSelect([n], false);
   };
 
   const drawMeasure = (c2: CanvasRenderingContext2D, m: Pt[], live: boolean) => {
@@ -1990,13 +2028,14 @@ export function SheetCanvas(p: SheetCanvasProps) {
         const ml = P.length > 1 ? pr.measure(P, B, false) : { len: 0, area: 0 };
         t = !ml ? noScale : tool === 'line' ? `Length ${fm(ml.len)} m` : `Ruler ${fm(ml.len)} m (not saved)`;
       } else if (tool === 'rect' && P.length === 2) {
-        const sc = pr.scaleAt([(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2]);
+        const sc = rectScale(P[0], P[1]);
         // (the sides at the middle's scale; the perimeter as it is kept: piece by piece across viewports)
         const m = sc && line ? pr.measure([...rectOf(P[0], P[1]), P[0]], [], false) : null;
         if (!sc || (line && !m)) t = noScale;
         else {
           const w = Math.abs(P[1][0] - P[0][0]) * sc.x, h = Math.abs(P[1][1] - P[0][1]) * sc.y;
-          t = line ? `Perimeter ${fm(m!.len)} m · ${fm(w)} × ${fm(h)} m` : `Area ${fa(w * h)} m² · ${fm(w)} × ${fm(h)} m`;
+          const sides = asSeen(w, h).map(fm).join(' × ');
+          t = line ? `Perimeter ${fm(m!.len)} m · ${sides} m` : `Area ${fa(w * h)} m² · ${sides} m`;
         }
       } else if (tool === 'rect') t = 'Click the opposite corner';
       else if (tool === 'circle' && P.length === 2) {
@@ -2192,7 +2231,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const pr = props.current;
     if (pr.roomDoor && !pr.wallMode && pts.current.length && placing.current !== k) {
       if (pr.tool !== 'area' || pts.current.length < 3) { message('Finish the outline first (3 nodes or more), then D / O'); return; }
-      finish();
+      if (!finish()) return;
     }
     setPlacing(placing.current === k ? null : k);
   };
@@ -2267,17 +2306,25 @@ export function SheetCanvas(p: SheetCanvasProps) {
     bul.current = [];
     redoPts.current = [];
     arcEnd.current = null;
+    // (v0.25.0 the next shape starts straight: left on arcs, two clicks and a double-click made nothing)
+    arcMode.current = false;
     resumeId.current = null;
     tail.current = null;
     typed.current = '';
     perpHit.current = null;
   };
+  /** what was drawn can come back for 15 s (Bring back / Ctrl+Z) */
+  const keepBack = (P: Pt[], B: number[], resume: string | null = null) => {
+    cancelled.current = { pts: P, bul: B, tool: props.current.tool, resume, t: Date.now(), sheet: sheetKey() };
+    clearTimeout(restoreT.current);
+    restoreT.current = setTimeout(() => syncBar(), 15050);
+  };
+  /** v0.25.0 a cut-out refused (the app said why): it had to be drawn again */
+  const offerBack = (P: Pt[], B: number[]) => { keepBack(P, B); message('Not cut out — Ctrl+Z brings it back', 8000); live(); redraw(); };
   const cancel = (why: 'esc' | 'tool' = 'esc') => {
     // (v0.17 review: continuing from a node is not brought back by Ctrl+Z - the rest of the shape went with it)
     if ((pts.current.length >= 2 || (pts.current.length && resumeId.current)) && !tail.current) {
-      cancelled.current = { pts: pts.current, bul: bul.current, tool: props.current.tool, resume: resumeId.current, t: Date.now(), sheet: sheetKey() };
-      clearTimeout(restoreT.current);
-      restoreT.current = setTimeout(() => syncBar(), 15050);
+      keepBack(pts.current, bul.current, resumeId.current);
     }
     clearRun();
     drag.current = null;
@@ -2303,14 +2350,26 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const setArc = (on: boolean) => {
     if (arcMode.current === on) return;
     arcMode.current = on;
-    if (!on) arcEnd.current = null;
-    syncBar();
+    const e = arcEnd.current;
+    arcEnd.current = null;
+    // (v0.25.0 L with an arc's end clicked: that end stays, its side straight - it was dropped)
+    const closing = !!e && ['area', 'hole'].includes(props.current.tool) && e === pts.current[0];
+    if (e && !closing) addPoint(e);
+    if (closing) finish(); else syncBar();
     live();
     redraw();
+  };
+  /** v0.25.0 an arc side with only its end clicked: the shape is not ended over it (it lost that side without a word) */
+  const arcWaits = () => {
+    if (!arcEnd.current) return false;
+    setMenu(null);
+    message(ARC_WAITS);
+    return true;
   };
 
   // ---------- finishing ----------
   const finish = (closingBulge = 0) => {
+    if (arcWaits()) return false;
     const pr = props.current;
     let P = pts.current;
     let B = bul.current;
@@ -2343,12 +2402,16 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if (pr.tool === 'area' && P.length >= (closingBulge ? 2 : 3)) pr.onShape('poly', P, arcs && [...B, closingBulge]);
     else if (pr.tool === 'line' && P.length >= 2) rid ? pr.onReplace(rid, P, B) : pr.onShape('line', P, arcs);
     else if (pr.tool === 'hole' && P.length >= (closingBulge ? 2 : 3)) {
-      const target = [...pr.selected].map((id) => pr.shapes.find((s) => s.id === id)).find((s) => s && s.k === 'poly');
-      if (target) pr.onHole(target.id, flatten(P, [...B, closingBulge], true));
+      if (!cutOut(flatten(P, [...B, closingBulge], true))) {
+        clearRun();
+        setMenu(null);
+        offerBack(P, B);
+        return false;
+      }
     } else if (pr.tool === 'measure' && P.length >= 2) {
       measured.current = flatten(P, B, false);
     } else if (P.length) {
-      message(pr.tool === 'line' ? 'A line needs at least 2 nodes' : 'An area needs at least 3 nodes');
+      message(pr.tool === 'circle' ? 'Click a point on the circle, or type its radius' : pr.tool === 'line' ? 'A line needs at least 2 nodes' : 'An area needs at least 3 nodes');
       return false;
     }
     clearRun();
@@ -2373,7 +2436,12 @@ export function SheetCanvas(p: SheetCanvasProps) {
    */
   const keepOrDrop = (why: 'esc' | 'tool') => {
     if (!pts.current.length) return;
-    if (shapeValid()) { arcEnd.current = null; finish(); return; }
+    if (shapeValid()) {
+      const lost = !!arcEnd.current;
+      arcEnd.current = null;
+      if (finish() && lost) message('Kept without the unfinished arc', 5000, true);
+      return;
+    }
     if (why === 'tool') { cancel('tool'); return; }
     clearRun();
     setMenu(null);
@@ -2385,8 +2453,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
   /** Space: end this run here and start the next one (same take-off) */
   const breakRun = () => {
     const t = props.current.tool;
-    if (!pts.current.length) return;
-    if (arcEnd.current) arcEnd.current = null;
+    if (!pts.current.length || arcWaits()) return;
     if ((t === 'line' && pts.current.length >= 2) || ((t === 'area' || t === 'hole') && pts.current.length >= 3) || t === 'measure') {
       if (finish()) message(t === 'measure' ? 'Ruler ended — click to start again' : 'Run ended — click to start the next one (same take-off)', 2500);
       return;
@@ -2414,9 +2481,25 @@ export function SheetCanvas(p: SheetCanvasProps) {
     redraw();
   };
 
+  /** v0.25.0 the rectangle being drawn with the sides typed: across × up-down as the sheet is seen, towards the pointer */
+  const placeSize = () => {
+    const z = parseTypedSize(typed.current);
+    typed.current = '';
+    const a = pts.current[0], to = hover.current;
+    // (one number was taken as the diagonal: a wrong box that looked right)
+    if (!z) { message('Type both sides: 8x5'); redraw(); return; }
+    if (!a || !to) { syncBar(); redraw(); return; }
+    const [w, h] = asSeen(z.w, z.h);
+    const b = typedCorner(a, to, w, h, (q) => rectScale(a, q));
+    if (!b) { message('Set the scale first — typed lengths need it'); return; }
+    pts.current = [a, b];
+    finishRect();
+  };
   /** put down a point exactly `metres` from the last one, towards the pointer */
   const placeTyped = () => {
     const pr = props.current;
+    if (pr.tool === 'rect') { placeSize(); return; }
+    if (arcWaits()) return;
     const L = parseTypedLength(typed.current);
     typed.current = '';
     const P = pts.current;
@@ -2431,9 +2514,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     // (metres per sheet point along this direction: across and up-down may differ)
     const k = L / Math.hypot((b[0] - a[0]) * sc.x, (b[1] - a[1]) * sc.y);
     const q: Pt = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
-    if (pr.tool === 'rect') { pts.current = [...P, q]; finishRect(); return; }
     if (pr.tool === 'circle') { pts.current = [...P, q]; finishCircle(); return; }
-    if (arcEnd.current) arcEnd.current = null;
     addPoint(q);
     live();
     redraw();
@@ -2441,17 +2522,24 @@ export function SheetCanvas(p: SheetCanvasProps) {
 
   /** the area a cut-out comes off: the one selected */
   const holeTarget = () => { const pr = props.current; return [...pr.selected].map((id) => pr.shapes.find((s) => s.id === id)).find((s) => s && s.k === 'poly') ?? null; };
+  const cutOut = (ring: Pt[]) => { const t = holeTarget(); return !!t && !!props.current.onHole(t.id, ring); };
+  /** the scale a rectangle is measured at: its middle's - a cut-out: its area's */
+  const rectScale = (a: Pt, b: Pt) => {
+    const t = props.current.closedAs === 'hole' ? holeTarget() : null;
+    return props.current.scaleAt(t ? centroid(t.flat) : [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+  };
+  /** a rectangle's sides along the sheet's x and y -> across and up-down as it is seen (a turned sheet), and back */
+  const asSeen = (w: number, h: number): [number, number] => (rot() % 2 ? [h, w] : [w, h]);
   const finishRect = () => {
     const pr = props.current;
     const [a, b] = pts.current;
+    if (Math.abs(b[0] - a[0]) <= 0.5 || Math.abs(b[1] - a[1]) <= 0.5) { pts.current = [a]; message('Too flat: click the opposite corner'); live(); redraw(); return; }
     pts.current = [];
     bul.current = [];
-    if (a && b && Math.abs(b[0] - a[0]) > 0.5 && Math.abs(b[1] - a[1]) > 0.5) {
-      const r = rectOf(a, b);
-      if (pr.closedAs === 'hole') { const t = holeTarget(); if (t) pr.onHole(t.id, r); }
-      else if (pr.closedAs === 'line') pr.onShape('line', [...r, r[0]]);
-      else pr.onShape('poly', r);
-    }
+    const r = rectOf(a, b);
+    if (pr.closedAs === 'hole') { if (!cutOut(r)) { offerBack([a], []); return; } }
+    else if (pr.closedAs === 'line') pr.onShape('line', [...r, r[0]]);
+    else pr.onShape('poly', r);
     syncBar();
     live();
     redraw();
@@ -2460,14 +2548,13 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const finishCircle = () => {
     const pr = props.current;
     const [c, e] = pts.current;
+    if (dist(c, e) <= 0.5) { pts.current = [c]; message('Click a point on the circle, or type its radius'); live(); redraw(); return; }
     pts.current = [];
     bul.current = [];
-    if (c && e && dist(c, e) > 0.5) {
-      const [P, B] = circleOf(c, e);
-      if (pr.closedAs === 'hole') { const t = holeTarget(); if (t) pr.onHole(t.id, flatten(P, B, true)); }
-      else if (pr.closedAs === 'line') pr.onShape('line', [P[0], P[1], P[0]], [1, 1]);
-      else pr.onShape('poly', P, B);
-    }
+    const [P, B] = circleOf(c, e);
+    if (pr.closedAs === 'hole') { if (!cutOut(flatten(P, B, true))) { offerBack([c], []); return; } }
+    else if (pr.closedAs === 'line') pr.onShape('line', [P[0], P[1], P[0]], [1, 1]);
+    else pr.onShape('poly', P, B);
     syncBar();
     live();
     redraw();
@@ -2541,6 +2628,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const pr = props.current;
     cv.current!.focus();
     setMenu(null);
+    again.current = null;
     const [cx, cy] = local(e);
     const raw = toSheet(cx, cy);
     if (e.button === 0 && spaceDown.current) spacePanned.current = true;
@@ -2623,7 +2711,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       if (pr.onEdgeSel) {
         const oe = hit && !mod && hit.k === 'poly' ? edgeAt([hit], raw, Math.max(tol, 8 / view.current.s)) : null;
         const on = oe && edgeFlags(hit!.sg[oe.seg]).open ? { shape: oe.shape.id, seg: oe.seg } : null;
-        if (on) pr.onEdgeSel(on);
+        if (on) { pr.onEdgeSel(on); lastPick.current = null; } // (a click there again: that edge again)
         if (on && !pr.readOnly) message('Open edge picked · Del: a wall edge again', 5000);
       }
       if (hit) {
@@ -2631,6 +2719,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
           pr.onSelect([hit.id], true);
           return;
         }
+        // (the second click: taken when it is let go without a drag - onClick)
+        if (pickedHere(raw) === hit.id) again.current = [cx, cy]; else lastPick.current = { p: raw, id: hit.id };
         if (!pr.selected.has(hit.id)) pr.onSelect([hit.id], false);
         if (!pr.readOnly) {
           const ids0 = pr.selected.has(hit.id) ? [...pr.selected] : [hit.id];
@@ -2639,7 +2729,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
           const skip = vo && ids0.some((id) => vo.has(id)) ? new Set(ids0.filter((id) => vo.has(id))) : undefined;
           const ids = skip ? ids0.filter((id) => !skip.has(id)) : ids0;
           const why = skip ? (pr.viewOnlyWhy?.(vo!.has(hit.id) ? hit : pr.shapes.find((x) => skip.has(x.id)) ?? hit) ?? 'View only.') : undefined;
-          drag.current = { k: 'move', a: raw, b: raw, ids, copy: e.altKey, skip, why };
+          drag.current = { k: 'move', a: raw, b: raw, ids, copy: e.altKey, skip, why, moved: false };
           cv.current!.setPointerCapture(e.pointerId);
         }
         return;
@@ -2664,7 +2754,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
       if (lc && now - lc.t < 500 && dist(toScreen(lc.q), toScreen(q)) < 3) return;
       lastCount.current = { q, t: now };
       // (v0.16.1 a door count can be refused - the same door already there - or wait for its door to be picked)
-      if (pr.onShape('pt', [q])) counted.current++;
+      const id = pr.onShape('pt', [q]);
+      if (id) { run.current.push(id); counted.current++; }
       live();
       return;
     }
@@ -2677,7 +2768,11 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if ((tool === 'hole' || ((tool === 'rect' || tool === 'circle') && pr.closedAs === 'hole')) && !pts.current.length) {
       const target = holeTarget();
       if (!target) {
-        message('Select the area to cut first (Select tool, click it), then draw the cut-out inside it', 6000);
+        // (v0.25.0 the click picks it - before, only the Select tool did)
+        const s = under(raw).find((x) => x.k === 'poly');
+        if (!s) message('Click the area to cut first');
+        else if (pr.viewOnly?.has(s.id)) message(pr.viewOnlyWhy?.(s) ?? 'View only.', 5000);
+        else { pr.onSelect([s.id], false); message('Now draw the cut-out inside it'); }
         return;
       }
     }
@@ -2785,7 +2880,14 @@ export function SheetCanvas(p: SheetCanvasProps) {
       redrawTop();
       return;
     }
-    if (d?.k === 'move') { d.b = orthoNow() ? orthoHV(d.a, raw) : raw; redraw(); return; }
+    if (d?.k === 'move') {
+      // (v0.25.0 a slip of the hand on a click moved the shape by centimetres)
+      if (!d.moved && dist(d.a, raw) * view.current.s < SLIP) return;
+      d.moved = true;
+      d.b = orthoNow() ? orthoHV(d.a, raw) : raw;
+      redraw();
+      return;
+    }
     // a node / an edge dot only moves once the pointer has (a click on it changes nothing)
     if ((d?.k === 'bend' || d?.k === 'vertex') && !d.moved && Math.hypot(cx - d.sx, cy - d.sy) > 3) d.moved = true;
     if (d?.k === 'bend') { d.p = raw; hover.current = null; redraw(); return; }
@@ -2898,7 +3000,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
         const g = pr.onGhost && !d.additive ? ghostUnder(pr.ghosts, d.a) : null;
         const c = g ? null : spotUnder(fv(), d.a);
         if (c) { pr.onSelect(spotShapes(c), d.additive); redrawTop(); return; }
-        if (!d.additive && pr.selected.size) pr.onSelect([], false);
+        if (!d.additive && (pr.selected.size || pr.openings?.some((o) => o.sel))) pr.onSelect([], false);
         if (g) { pr.onGhost!(g); redrawTop(); return; }
         // (v0.18.1 a click on one of your images picks it: its corners resize it, Delete removes it)
         const im = !pr.readOnly ? [...(pr.images ?? [])].reverse().find((x) => x.mine && inBoxPt(x.box, d.a)) : null;
@@ -2921,13 +3023,18 @@ export function SheetCanvas(p: SheetCanvasProps) {
       const b = { x0: Math.min(d.a[0], d.b[0]), y0: Math.min(d.a[1], d.b[1]), x1: Math.max(d.a[0], d.b[0]), y1: Math.max(d.a[1], d.b[1]) };
       redraw();
       if (d.ask) { if (Math.min(b.x1 - b.x0, b.y1 - b.y0) * view.current.s > 5) pr.onBox?.(b); else message('Drag a box: press at one corner, let go at the other'); return; }
-      if (b.x1 - b.x0 > 10 && b.y1 - b.y0 > 10) pr.onRegion(b);
+      if (b.x1 - b.x0 > 10 && b.y1 - b.y0 > 10) pr.onRegion(b); else message('Drag a bigger box');
       return;
     }
     if (d.k === 'move') {
       const dx = d.b[0] - d.a[0], dy = d.b[1] - d.a[1];
-      const moved = Math.hypot(dx, dy) * view.current.s > 2;
-      if (moved && d.ids.length) pr.onMove(d.ids, dx, dy, d.copy);
+      if (d.moved) again.current = null;
+      // (dragged and brought back to where it was: not moved)
+      const moved = d.moved && Math.hypot(dx, dy) * view.current.s > 2;
+      if (moved && d.ids.length && pr.onMove(d.ids, dx, dy, d.copy) && !d.copy) {
+        const m = pr.measure([d.a, d.b], [], false);
+        message(`Moved${m ? ` ${fm(m.len)} m` : ''} · Ctrl+Z`);
+      }
       if (moved && d.why) message(d.ids.length ? `${d.skip!.size} of them left where ${d.skip!.size === 1 ? 'it is' : 'they are'}: ${d.why}` : d.why, 5000);
       redraw();
       return;
@@ -2959,6 +3066,13 @@ export function SheetCanvas(p: SheetCanvasProps) {
       snapHit.current = null;
       redraw();
     }
+  };
+
+  const onClick = (e: React.MouseEvent) => {
+    const a = again.current, q = local(e);
+    again.current = null;
+    // (a double-click stays what it was: a node on an edge, nothing inside)
+    if (a && e.detail < 2 && dist(a, q) < SLIP) takeNext(toSheet(...q));
   };
 
   const onDouble = (e: React.MouseEvent) => {
@@ -2994,7 +3108,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       redraw();
       return;
     }
-    if (arcEnd.current) return; // second click of an arc, not the end of the shape
+    if (arcWaits()) return; // second click of an arc, not the end of the shape
     if (t === 'area' || t === 'line' || t === 'hole' || t === 'measure') finish();
   };
 
@@ -3045,7 +3159,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if (typing) el.blur();
 
     // typed length after the first point
-    if (pts.current.length && !ctrl && !e.altKey && DRAW_TOOLS.includes(pr.tool) && pr.tool !== 'scale' && /^[0-9.,]$|^[mc]$/i.test(k) && (typed.current || /[0-9.]/.test(k))) {
+    if (pts.current.length && !ctrl && !e.altKey && DRAW_TOOLS.includes(pr.tool) && pr.tool !== 'scale' && (pr.tool === 'rect' ? SIZE_KEY : LENGTH_KEY).test(k) && (typed.current || /[0-9.]/.test(k))) {
       typed.current += k;
       consume();
       syncBar();
@@ -3053,7 +3167,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       return;
     }
     // v0.16 an end grip clicked: the length of its segment (4.2 = m, 4200 = mm, 420cm)
-    if (gripLen.current && !ctrl && !e.altKey && /^[0-9.,]$|^[mc]$/i.test(k) && (typed.current || /[0-9.]/.test(k))) {
+    if (gripLen.current && !ctrl && !e.altKey && LENGTH_KEY.test(k) && (typed.current || /[0-9.]/.test(k))) {
       typed.current += k;
       consume();
       syncBar();
@@ -3076,6 +3190,15 @@ export function SheetCanvas(p: SheetCanvasProps) {
       if (redoPoint()) return consume(); // (also the first node, when none is left - C4-1)
       return;
     }
+    // v0.25.0 Ctrl+A: all the shapes shown here (it marked all the words of the window)
+    if (ctrl && !e.shiftKey && !e.altKey && (k === 'a' || k === 'A')) {
+      consume();
+      if (busy || asking() || placing.current || pr.edgePick) return;
+      if (pr.tool !== 'select') { message('Ctrl+A selects all the shapes with the Select tool (V)'); return; }
+      const ids = pr.shapes.filter(pickable).map((s) => s.id);
+      if (ids.length) pr.onSelect(ids, false);
+      return;
+    }
     if (ctrl) return;
     // v0.16 picking a room's edges: Enter or Esc = done
     if (pr.edgePick && !busy && (k === 'Enter' || k === 'Escape')) {
@@ -3084,7 +3207,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       pr.stepBar?.onDone();
       return;
     }
-    if (k === 'Enter' && busy) { consume(); if (pr.tool === 'rect') return; finish(); return; }
+    if (k === 'Enter' && busy) { consume(); if (pr.tool === 'rect') message('Click the opposite corner, or type 8x5'); else finish(); return; }
     // v0.16 Esc stops, it does not destroy - each press the next thing: (typed length, above) -> the end
     // grip waiting for one -> placing a door -> a drag under way -> the shape being drawn is kept when it is
     // complete (else its loose nodes go) -> the ruler -> the selection -> the take-off / tool (the app)
@@ -3093,7 +3216,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       if (menuRef.current) { setMenu(null); return; }
       if (gripLen.current) { gripLen.current = null; syncBar(); redrawTop(); return; }
       if (placing.current) { setPlacing(null); return; }
-      if (drag.current) { drag.current = null; snapHit.current = null; redraw(); return; }
+      if (drag.current) { drag.current = null; again.current = null; snapHit.current = null; redraw(); return; }
       if (imgSel.current && !pts.current.length) { imgSel.current = null; redraw(); return; }
       if (pr.edgeSel && pr.onEdgeSel && !pts.current.length) { pr.onEdgeSel(null); return; }
       if (pts.current.length) keepOrDrop('esc');
@@ -3108,7 +3231,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const doorKey = !pr.readOnly && !e.altKey && !e.shiftKey && (k === 'd' || k === 'D' || k === 'o' || k === 'O');
     if (doorKey && pr.roomDoor && !pr.wallMode && ['area', 'select', 'rect', 'circle'].includes(pr.tool)) {
       consume();
-      if (arcEnd.current) arcEnd.current = null;
+      if (arcWaits()) return;
       // the outline being drawn: kept first (closed), the door then goes on it
       if (pts.current.length) {
         if (pr.tool !== 'area' || pts.current.length < 3) { message('Finish the outline first (3 nodes or more), then D / O'); return; }
@@ -3116,16 +3239,17 @@ export function SheetCanvas(p: SheetCanvasProps) {
       }
       const want = k === 'd' || k === 'D' ? 'door' : 'open';
       // (v0.16.1 D while placing doors, with a door in use: another door - Esc / the bar's Door button stop)
-      if (want === 'door' && placing.current === 'door' && pr.doorChip) { pr.doorChip.onChange(chooserAt()); return; }
+      const chip = want === 'door' ? pr.doorChip : pr.openChip;
+      if (placing.current === want && chip) { chip.onChange(chooserAt()); return; }
       setPlacing(placing.current === want ? null : want);
       return;
     }
     // (v0.18 the Length tool: D puts a door on the length; O stays its Circle shape - an opening: the bar's button)
     if (pr.wallMode && doorKey && ['line', 'select', 'rect', 'circle'].includes(pr.tool) && !(pr.plainLen && (k === 'o' || k === 'O') && !placing.current)) {
       consume();
-      if (arcEnd.current) arcEnd.current = null;
       const want = k === 'd' || k === 'D' ? 'door' : 'open';
-      if (want === 'door' && placing.current === 'door' && pr.doorChip) { pr.doorChip.onChange(chooserAt()); return; }
+      const chip = want === 'door' ? pr.doorChip : pr.openChip;
+      if (placing.current === want && chip) { chip.onChange(chooserAt()); return; }
       setPlacing(placing.current === want ? null : want);
       return;
     }
@@ -3137,7 +3261,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     }
     if (k === 'Backspace' && pr.tool === 'count' && !pr.readOnly) {
       consume();
-      if (counted.current > 0) { counted.current--; pr.onUndoCount(); live(); }
+      if (counted.current > 0) pr.onUndoCount();
       return;
     }
     // (UI rule 5: Del deletes what has the keyboard - the take-off list has it: its take-offs, asked; not their
@@ -3196,7 +3320,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
     cv.current!.addEventListener('wheel', wh, { passive: false });
     const kd = (e: KeyboardEvent) => {
       shiftDown.current = e.shiftKey;
-      if (e.key === ' ' && (myDoc().activeElement === cv.current || pointerIn.current || pts.current.length) && !(myDoc().activeElement as HTMLElement)?.matches?.('input,textarea,select')) {
+      // ("8 x 5" typed on a rectangle: its spaces)
+      if (e.key === ' ' && !(props.current.tool === 'rect' && typed.current) && (myDoc().activeElement === cv.current || pointerIn.current || pts.current.length) && !(myDoc().activeElement as HTMLElement)?.matches?.('input,textarea,select')) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (!e.repeat) { spaceDown.current = true; spacePanned.current = false; }
@@ -3251,6 +3376,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
       if (detail.current) { detail.current.bmp.close(); detail.current = null; }
       if (detail2.current) { detail2.current.bmp.close(); detail2.current = null; }
       clearRun();
+      run.current = [];
+      counted.current = 0;
       measured.current = null;
       gripLen.current = null;
     }
@@ -3284,6 +3411,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     zoomTo(p.focus.box);
   }, [p.focus?.token]);
   useEffect(() => { redraw(); }, [p.shapes, p.items, p.selected, p.active, p.preview, p.others, p.regions, p.notes, p.stale, p.openings, p.segHi, p.hiItems, p.proposals, p.viewOnly, p.ghosts, p.ghostPick]);
+  useEffect(() => { if (p.tool === 'count') live(); }, [p.shapes]);
   useEffect(() => { hoverGhost.current = null; redrawTop(); }, [p.ghosts]);
   useEffect(() => { hoverSpot.current = null; redraw(); }, [p.filter]);
   // another filter: what it leaves out is not selected any more (Delete would take what nobody sees)
@@ -3339,6 +3467,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
     // switching tool mid-shape: keep it restorable (Ctrl+Z on the same tool)
     if (pts.current.length) cancel('tool');
     redoPts.current = [];
+    arcMode.current = false;
+    run.current = [];
     counted.current = 0;
     typed.current = '';
     measured.current = null;
@@ -3348,14 +3478,14 @@ export function SheetCanvas(p: SheetCanvasProps) {
     hoverGrip.current = null;
     setMenu(null);
     placing.current = null;
-    syncBar();
+    syncBar(lasting.current);
     live();
     setCursor(p.tool === 'select' ? 'default' : 'none');
     redraw();
   }, [p.tool]);
   // v0.16 the app asks first, before it switches tool / take-off: a complete shape is kept (in the take-off
   // and tool it was drawn with); an incomplete one goes the old way (restorable)
-  useEffect(() => { if (p.api) p.api.current = { keepShape: () => { const had = pts.current.length > 0; keepOrDrop('tool'); return had; }, at: (x, y) => { const r = cv.current!.getBoundingClientRect(); return toSheet(x - r.left, y - r.top); } }; });
+  useEffect(() => { if (p.api) p.api.current = { focus: () => cv.current?.focus(), keepShape: () => { const had = pts.current.length > 0; keepOrDrop('tool'); setArc(false); return had; }, at: (x, y) => { const r = cv.current!.getBoundingClientRect(); return toSheet(x - r.left, y - r.top); } }; });
   // the marching ants move while something is selected: ~10 frames a second, the top layer only
   const antsOn = p.selected.size > 0 || !!p.segHi;
   useEffect(() => {
@@ -3417,7 +3547,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const n = bar.n;
   const asked = p.boxAsk ?? (p.ghosts ? p.ghostAsk : null);
   const finishOk = tool === 'line' ? n >= 2 : tool === 'area' || tool === 'hole' ? n >= 3 : false;
-  const hint = p.hintText ?? (tool === 'measure' && measured.current ? '' : hintFor(tool, n || (tool === 'count' ? counted.current : 0), p.closedAs === 'line'));
+  const cutFirst = !n && (tool === 'hole' || ((tool === 'rect' || tool === 'circle') && p.closedAs === 'hole')) && !holeTarget();
+  const hint = p.hintText ?? (cutFirst ? 'Click the area to cut first' : tool === 'measure' && measured.current ? '' : hintFor(tool, n || (tool === 'count' ? counted.current : 0), p.closedAs === 'line', !!p.wallMode && !p.plainLen));
 
   return (
     <div
@@ -3433,6 +3564,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
+        onClick={onClick}
         onDoubleClick={onDouble}
         onContextMenu={(e) => e.preventDefault()}
       />
@@ -3468,7 +3600,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
           {(n === 0 || ['area', 'line', 'rect', 'circle', 'hole'].includes(tool)) && p.modeStrip}
           {bar.msg ? <span className="msg">{bar.msg}</span> : hint && !bar.placing ? <span className={'msg dim' + (n ? ' go' : '')}>{hint}</span> : null}
           <span className="live" ref={liveEl} />
-          {bar.typed && <span className="typed" title={'Typed: ' + bar.typed}>→ {typedLabel(bar.typed)}</span>}
+          {bar.typed && <span className="typed" title={'Typed: ' + bar.typed}>→ {tool === 'rect' ? sizeLabel(bar.typed) : typedLabel(bar.typed)}</span>}
           {bar.canRestore && <button className="bb" onClick={() => { restore(); cv.current?.focus(); }}>↶ Bring back the shape</button>}
           {ARC_TOOLS.includes(tool) && drawingTool && (
             <span className="segmode" title="Next segments straight or as arcs (keys L / A while drawing)">
@@ -3476,27 +3608,28 @@ export function SheetCanvas(p: SheetCanvasProps) {
               <button className={bar.arc ? 'on' : ''} onClick={() => { setArc(true); cv.current?.focus(); }}>◠ <span className="w">Arc </span><kbd>A</kbd></button>
             </span>
           )}
-          {bar.arcEnd && <span className="tip">now click a point the arc passes through</span>}
+          {bar.arcEnd && !bar.msg && <span className="tip">now click a point the arc passes through</span>}
           {drawingTool && n > 0 && tool !== 'rect' && tool !== 'circle' && tool !== 'scale' && (
             <>
               <button className="bb" onClick={() => { undoPoint(); cv.current?.focus(); }} title="Undo node: Backspace or Ctrl+Z">↶ <span className="w">Undo node </span><kbd>⌫</kbd></button>
-              {(tool === 'area' || tool === 'hole') && <button className="bb" disabled={!finishOk} onClick={() => { finish(); cv.current?.focus(); }} title="Close the shape back to the first point">Close</button>}
-              {tool !== 'area' && tool !== 'hole' && <button className="bb primary" disabled={!finishOk && tool !== 'measure'} onClick={() => { finish(); cv.current?.focus(); }} title="Enter, Esc or double-click">✓ Finish <kbd>↵</kbd></button>}
+              <button className="bb primary" disabled={!finishOk && tool !== 'measure'} onClick={() => { finish(); cv.current?.focus(); }} title="Enter, Esc or double-click">✓ Finish <kbd>↵</kbd></button>
               <button className="bb" onClick={() => { cancel('esc'); cv.current?.focus(); }} title="Throw this shape away — Bring back (or Ctrl+Z) for 15 s">✕ Cancel</button>
             </>
           )}
           {tool === 'count' && counted.current > 0 && (
-            <button className="bb" onClick={() => { if (counted.current > 0) { counted.current--; p.onUndoCount(); live(); setBar((b) => ({ ...b })); } }} title="Backspace">↶ Undo last <kbd>⌫</kbd></button>
+            <button className="bb" onClick={() => { if (counted.current > 0) p.onUndoCount(); }} title="Backspace">↶ Undo last <kbd>⌫</kbd></button>
           )}
           {drawingTool && <MoreKeys tool={tool} back={() => cv.current?.focus()} />}
           {bar.resume && <span className="tip">{p.wallMode && !p.plainLen ? 'continuing the wall' : 'continuing the line'}</span>}
           {/* (v0.16.1 placing doors from Select - on walls already drawn: the bar says which door, ▾ = another) */}
           {bar.placing === 'door' && p.doorChip && tool === 'select' && <button data-doorchip className="doorchip" title="The door each click puts on a wall - click to choose another" onClick={(e) => p.doorChip!.onChange([e.clientX - 40, e.clientY - 300])}>{p.doorChip.tag} ▾</button>}
+          {bar.placing === 'open' && p.openChip && tool === 'select' && <button data-openchip className="doorchip" title="The opening each click puts on a wall - click for another size" onClick={(e) => p.openChip!.onChange([e.clientX - 40, e.clientY - 300])}>{p.openChip.tag} ▾</button>}
           {((p.wallMode && (tool === 'line' || tool === 'rect' || tool === 'circle')) || (p.roomDoor && !p.wallMode && (tool === 'area' || tool === 'rect' || tool === 'circle'))) && (
             <span className="segmode" title="Doors and other openings on the wall: press the key, then click on the wall">
               <button data-place="door" className={bar.placing === 'door' ? 'on' : ''} onClick={() => { togglePlace('door'); cv.current?.focus(); }}>Door <kbd>D</kbd></button>
               {p.doorChip && <button data-doorchip className="doorchip" title="The door each click puts on a wall - click to choose another" onClick={(e) => p.doorChip!.onChange([e.clientX - 40, e.clientY - 300])}>{p.doorChip.tag} ▾</button>}
-              <button data-place="open" className={bar.placing === 'open' ? 'on' : ''} onClick={() => { togglePlace('open'); cv.current?.focus(); }} title="Another opening on the wall: a window, a hatch, an open doorway">Opening <kbd>O</kbd></button>
+              <button data-place="open" className={bar.placing === 'open' ? 'on' : ''} onClick={() => { togglePlace('open'); cv.current?.focus(); }} title="Another opening on the wall: a window, a hatch, an open doorway">Opening{!p.plainLen && <> <kbd>O</kbd></>}</button>
+              {p.openChip && <button data-openchip className="doorchip" title="The opening each click puts on a wall - click for another size" onClick={(e) => p.openChip!.onChange([e.clientX - 40, e.clientY - 300])}>{p.openChip.tag} ▾</button>}
               {p.onOpenEdges && p.roomDoor && !p.wallMode && <button data-place="edge" title="Click the room’s edges that have no wall (an open kitchen…)" onClick={() => { keepOrDrop('tool'); p.onOpenEdges?.(); }}>Open edge (no wall)</button>}
             </span>
           )}

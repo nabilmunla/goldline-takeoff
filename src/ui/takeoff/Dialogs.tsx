@@ -2,6 +2,7 @@
 import { watchDraft } from '../closeGuards';
 import { useMemo, useState, type ReactNode, useEffect, useRef } from 'react';
 import type { Op } from '../../engine/types';
+import { typedRatio, type ScaleScope } from '../../engine/qto/pagescale';
 import { dist, ratioOf, scaleFromRatio, STANDARD_SCALES, type Pt } from '../../engine/qto/geometry';
 import { alreadyLinked, MEASURE_LABEL, MEASURE_UNIT, measuresFor, measureOf, mainMeasure, flattenMirror, mirrorPath, pageKey, emptyQty, type QtoModel, type Shape, type TItem, type Measure, headingPath, doorQty } from '../../engine/qto/model';
 import { linkOps, dummyOps } from '../../engine/qto/ops';
@@ -9,6 +10,10 @@ import { measureForUnit, unitMismatch } from '../../engine/qto/units';
 import { fmtQty, parseNum } from '../format';
 import { q as fq } from './numfmt';
 import { TIcon } from './ticons';
+import { ScaleAsk, ScaleField, type ScaleChange } from './ScaleField';
+import { copyScaleOf } from './copyscale';
+import { moveTargets } from './movefits';
+import { isRoomOutline } from '../../engine/qto/roomdraw';
 import { sheetLabel } from './Panels';
 import { AddDialog } from './BoqTab';
 import { revealInBoq } from './boqnav';
@@ -80,29 +85,41 @@ function DirChoice({ dir, setDir, hint }: { dir: ScaleDir; setDir: (d: ScaleDir)
   );
 }
 
-export function ScaleDialog({ a, b, detected, groupName, cur, next, nextScope, onClose, onSave }: {
+/** where a scale goes: a sheet and perhaps others without one - or (v0.25.0) only the viewport both points were clicked in */
+export type ScaleWhere = ScaleScope | 'viewport';
+
+export function ScaleDialog({ a, b, detected, groupName, cur, region, next, nextScope, change, onClose, onSave }: {
   a: Pt;
   b: Pt;
   detected: number[];
   groupName: string;
   /** this sheet's scale now (null = none yet): across, and up-down when it has its own */
   cur: { sc: number; scy: number | null } | null;
+  /** the viewport both points are in, with its scale now */
+  region: { sc: number; scy: number | null; label: string } | null;
   /** the up-down step right after across was set */
   next?: ScaleDir | null;
   /** ...and the sheets the across step went on (the up-down step goes on the same ones) */
-  nextScope?: 'page' | 'group' | 'all';
+  nextScope?: ScaleWhere;
+  /** the measured shapes that change with it (asked first), and what the scale goes from and to */
+  change: (sc: number, label: string, scope: ScaleWhere, dir: ScaleDir) => ScaleChange;
   onClose: () => void;
   /** more: the dialog stays open for the next direction */
-  onSave: (sc: number, label: string, scope: 'page' | 'group' | 'all', dir: ScaleDir, more: boolean) => void;
+  onSave: (sc: number, label: string, scope: ScaleWhere, dir: ScaleDir, more: boolean) => void;
 }) {
   const dx = Math.abs(b[0] - a[0]), dy = Math.abs(b[1] - a[1]);
-  const [dir, setDir] = useState<ScaleDir>(() => next ?? (cur?.scy ? (dx >= dy ? 'x' : 'y') : 'both'));
+  // (v0.25.0 two points in a viewport changed the whole sheet's scale: that viewport is chosen now, the sheet still offered)
+  const [scope, setScope] = useState<ScaleWhere>(nextScope && (nextScope !== 'viewport' || region) ? nextScope : region ? 'viewport' : 'page');
+  const was = scope === 'viewport' ? region : cur;
+  const [dir, setDir] = useState<ScaleDir>(() => next ?? (was?.scy ? (dx >= dy ? 'x' : 'y') : 'both'));
   // a line drawn mostly across measures across (X), mostly up-down Y: only that extent counts
   const d = dir === 'x' ? dx : dir === 'y' ? dy : dist(a, b);
   const tooSlanted = dir !== 'both' && d < 0.5 * dist(a, b);
   const [len, setLen] = useState('');
   const [unit, setUnit] = useState<'m' | 'mm'>('mm');
-  const [scope, setScope] = useState<'page' | 'group' | 'all'>(nextScope ?? 'page');
+  /** the drawing's own scale, written or picked, in place of a length: the one typed last counts, the other is emptied */
+  const [own, setOwn] = useState('');
+  const typed = typedRatio(own, parseNum);
   const n0 = parseNum(len);
   const n = typeof n0 === "number" && n0 > 0 ? n0 : null; // a length is never 0 or below
   const metres = n ? (unit === 'mm' ? n / 1000 : n) : null;
@@ -111,24 +128,34 @@ export function ScaleDialog({ a, b, detected, groupName, cur, next, nextScope, o
   const near = ratio ? STANDARD_SCALES.reduce((best, s) => (Math.abs(s - ratio) < Math.abs(best - ratio) ? s : best), STANDARD_SCALES[0]) : null;
   const close = ratio && near ? Math.abs(near - ratio) / near < 0.015 : false;
   const [round, setRound] = useState(true);
-  const final = sc && close && round && near ? scaleFromRatio(near) : sc;
-  const label = final ? (ratioOf(final) ? '1:' + ratioOf(final) : `calibrated (≈1:${Math.round(ratio!)})`) : '';
-  const save = () => final && onSave(final, label, scope, dir, false);
+  const final = typed ? scaleFromRatio(typed) : sc && close && round && near ? scaleFromRatio(near) : sc;
+  const label = typed ? '1:' + typed : final ? (ratioOf(final) ? '1:' + ratioOf(final) : `calibrated (≈1:${Math.round(ratio!)})`) : '';
+  /** measured shapes change with it: said before anything does, as the scale of the sheet does it */
+  const [ask, setAsk] = useState<{ q: ScaleChange; go: () => void } | null>(null);
+  // (Enter that brings the question up must not answer it too: its "Set" has the focus by then - the fields take the key)
+  const set = (x: number, l: string, more: boolean, then?: () => void) => {
+    const go = () => { setAsk(null); onSave(x, l, scope, dir, more); then?.(); };
+    const q = change(x, l, scope, dir);
+    if (q.n) setAsk({ q, go });
+    else go();
+  };
+  const save = () => { if (typed) pick(typed); else if (final) set(final, label, false); };
   // a scale picked from the list: across first, then the dialog stays for up-down
   /** across was set from the list (the dialog stayed for up-down): closing it keeps that - "Done" */
   const [xSet, setXSet] = useState(false);
-  const pick = (r: number) => { onSave(scaleFromRatio(r), '1:' + r, scope, dir, dir === 'x'); if (dir === 'x') { setDir('y'); setXSet(true); } };
+  const pick = (r: number) => set(scaleFromRatio(r), '1:' + r, dir === 'x', () => { setOwn(''); if (dir === 'x') { setDir('y'); setXSet(true); } });
   const along = dir === 'x' ? ' across' : dir === 'y' ? ' up-down' : '';
   const hint = tooSlanted
-    ? `Pick the ${dir === 'x' ? 'across' : 'up-down'} scale from the list above. A typed length needs a ${dir === 'x' ? 'horizontal' : 'vertical'} dimension: this line runs mostly ${dir === 'x' ? 'up and down' : 'across'}.`
+    ? `Give the ${dir === 'x' ? 'across' : 'up-down'} scale itself, above. A typed length needs a ${dir === 'x' ? 'horizontal' : 'vertical'} dimension: this line runs mostly ${dir === 'x' ? 'up and down' : 'across'}.`
     : dir === 'x' ? 'Only the scale across the sheet is set; up-down stays as it is (set it next).'
-      : cur ? 'Only the scale up and down the sheet is set; across stays as it is.' : 'No scale yet: this one is used both ways until across (X) is set.';
+      : was ? 'Only the scale up and down the sheet is set; across stays as it is.' : 'No scale yet: this one is used both ways until across (X) is set.';
+  if (ask) return <Modal title="Set the scale" onClose={onClose}><ScaleAsk q={ask.q} onBack={() => setAsk(null)} onSet={ask.go} /></Modal>;
   return (
     <Modal title="Set the scale" onClose={onClose} sub={<>You clicked two points {fmtQty(Math.round(dist(a, b) * 10) / 10)} pt apart on the sheet{dir !== 'both' && !tooSlanted ? <> ({fmtQty(Math.round(d * 10) / 10)} pt{along})</> : null}. How long is that in reality? Use a long dimension for accuracy.</>}>
       <div className="row">
         <label>Real length</label>
         <div style={{ display: 'flex', gap: 8 }}>
-          <input className="input" autoFocus value={len} placeholder={unit === 'mm' ? 'e.g. 7200' : 'e.g. 7.2'} onChange={(e) => setLen(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
+          <input className="input" autoFocus value={len} placeholder={unit === 'mm' ? 'e.g. 7200' : 'e.g. 7.2'} onChange={(e) => { setLen(e.target.value); setOwn(''); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } }} />
           <div className="seg">
             <button className={unit === 'mm' ? 'on' : ''} onClick={() => setUnit('mm')}>mm</button>
             <button className={unit === 'm' ? 'on' : ''} onClick={() => setUnit('m')}>m</button>
@@ -150,21 +177,14 @@ export function ScaleDialog({ a, b, detected, groupName, cur, next, nextScope, o
       )}
       <div className="row">
         <label>Or the drawing's scale (when the PDF is at its true paper size)</label>
-        <div className="scalepick">
-          {[...new Set([...detected, 50, 100, 200, 500])].slice(0, 8).map((s) => (
-            <button key={s} className={'chip' + (detected.includes(s) ? ' on' : '')} onClick={() => pick(s)} title={detected.includes(s) ? 'Written on this sheet' : ''}>1:{s}</button>
-          ))}
-          <select className="input sm" value="" onChange={(e) => e.target.value && pick(Number(e.target.value))}>
-            <option value="">Other…</option>
-            {STANDARD_SCALES.map((s) => <option key={s} value={s}>1:{s}</option>)}
-          </select>
-        </div>
+        <div className="scale1">1 : <ScaleField value={own} onChange={(t) => { setOwn(t); setLen(''); }} onEnter={save} onPick={pick} detected={detected} label="The drawing's scale, 1 to" /></div>
       </div>
       <DirChoice dir={dir} setDir={setDir} hint={hint} />
       <div className="row">
         <label>Apply to</label>
-        <div className="choice">
-          <label className={'choice-opt' + (scope === 'page' ? ' on' : '')}><input type="radio" checked={scope === 'page'} onChange={() => setScope('page')} /><span><b>This sheet</b></span></label>
+        <div className="choice" data-scalewhere>
+          {region && <label className={'choice-opt' + (scope === 'viewport' ? ' on' : '')}><input type="radio" checked={scope === 'viewport'} onChange={() => setScope('viewport')} /><span><b>This viewport</b><span className="d">you clicked in it; it is {region.label} now</span></span></label>}
+          <label className={'choice-opt' + (scope === 'page' ? ' on' : '')}><input type="radio" checked={scope === 'page'} onChange={() => setScope('page')} /><span><b>{region ? 'The whole sheet' : 'This sheet'}</b>{region && <span className="d">viewports keep their own</span>}</span></label>
           {groupName && <label className={'choice-opt' + (scope === 'group' ? ' on' : '')}><input type="radio" checked={scope === 'group'} onChange={() => setScope('group')} /><span><b>Every sheet in “{groupName}”</b><span className="d">that has no scale yet</span></span></label>}
           <label className={'choice-opt' + (scope === 'all' ? ' on' : '')}><input type="radio" checked={scope === 'all'} onChange={() => setScope('all')} /><span><b>Every sheet in the project</b><span className="d">that has no scale yet</span></span></label>
         </div>
@@ -178,15 +198,25 @@ export function ScaleDialog({ a, b, detected, groupName, cur, next, nextScope, o
 }
 
 // ---------------------------------------------------------------------
-export function RegionDialog({ detected, onClose, onSave }: { detected: number[]; onClose: () => void; onSave: (sc: number, label: string, y: { sc: number; label: string } | null) => void }) {
+/** what a viewport's scale counts for (scaleAt: an area by its middle, a length part by part) */
+export const VIEWPORT_TAKES = 'Areas with their middle inside, and the parts of lengths inside, use this scale';
+
+export function RegionDialog({ detected, change, onClose, onSave }: { detected: number[]; change: (sc: number, label: string, y: { sc: number; label: string } | null) => ScaleChange; onClose: () => void; onSave: (sc: number, label: string, y: { sc: number; label: string } | null) => void }) {
   const [custom, setCustom] = useState('');
   /** a different vertical scale in this box (a section with exaggerated heights): 0 = the same */
   const [yr, setYr] = useState(0);
-  const n0 = parseNum(custom);
-  const n = typeof n0 === "number" && n0 > 0 ? n0 : null; // 1:0 or 1:-50 is no scale
-  const save = (r: number) => onSave(scaleFromRatio(r), '1:' + r, yr && yr !== r ? { sc: scaleFromRatio(yr), label: '1:' + yr } : null);
+  const n = typedRatio(custom, parseNum);
+  /** (v0.25.0 laid over shapes measured already, it changed them without a word) */
+  const [ask, setAsk] = useState<{ q: ScaleChange; go: () => void } | null>(null);
+  const save = (r: number) => {
+    const sc = scaleFromRatio(r), label = '1:' + r, y = yr && yr !== r ? { sc: scaleFromRatio(yr), label: '1:' + yr } : null;
+    const q = change(sc, label, y), go = () => onSave(sc, label, y);
+    if (q.n) setAsk({ q, go });
+    else go();
+  };
+  if (ask) return <Modal title="Viewport scale" onClose={onClose}><ScaleAsk q={ask.q} onBack={() => setAsk(null)} onSet={ask.go} /></Modal>;
   return (
-    <Modal title="Viewport scale" onClose={onClose} sub="Shapes that start inside the box you drew use this scale instead of the sheet's (details, enlarged plans on the same sheet).">
+    <Modal title="Viewport scale" onClose={onClose} sub={<>{VIEWPORT_TAKES}, instead of the sheet’s (details, enlarged plans on the same sheet).</>}>
       <div className="row">
         <label>Up-down (Y) scale</label>
         <select className="input sm" style={{ maxWidth: 240 }} value={yr} onChange={(e) => setYr(Number(e.target.value))} title="Only for a box drawn with a different vertical scale (e.g. a long section)">
@@ -196,15 +226,7 @@ export function RegionDialog({ detected, onClose, onSave }: { detected: number[]
       </div>
       <div className="row">
         <label>{yr ? 'Across (X) scale' : 'Scale'}</label>
-        <div className="scalepick">
-          {[...new Set([...detected, 5, 10, 20, 25, 50, 100])].slice(0, 10).map((s) => (
-            <button key={s} className={'chip' + (detected.includes(s) ? ' on' : '')} onClick={() => save(s)}>1:{s}</button>
-          ))}
-        </div>
-      </div>
-      <div className="row" style={{ marginTop: 14 }}>
-        <label>Other: 1 :</label>
-        <input className="input" value={custom} placeholder="e.g. 75" onChange={(e) => setCustom(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && n && save(n)} />
+        <div className="scale1">1 : <ScaleField value={custom} onChange={setCustom} onEnter={() => n && save(n)} onPick={save} detected={detected} label="The viewport's scale, 1 to" /></div>
       </div>
       <div className="actions">
         <button className="btn ghost" onClick={onClose}>Cancel</button>
@@ -215,7 +237,7 @@ export function RegionDialog({ detected, onClose, onSave }: { detected: number[]
 }
 
 // ---------------------------------------------------------------------
-export function CopyDialog({ model, from, count, onClose, onCopy }: { model: QtoModel; from: { dwg: string; pg: number }; count: number; onClose: () => void; onCopy: (t: { dwg: string; pg: number }[]) => void }) {
+export function CopyDialog({ model, from, shapes, onClose, onCopy }: { model: QtoModel; from: { dwg: string; pg: number }; shapes: Shape[]; onClose: () => void; onCopy: (t: { dwg: string; pg: number }[]) => void }) {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [q, setQ] = useState('');
   const fromD = model.dwgById.get(from.dwg);
@@ -224,6 +246,8 @@ export function CopyDialog({ model, from, count, onClose, onCopy }: { model: Qto
   const shown = sheets.filter(({ d }) => !f || d.title.toLowerCase().includes(f) || d.name.toLowerCase().includes(f) || d.grp.toLowerCase().includes(f));
   const k = (d: string, pg: number) => pageKey(d, pg);
   const same = sheets.filter(({ d }) => d.grp === fromD?.grp);
+  const count = shapes.length;
+  const scales = useMemo(() => new Map(sheets.map(({ d, pg }) => [k(d.id, pg), copyScaleOf(model, shapes, { dwg: d.id, pg })])), [model, shapes]);
   const seen = new Set(shown.map(({ d, pg }) => k(d.id, pg)));
   const hidden = [...sel].filter((x) => !seen.has(x)).length;
   return (
@@ -240,6 +264,7 @@ export function CopyDialog({ model, from, count, onClose, onCopy }: { model: Qto
             <input type="checkbox" checked={sel.has(k(d.id, pg))} onChange={(e) => setSel((s) => { const n = new Set(s); e.target.checked ? n.add(k(d.id, pg)) : n.delete(k(d.id, pg)); return n; })} />
             <span style={{ flex: 1 }}>{sheetLabel(model, d.id, pg)}</span>
             <span className="faint">{d.grp}</span>
+            {(({ text, is }) => <span className={is === 'same' ? 'faint' : 'warntext'} data-copyscale={is} title={is === 'differs' ? 'Another scale than here: the shapes come out with other lengths and areas there' : is === 'none' ? 'No quantity there until its scale is set' : undefined}>{text}</span>)(scales.get(k(d.id, pg))!)}
           </label>
         ))}
       </div>
@@ -273,17 +298,15 @@ export function RepeatDialog({ count, current, onClose, onSave }: { count: numbe
 // ---------------------------------------------------------------------
 export function MoveToItemDialog({ model, shapes, onClose, onPick, onNew }: { model: QtoModel; shapes: Shape[]; onClose: () => void; onPick: (ti: string) => void; onNew?: (name: string) => void }) {
   const [nn, setNn] = useState('');
-  // what the shapes are (an outline, a line, points): a line can go to a length, a wall or a beam
   const kinds = new Set(shapes.map((s) => s.k));
-  const shapeOf = (it: TItem) => (it.kind === 'area' ? 'poly' : it.kind === 'count' ? 'pt' : 'line');
-  const fits = model.items.filter((it) => kinds.size === 1 && kinds.has(shapeOf(it)) && !shapes.every((s) => s.ti === it.id));
+  const fits = moveTargets(model, shapes);
   return (
     <Modal title="Move to another take-off" onClose={onClose} sub="The shapes stay where they are on the sheet; only the take-off they count in changes.">
       <div className="picklist">
         {fits.map((it) => (
-          <button key={it.id} className="pick" onClick={() => onPick(it.id)}><i className="sw" style={{ background: it.color }} /> {it.name} <span className="faint">{headingPath(model, it.par)}</span></button>
+          <button key={it.id} className="pick" onClick={() => onPick(it.id)}><i className="sw" style={{ background: it.color }} /> {it.name} <span className="faint">{[it.kind === 'room' ? 'room' : '', headingPath(model, it.par)].filter(Boolean).join(' · ')}</span></button>
         ))}
-        {fits.length === 0 && <div className="hint" style={{ padding: 12 }}>No other take-off of the same type.</div>}
+        {fits.length === 0 && <div className="hint" style={{ padding: 12 }}>{shapes.some((s) => isRoomOutline(model, s)) ? 'No other room: a room’s outline can only go into another room.' : 'No other take-off of the same type.'}</div>}
       </div>
       {onNew && kinds.size === 1 && !kinds.has('pt') && (
         <div className="row" style={{ marginTop: 12 }}>

@@ -47,7 +47,7 @@ export function PeopleButton({ ctl, editOthers, onEditOthers, hiddenHere }: {
   // me first, then the others as listed (most shapes first)
   const list = [...people.filter((x) => x.username === me), ...people.filter((x) => x.username !== me)];
   const mine = !!pick && pick.size === 1 && pick.has(me);
-  // (as in What ▾: from "Everyone" the first tick is that person alone; the last one off, or everyone on, is everyone again -
+  // (as in Show ▾: from "Everyone" the first tick is that person alone; the last one off, or everyone on, is everyone again -
   //  people who measure later are shown too)
   const tick = (u: string) => {
     const n = new Set(pick ?? []);
@@ -115,9 +115,9 @@ export function EditOthersChip({ onOff }: { onOff: () => void }) {
   );
 }
 
-/** "Also in use by Sara Khan" (+N) for the sheet open */
-export function InUseBy({ people }: { people: PresenceInfo[] }) {
-  if (!people.length) return null;
+/** "Also in use by Sara Khan" (+N) for the sheet open; without a name for a quantity surveyor (whoIsSeen) */
+export function InUseBy({ people, unnamed }: { people: PresenceInfo[]; unnamed: boolean }) {
+  if (!people.length) return unnamed ? <span className="inuse" data-inuse title="Somebody else has this sheet open now: check you are not taking off the same things twice">Also in use now</span> : null;
   const names = [...new Set(people.map((o) => o.u))];
   return (
     <span className="inuse" data-inuse title={'Also on this sheet now: ' + names.join(', ') + ' — check you are not taking off the same things twice'}>

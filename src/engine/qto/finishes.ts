@@ -674,3 +674,8 @@ export function miscSummary(m: QtoModel, filter?: FinFilter, shown: FinAtom[] = 
   const rows = [...by.values()].map(({ rs, ...r }) => ({ ...r, rooms: rs.size })).sort((a, b) => natCmp(a.code, b.code) || a.item.localeCompare(b.item) || a.mfin.localeCompare(b.mfin) || (a.unit < b.unit ? -1 : a.unit > b.unit ? 1 : 0));
   return { rows, uncoded: m.fin.uncoded.filter((a) => a.type === 'Miscellaneous' && filterOk(a, flt)).length };
 }
+/** the same rows as an Excel sheet's (v0.25) */
+export const miscSummaryRows = (rows: MiscRow[]): (string | number)[][] => [
+  ['Code', 'Description', 'Finish', 'Rooms', 'Quantity', 'Unit'],
+  ...rows.map((r) => [r.code, r.descs.join(', '), r.fins.join(', '), r.rooms, Math.round(r.qty * 1000) / 1000, r.unit]),
+];

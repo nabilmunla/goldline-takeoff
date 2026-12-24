@@ -507,6 +507,8 @@ export function ItemTree(p: {
   onDeleteNodes?: (ids: string[]) => void;
   onLink?: (ids: string[]) => void;
   onDupHeading?: (hid: string, withValues: boolean) => void;
+  /** v0.25 what new take-offs under it start with */
+  onDefaults?: (hid: string) => void;
   /** v0.16: "Go to sheet…" - the sheets it is measured on (a list opened at the pointer) */
   onGoToSheet?: (ti: string, at: { x: number; y: number }) => void;
   /** v0.16 (g2): rooms - open / closed, the finish lines under an open one, "Link to room…" (a room given: a
@@ -556,6 +558,7 @@ export function ItemTree(p: {
         </>
       )}
       headMenuMid={p.onDupHeading ? (hid) => [
+        ...(p.onDefaults ? [{ label: 'Defaults for this heading…', icon: <TIcon k="list" size={13} />, title: 'Room height, wall height… that new take-offs under it start with', on: () => p.onDefaults!(hid) }] : []),
         { label: 'Duplicate with take-off values', icon: <TIcon k="copy" size={13} />, title: 'Its sub-headings and take-offs with their shapes (same sheets, same places) and settings. BOQ links are not copied.', on: () => p.onDupHeading!(hid, true) },
         { label: 'Duplicate without values', icon: <TIcon k="copy" size={13} />, title: 'Its sub-headings and take-offs (names, settings, colours), nothing measured', on: () => p.onDupHeading!(hid, false) },
       ] : undefined}

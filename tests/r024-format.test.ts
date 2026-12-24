@@ -12,7 +12,7 @@ import { createProject } from '../src/engine/projects';
 import { buildQtoModel } from '../src/engine/qto/model';
 import { needsFormat24 } from '../src/engine/qto/v24';
 import { newItemOps, shapeOps, linkOps } from '../src/engine/qto/ops';
-import { BASE_FORMAT, DATA_FORMAT, FORMAT_HUB, FORMAT_V24 } from '../src/engine/version';
+import { BASE_FORMAT, DATA_FORMAT, FORMAT_HUB, FORMAT_V24, FORMAT_V25 } from '../src/engine/version';
 import type { FsApi, Op } from '../src/engine/types';
 
 const nodefs: FsApi = createRequire(import.meta.url)('../electron/nodefs.cjs');
@@ -21,7 +21,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'r024-format-'));
 const YES: [string, Op][] = [['a part of a room on another sheet', ['sh:c', 'xo', 'sh:r']], ['the height of an area', ['ti:a', 'ah', 3]], ['a link to the wall area', ['lk:1', 'q', 'warea']], ['a link to a subframe', ['lk:1', 'q', 'sfr']]];
 
 test('format 15: each of the four marks, alone and among other changes', () => {
-  assert.equal(FORMAT_V24, 15); assert.equal(DATA_FORMAT, FORMAT_V24); assert.equal(FORMAT_HUB, 14);
+  assert.equal(FORMAT_V24, 15); assert.equal(FORMAT_V25, 16); assert.equal(DATA_FORMAT, FORMAT_V25); assert.equal(FORMAT_HUB, 14);
   for (const [what, op] of YES) {
     assert.equal(needsFormat24([op]), true, what);
     assert.equal(needsFormat24([['ti:a', 'name', 'Shaft'], op, ['ti:a', 'color', '#111']]), true, what);

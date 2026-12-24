@@ -27,8 +27,9 @@ export interface TbItem {
   face?: ReactNode;
   /** a toggle (Snap, Ortho...) rather than a tool */
   aux?: boolean;
-  /** a heading over it in the ▾ menu (the first of a set) */
-  sec?: string;
+
+  /** v0.25 in the ▾ menu behind one line of this name, which opens those that share it */
+  under?: string;
   /** attributes on its button / on its line in the ▾ menu (kept for the tests: data-aid, data-structpick...) */
   attrs?: Record<string, string>;
   mattrs?: Record<string, string>;
@@ -121,8 +122,9 @@ export function ToolBarGroups({ groups, user, after, onList }: { groups: TbGroup
     else if (over && level < steps.length) { setLevel(level + 1); setFit(false); }
   });
   const [menu, setMenu] = useState<{ g: TbGroupId | 'more'; x: number; y: number } | null>(null);
+  const [open, setOpen] = useState('');
   const [custom, setCustom] = useState<{ x: number; y: number } | null>(null);
-  const openAt = (e: React.MouseEvent, g: TbGroupId | 'more') => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); onList(); setMenu({ g, x: r.left, y: r.bottom + 4 }); };
+  const openAt = (e: React.MouseEvent, g: TbGroupId | 'more') => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); onList(); setOpen(''); setMenu({ g, x: r.left, y: r.bottom + 4 }); };
 
   const button = (it: TbItem, bare = false) => (
     <button
@@ -142,7 +144,6 @@ export function ToolBarGroups({ groups, user, after, onList }: { groups: TbGroup
   );
   const menuLine = (it: TbItem) => (
     <span key={it.id}>
-    {it.sec && <div className="mh sub">{it.sec}</div>}
     <button {...it.mattrs} data-tbpick={it.id} className={'mi' + (it.on ? ' on' : '')} disabled={it.disabled} title={it.hint} onClick={() => { setMenu(null); it.run(); }}>
       <span className="ck">{iconOf(it, 13)}</span><span className="lb">{it.mtext ?? it.text ?? it.label}</span>{it.key && <span className="kb">{it.key}</span>}
     </button>
@@ -193,7 +194,13 @@ export function ToolBarGroups({ groups, user, after, onList }: { groups: TbGroup
           {menuGroup.map((g) => (
             <div key={g.id} data-tbmenu={g.id}>
               <div className="mh">{g.label}</div>
-              {g.items.map(menuLine)}
+              {g.items.filter((i) => !i.under).map(menuLine)}
+              {[...new Set(g.items.flatMap((i) => i.under ?? []))].map((u) => (
+                <span key={u}>
+                  <button className="mi" data-tbunder={g.id} aria-expanded={open === u} onClick={() => setOpen((x) => (x === u ? '' : u))}><span className="ck">{open === u ? '▾' : '▸'}</span><span className="lb">{u}</span></button>
+                  {open === u && <div className="tbunder">{g.items.filter((i) => i.under === u).map(menuLine)}</div>}
+                </span>
+              ))}
             </div>
           ))}
           <div className="msep" />

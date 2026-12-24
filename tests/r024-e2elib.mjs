@@ -25,7 +25,7 @@ export async function start(name, { files, size = [1600, 940], as = 'Sample Admi
     const app = await electron.launch({
       executablePath: join(root, 'node_modules/electron/dist/electron'),
       args: [root, '--no-sandbox', '--profile=' + profile, '--as=' + who, `--data=${share}`],
-      env: { ...process.env, HOME: join(T, 'home'), LOCALAPPDATA: join(T, 'localappdata'), GT_NO_RELAUNCH: '1', GT_UPDATE_FEED: 'http://127.0.0.1:9/feed' },
+      env: { ...process.env, HOME: join(T, 'home'), LOCALAPPDATA: join(T, 'localappdata'), GT_NO_RELAUNCH: '1', GT_UPDATE_FEED: process.env.GT_FEED || 'http://127.0.0.1:9/feed' },
     });
     const page = await app.firstWindow();
     page.setDefaultTimeout(20000);

@@ -4,6 +4,7 @@
 import { generateNKeysBetween } from 'fractional-indexing';
 import type { Op, Value } from '../types';
 import { randomId } from '../ids';
+import { DEF_FIELDS } from './defaults';
 import { descendants, newHeadingOps, removeHeadingOps } from './headings';
 import { copyShapesOps, deleteItemOps } from './ops';
 import { itemQty, pageKey, sheetTitle, type ItemQty, type QtoModel, type Shape, type TItem, type TreeView } from './model';
@@ -42,6 +43,8 @@ export function duplicateHeadingOps(
   const d = descendants(tv, hid);
   for (const x of d.headings) map.set(x, 'hd:' + randomId(10));
   for (const x of d.items) if (m.itemById.has(x)) map.set(x, 'ti:' + randomId(10));
+  // (v0.25 with what new take-offs under them start with)
+  for (const [x, nid] of map) { const df = m.defs.get(x); if (df) for (const y of DEF_FIELDS) if (df[y.k] !== null) ops.push([nid, y.f, df[y.k]]); }
   // (v0.16 a room's own finishes - additional ones, manual ceiling areas - are not rows: copied with their room)
   for (const x of d.items) for (const pid of m.roomParts.get(x) ?? []) if (m.itemById.has(pid)) map.set(pid, 'ti:' + randomId(10));
   let items = 0, shapes = 0, links = 0;

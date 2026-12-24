@@ -12,7 +12,7 @@
 // permissions remain the real lock against someone browsing the share directly.
 import type { Store } from './store';
 import { FORMAT, formatOf } from './legacy';
-import type { Op, Value } from './types';
+import type { Op, PresenceInfo, Value } from './types';
 import { listAccounts, trustedGet, ROLE_LABEL, type Account, type Role } from './accounts';
 
 export type Access = 'none' | 'view' | 'edit';
@@ -125,6 +125,17 @@ export function setEveryoneOps(projectId: string, a: Access): Op[] {
 }
 export function setOwnerOps(projectId: string, owner: string): Op[] {
   return [[projId(projectId), 'owner', owner]];
+}
+
+// ---------- who sees who is at work ----------
+/**
+ * v0.25.0 ("QS should not see the activity of the Admins. only admins see the activity of the QS"): an administrator sees
+ * who is in a project, on which sheet, and their pointers. A quantity surveyor sees nobody; that another QS has a sheet
+ * open comes without a name (`unnamed`: the warning not to measure the same things twice), an administrator not at all.
+ */
+export function whoIsSeen(others: PresenceInfo[], viewer: { isAdmin: boolean; admins: ReadonlySet<string> }): { named: PresenceInfo[]; unnamed: PresenceInfo[] } {
+  if (viewer.isAdmin) return { named: others, unnamed: [] };
+  return { named: [], unnamed: others.filter((o) => !!o.a && !viewer.admins.has(o.a)) };
 }
 
 // ---------- activity log ----------

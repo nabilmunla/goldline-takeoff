@@ -5,7 +5,8 @@ import { addView, billLabel } from './additional';
 import { ADD_SHEET } from '../boqfill';
 import { subframeOf, subframeTotal } from './subframe';
 import { summarize, atomLinkText, fileLabel } from './finishes';
-import { itemQty, KIND_LABEL, itemKindLabel, wallTypeOf, tagOwn, tagBase, hasTagOwn, isConcWall, MEASURE_LABEL, MEASURE_UNIT, MEASURE_BASE, mirrorPath, type QtoModel, headingPath, flattenMirror, segLensAt, beamTypeOf, openingSize, isLineKind, LINTEL_DEFAULT, sheetTitle, countsAs, type ItemQty, type Measure, type TItem } from './model';
+import { itemQty, KIND_LABEL, itemKindLabel, wallTypeOf, tagOwn, tagBase, hasTagOwn, isConcWall, concWallH, MEASURE_LABEL, MEASURE_UNIT, MEASURE_BASE, mirrorPath, type QtoModel, headingPath, flattenMirror, beamTypeOf, openingSize, isLineKind, LINTEL_DEFAULT, sheetTitle, countsAs, type ItemQty, type Measure, type TItem } from './model';
+import { segCountedAt } from './beamends';
 
 // cells get every decimal (the number format only decides what Excel SHOWS), so sums in Excel match the app
 const r3 = (x: number) => (Number.isFinite(x) ? Number(x.toPrecision(15)) : x);
@@ -135,7 +136,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
     const shapes = m.shapesByItem.get(it.id) ?? [];
     shapes.forEach((sh, si) => {
       if (sh.k !== 'line') return;
-      const sl = segLensAt(m, sh);
+      const sl = segCountedAt(m, it, sh);
       const opsOn = m.openingsByShape.get(sh.id) ?? [];
       sl.lens.forEach((L, i) => {
         const tag = sh.sg[i] ?? null;
@@ -146,7 +147,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
         const own = tagOwn(tag);
         const bw = own.w ?? sh.xw ?? bt0?.w ?? null, bdd = own.d ?? sh.xd ?? bt0?.d ?? null, br = own.r ?? sh.xr ?? bt0?.r ?? null;
         const bt = bt0 || own.w || sh.xw ? { name: bt0?.name ?? '', w: bw, d: wt ? null : bdd, r: br } : null;
-        const hh = isConcWall(it.sk) ? sh.xh ?? it.h : it.h;
+        const hh = isConcWall(it.sk) ? concWallH(it, sh) : it.h;
         const dd = wt || isConcWall(it.sk) ? hh ?? null : bt?.d ? Math.max(0, bt.d - (it.st ?? 0)) : null;
         const vol = L !== null && bt?.w && dd !== null ? L * bt.w * dd : null;
         const here = opsOn.filter((o) => o.seg === i).map((o) => {
@@ -191,7 +192,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
       const z = openingSize(m, o);
       const d = o.door ? m.doorById.get(o.door) : null;
       const lb = it.lb ?? LINTEL_DEFAULT.lb, ld = it.ld ?? LINTEL_DEFAULT.ld, lw = it.d ?? it.lw ?? LINTEL_DEFAULT.lw;
-      const ll = o.lint && z.w ? z.w + 2 * lb : null;
+      const ll = o.lint && z.w && !isConcWall(it.sk) ? z.w + 2 * lb : null;
       oRows.push([it.name, sheetName(sh.dwg) + (sh.pg ? ' p' + (sh.pg + 1) : ''), o.seg + 1, o.k === 'door' ? (o.uns ? 'Door (not in the schedule)' : 'Door') : 'Opening', d?.tag ?? o.tag ?? '', z.w, z.h,
         z.w && z.h ? { v: r3(z.w * z.h), s: nA } : null, sh.m !== 1 ? sh.m : null, ll !== null ? { v: r3(ll), s: nL } : null, ll !== null ? { v: r3(ll * lw * ld), s: nV } : null]);
     }

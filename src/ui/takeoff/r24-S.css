@@ -15,6 +15,12 @@ html:root[data-theme='dark'] { --text-3: #8ea6a2; }
 @container (max-width: 1180px) { .sheetcanvas .qto-bar.on .bb kbd { display: none; } }
 /* what a wall is, is chosen before it is drawn; how it is drawn, also while drawing */
 .sheetcanvas .qto-bar.on .walltype { display: none; }
+.sheetcanvas .qto-bar select.walltype { height: 26px; width: auto; flex: none; margin-right: 6px; }
+.opick-also { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; font-size: 12px; }
+.opick-also > span { color: var(--text-2); }
+.dispsel .input.sm { width: auto; min-width: 130px; height: 26px; }
+.segs .rf-sill { margin-left: 6px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.segs .rf-sill .input.xs { width: 48px; height: 21px; }
 .bar-more { position: relative; }
 .sheetcanvas .qto-bar .bar-more .bb { width: 26px; padding: 0; justify-content: center; }
 .bar-keys { position: absolute; right: 0; bottom: 34px; display: grid; gap: 4px; padding: 9px 12px; border-radius: 10px; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); box-shadow: var(--shadow); font-size: 12px; white-space: nowrap; }

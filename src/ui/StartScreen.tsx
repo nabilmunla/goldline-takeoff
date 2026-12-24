@@ -240,7 +240,7 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
                     <th style={{ width: 150 }}>Your access</th>
                     <th style={{ width: 170 }}>Shared with</th>
                     <th style={{ width: 150 }}>Created</th>
-                    <th style={{ width: 190 }}>Working in it now</th>
+                    {auth.isAdmin && <th style={{ width: 190 }}>Working in it now</th>}
                     <th style={{ width: auth.isAdmin ? 132 : 52 }} />
                   </tr>
                 </thead>
@@ -269,7 +269,7 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
                           {acl.everyone !== 'none' ? `Everyone (${acl.everyone})` : shared.length ? `${shared.length} ${shared.length === 1 ? 'person' : 'people'}` : 'Only the owner'}
                         </td>
                         <td className="muted">{ago(p.meta.created)}</td>
-                        <td>
+                        {auth.isAdmin && <td>
                           {p.activeUsers.length ? (
                             <span className="nowin">
                               <span className="avatars">
@@ -282,7 +282,7 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
                           ) : (
                             <span className="muted">—</span>
                           )}
-                        </td>
+                        </td>}
                         <td className="r acts" onClick={(e) => e.stopPropagation()}>
                           {auth.isAdmin && <button className="btn sm" onClick={() => setAccessFor(p)}>Access…</button>}
                           <MenuButton

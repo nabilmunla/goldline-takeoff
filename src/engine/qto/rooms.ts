@@ -18,8 +18,8 @@
 // The changes (ops builders) are in roomops.ts.
 import type { Value } from '../types';
 import type { Store } from '../store';
-import { countsAs, nearestSeg, openingSize, segLensAt, shapeQtyAt, scaleAt, type ItemQty, type QtoModel, type Shape, type TItem, type Opening } from './model';
-import { arcCircle, arcPoints, pointInPoly, polyInside, polysOverlap, segDist } from './geometry';
+import { countsAs, nearestSeg, offLength, openingSize, segLensAt, shapeQtyAt, scaleAt, type ItemQty, type QtoModel, type Shape, type TItem, type Opening } from './model';
+import { arcCircle, arcPoints, bbox, dist, pointInPoly, polyInside, polysOverlap, segDist } from './geometry';
 import type { Pt } from './geometry';
 import { nearlyWhole, placeOf, toOutline, type Place, type PlaceModel } from './crosssheet';
 import type { PartNo } from './finishes';
@@ -74,8 +74,11 @@ export interface RoomSettings {
    *  to the soffit, are a finish of their own (bc: anti-fungal paint… - bn: nothing there); plaster (plc) goes to the
    *  room height, to a typed height (php), or stops where the finish stops (ppf). null: the room as before 0.18. */
   rmh: number | null; fe: number | null; php: number | null; ppf: boolean; plc: string; bc: string; bn: boolean;
+  /** v0.25 the faces of what is cut out of the room (a column, a shaft) are walls of it: skirting, wall finish, plaster... go
+   *  round them as they go round the room. Off unless ticked: a room as before */
+  cfw: boolean;
 }
-export const ROOM_SETTING_FIELDS = ['fc', 'wc', 'hw', 'kc', 'hs', 'cc', 'cm', 'gc', 'gm', 'pc', 'pm', 'pu', 'pl', 'phc', 'pvc', 'ch', 'cs', 'rmh', 'fe', 'php', 'ppf', 'plc', 'bc', 'bn'] as const;
+export const ROOM_SETTING_FIELDS = ['fc', 'wc', 'hw', 'kc', 'hs', 'cc', 'cm', 'gc', 'gm', 'pc', 'pm', 'pu', 'pl', 'phc', 'pvc', 'ch', 'cs', 'rmh', 'fe', 'php', 'ppf', 'plc', 'bc', 'bn', 'cfw'] as const;
 export const CODE_FIELDS = new Set(['fc', 'wc', 'kc', 'cc', 'gc', 'pc', 'phc', 'pvc', 'plc', 'bc']);
 export const LEN_FIELDS = new Set(['hw', 'hs', 'pu', 'pl', 'ch', 'rmh', 'fe', 'php']);
 /** v0.18 how far above a false ceiling the wall finish goes, unless the room says otherwise */
@@ -204,11 +207,14 @@ export interface RoomQty {
   timesDiffer: string[];
   /** v0.16.4 the ceilings against the floor (one room, before Times): equal unless a note says why not */
   ceil: { covered: number; A: number; equal: boolean; noted: string };
+  /** v0.25 what is cut out of its floor: how many, and the length of their faces (× shape repeats, before Times), counted
+   *  in the walls or not (cfw). A side on the room's own edge is no face */
+  cuts: { n: number; len: number };
   /** v0.18 a room with a Room height: its walls by the ceiling over them (lowest finish first); else empty */
   zones: WallZone[];
   /** 'over' (deductions larger than a finish), 'unscaled', 'mixed' (across a viewport edge), 'badHoles' (cut-outs
    *  not deducted), 'noOutline', 'notArea' (a length drawn as the outline), 'doorOnOpen' (not deducted), 'noSize'
-   *  (a door / opening without a size), 'offOutline' (an additional length not along the outline), 'notDrawn',
+   *  (a door / opening without a size), 'noOpenHeight' (one with a width only), 'offOutline' (an additional length not along the outline), 'notDrawn',
    *  'noHeight', 'incompatible' (a linked take-off that can't go there), 'outsideRoom' (an area not inside the outline),
    *  'timesDiffer' (a linked take-off's own Times is not the room's: timesDiffer lists them), 'addOverlap' (deducted
    *  additional floor / ceiling areas drawn over each other: that area comes off the main twice), 'ceilFloor' (v0.16.4:
@@ -240,7 +246,7 @@ export function readRoom(store: Store, it: TItem): Room {
     cc: strV(g('cc')), cm: g('cm') === 'manual' ? 'manual' : 'auto', gc: strV(g('gc')), gm: g('gm') === 'all' ? 'all' : g('gm') === 'pick' ? 'pick' : '',
     pc: strV(g('pc')), pm: g('pm') === 'up' ? 'up' : g('pm') === 'full' ? 'full' : '', pu: nonneg(g('pu')), pl: nonneg(g('pl')), phc: strV(g('phc')), pvc: strV(g('pvc')),
     ch: nonneg(g('ch')), cs: g('cs') === true, cnn: strV(g('cnn')), cnv: strV(g('cnv')),
-    rmh: pos(g('rmh')), fe: nonneg(g('fe')), php: pos(g('php')), ppf: g('ppf') === true, plc: strV(g('plc')), bc: strV(g('bc')), bn: g('bn') === true,
+    rmh: pos(g('rmh')), fe: nonneg(g('fe')), php: pos(g('php')), ppf: g('ppf') === true, plc: strV(g('plc')), bc: strV(g('bc')), bn: g('bn') === true, cfw: g('cfw') === true,
   };
 }
 
@@ -404,6 +410,8 @@ interface Outline {
   mixed: boolean;
   badHoles: number;
   ops: OpenGeo[];
+  /** the faces of a cut-out: the outline it is cut out of (the room is on the other side of these edges) */
+  of?: Outline;
 }
 
 type GeoModel = Pick<QtoModel, 'pages' | 'regions' | 'doorById' | 'openingsByShape'>;
@@ -492,6 +500,8 @@ function stretchOn(m: GeoModel, g: Outline, line: Shape): { iv: Iv[]; off: numbe
 
 /** v0.18 how far inside the wall line a ceiling is looked for (m): a ceiling drawn a little short of the wall is still over it */
 const COVER_INSET = 0.12;
+/** a side of a cut-out this near the outline is on it (m) */
+const ON_EDGE = 0.02;
 /** a stretch this short between two stretches under the same ceiling is under it too (m) */
 const COVER_GAP = 0.3;
 /**
@@ -524,7 +534,7 @@ function coverOn(m: GeoModel, g: Outline, c: Shape): Iv[] {
       for (const d of [COVER_INSET / sc, COVER_INSET / sc / 4]) {
         for (const sg of [1, -1]) {
           const o: Pt = [(-dy / L) * d * sg, (dx / L) * d * sg];
-          if (pointInPoly([mid[0] + o[0], mid[1] + o[1]], room)) { off = o; break; }
+          if (pointInPoly([mid[0] + o[0], mid[1] + o[1]], room) !== !!g.of) { off = o; break; }
         }
         if (off) break;
       }
@@ -560,6 +570,26 @@ function coverOn(m: GeoModel, g: Outline, c: Shape): Iv[] {
     if (gap > EPS && gap <= COVER_GAP) closed.push(...cyc(a[1], gap, g.T));
   }
   return ivAnd(merge(closed), g.W);
+}
+
+/** v0.25 the cut-outs of an outline (those that come off its area) as outlines of their own, their sides the walls. A side that
+ *  lies on the outline's edge (a column in the wall) is no wall: `on` = the stretches of the outline behind them */
+function facesOf(m: GeoModel, g: Outline): { faces: Outline[]; on: Iv[] } {
+  const good: Pt[][] = [], on: Iv[] = [];
+  for (const h of g.s.holes) if (polyInside(h, g.s.flat) && !good.some((x) => polysOverlap(h, x))) good.push(h);
+  const faces = good.map((h, i): Outline => {
+    const sg = h.map((a, j) => {
+      const b = h[(j + 1) % h.length];
+      if (!(dist(a, b) > 0)) return null;
+      const st = stretchOn(m, g, { ...g.s, pts: [a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], b] });
+      if (st.off > ON_EDGE) return null;
+      on.push(...st.iv);
+      return EDGE_OPEN;
+    });
+    const f = outlineOf(m, { ...g.s, id: g.s.id + '#' + (i + 1), pts: h, b: [], flat: h, holes: [], sg, box: bbox(h) });
+    return { ...f, A: 0, openLen: 0, of: g };
+  });
+  return { faces: faces.filter((f) => f.P > EPS), on: merge(on) };
 }
 
 /** the outline a drawn length lies along: on its sheet, the nearest (summed over its nodes), then by id */
@@ -658,8 +688,8 @@ export function linkedQty(m: Pick<QtoModel, 'shapesByItem' | 'openingsByShape' |
         // (from its sill, as on the take-off itself: a high window was taken off whole - 0.24.0)
         const sill = o.sill ?? 0;
         const oh = z.h ? Math.max(0, Math.min(sill + z.h, p.rh) - Math.min(sill, p.rh)) : p.rh;
-        // (a length with no height had the door's width off its length: back on above the door; one with a height had nothing off its length)
-        v += (it.h ? -z.w * oh : z.w * (p.rh - oh)) * s.m * k;
+        // (what had its width off the length: back on above it; what had nothing off its length: its area off)
+        v += (offLength(it, o) ? z.w * (p.rh - oh) : -z.w * oh) * s.m * k;
       }
       return { v: Math.max(0, v) };
     }
@@ -688,6 +718,17 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
     if (g.badHoles) flags.add('badHoles');
     gs.push(g);
   }
+  // v0.25 the faces of what is cut out: walls of the room when it is ticked so, an outline each (with no floor of their own)
+  const cuts = { n: 0, len: 0 };
+  for (const g of [...gs]) {
+    if (!g.s.holes.length) continue;
+    const { faces, on } = facesOf(m, g);
+    cuts.n += faces.length;
+    for (const f of faces) cuts.len += f.P * f.rep;
+    if (!room.cfw) continue;
+    gs.push(...faces);
+    if (on.length) { g.W = ivSub(g.W, on); g.P = ivLen(g.W); }
+  }
   if (!shapes.length) flags.add('noOutline');
   const Hs = room.hs ?? 0;
   // v0.18 a room with a Room height (H): measured by the ceiling over each stretch of its walls (zones below);
@@ -705,6 +746,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
   const nTxt = N !== 1 ? ` × ${N} (Times)` : '';
   if (work) W(`${room.name}${room.desc ? ' — ' + room.desc : ''}${N !== 1 ? ' × ' + N : ''}`);
   if (work) W(`A (floor area, cut-outs off) = ${gs.length ? reps((g) => g.A) : '0.00'}${gs.length > 1 ? ' = ' + f2(A) : ''} m²`);
+  if (work && cuts.n) W(`  ${cuts.n} cut-out${cuts.n > 1 ? 's' : ''}: faces ${f2(cuts.len)} m, ${room.cfw ? 'counted as walls (in P)' : 'not counted as walls'}`);
   if (work) W(`P (wall edges${openLen > EPS ? `; open edges ${f2(openLen)} m left out` : ''}) = ${gs.length ? reps((g) => g.P) : '0.00'}${gs.length > 1 ? ' = ' + f2(P) : ''} m`);
 
   // the room's doors and openings (on wall edges, with a size)
@@ -712,7 +754,8 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
   for (const g of gs) for (const x of g.ops) {
     openings.push(x.q);
     if (x.q.onOpen) flags.add('doorOnOpen');
-    else if (!x.w || !x.h) flags.add('noSize');
+    // (v0.25.0 a width alone does come off the skirting: said so - OpeningNote.tsx)
+    else if (!x.w || !x.h) flags.add(x.w && !x.sill ? 'noOpenHeight' : 'noSize');
   }
   const counted = (x: OpenGeo) => !x.q.onOpen && !!x.w;
   const withArea = (x: OpenGeo) => counted(x) && !!x.h;
@@ -746,7 +789,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
   const coverOf = (g: Outline, s: Shape): Iv[] => {
     const v = look(s);
     // (one that is the whole room is over all of its walls, drawn a little short or not)
-    if (v.place === 'placed' && v.outline === g.s.id && s.k === 'poly' && nearlyWhole(shapeQtyAt(m, s, null).area, g.A)) return g.W;
+    if (v.place === 'placed' && v.outline === (g.of ?? g).s.id && s.k === 'poly' && nearlyWhole(shapeQtyAt(m, s, null).area, (g.of ?? g).A)) return g.W;
     return coverOn(m, g, v.on);
   };
 
@@ -1444,7 +1487,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
   const byKey = new Map(finishes.map((f) => [f.key, f]));
   if (work && flags.has('over')) W('Flagged: deductions larger than the finish (shown as 0).');
   timesDiffer.sort();
-  return { id: room.id, A, P, open: openLen, N, finishes, byKey, openings, timesDiffer, ceil: ceilCheck, zones, flags: [...flags].sort() };
+  return { id: room.id, A, P, open: openLen, N, finishes, byKey, openings, timesDiffer, ceil: ceilCheck, cuts, zones, flags: [...flags].sort() };
 }
 
 /** a room's finishes as the take-off tree shows them (UI-TREE "Room"): each main finish with its additional

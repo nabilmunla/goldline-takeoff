@@ -13,6 +13,7 @@ import { excelName, shownWords, viewHead } from './finexport';
 import { q as fq, useQtoFmt } from './numfmt';
 import { TIcon } from './ticons';
 import { LinkBtn } from './StructSummary';
+import { FinExcel } from './FinExcel';
 import { LinkDialog } from './Dialogs';
 import { boqLineText } from './roomui';
 
@@ -96,7 +97,7 @@ export function DoorsSummary({ model, filter, words, projectName, readOnly: ro, 
         {uns > 0 && !isOn(filter) && <span className="warnt" data-uns title="Their row of the door schedule was deleted. Add the tag to the schedule again and they are counted here">{uns} door{uns === 1 ? '' : 's'} on the drawings not in the door schedule: not counted here</span>}
         <span className="grow" />
         <input className="input sm fs-q" placeholder="Find a door" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && q) { e.stopPropagation(); setQ(''); } }} />
-        <button className="btn sm" data-sumexport disabled={!s.rows.length} onClick={exportIt}><TIcon k="excel" /> Export…</button>
+        <FinExcel disabled={!s.rows.length} onClick={exportIt} />
       </div>
       <div className="paper-scroll fs-scroll">
         <table className="register fs-table sum-table doors-table" data-sumtable="doors">

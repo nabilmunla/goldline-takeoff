@@ -79,7 +79,9 @@ export function peopleWithShapes(m: Pick<QtoModel, 'itemById' | 'shapes'>): { us
 //  someone else changing them is refused or made joint owner like any change - BUG-006)
 const CONTENT = new Set(['p', 'b', 'holes', 'sg', 'k', 'del', 'ti', 'm', 'xw', 'xd', 'xt', 'xh', 'xr', 'xn', 'sp', 'mt', 'door',
   // (v0.24 the outline a ceiling on another sheet is for: the room it is compared with)
-  'xo']);
+  'xo',
+  // (v0.25 a column at its centre or not: the beams at it go by that)
+  'mk']);
 
 const byIdCache = new WeakMap<object, Map<string, Shape>>();
 const shapeIndex = (m: Pick<QtoModel, 'shapes'>) => {

@@ -5,7 +5,9 @@ import { generateKeyBetween } from 'fractional-indexing';
 import { randomId } from '../ids';
 import type { Op } from '../types';
 import { nearestSeg, type QtoModel, type Shape, type TItem } from './model';
-import { copyShapesOps, newItemOps, geomTagsOps, tagsOf, nextColor, openingOps, shapeOps } from './ops';
+import type { Pt } from './geometry';
+import { withRoomDefaults } from './defaults';
+import { addHoleOps, copyShapesOps, newItemOps, geomTagsOps, tagsOf, nextColor, openingOps, shapeOps } from './ops';
 import { outlinesOfRoom, repeatsWithRoom } from './elsewhere';
 import { ROOM_SETTING_FIELDS, CODE_FIELDS, LEN_FIELDS, FIN_CATS, EDGE_OPEN, EDGE_GAP, edgeFlags, withEdgeFlag, type FinCat, type RoomPart, type Room, type RoomSettings } from './rooms';
 
@@ -15,20 +17,31 @@ const lenVal = (v: unknown): number | null => {
   return Number.isFinite(n) && n >= 0 ? n : null;
 };
 
-/** the last room (the one made last) with this name: what a new room of that name copies */
-export function templateRoom(m: QtoModel, name: string, not?: string): Room | null {
-  const k = name.trim().toLowerCase();
+/** A cut-out drawn in an area. The first one of a room has its faces counted (cfw): a column in a room gets its skirting and wall
+ *  finish too. A room that has cut-outs already keeps what it is set to: no figure of it moves by itself. */
+export function cutOutOps(m: QtoModel, s: Shape, hole: Pt[]): { ops: Op[]; faces: boolean } {
+  const ops = addHoleOps(s, hole);
+  const faces = m.itemById.get(s.ti)?.kind === 'room' && !m.fin.roomById.get(s.ti)?.cfw && !m.shapes.some((x) => x.ti === s.ti && x.holes.length > 0);
+  return { ops: faces ? [...ops, [s.ti, 'cfw', true]] : ops, faces };
+}
+
+/** the room made last, of those that `ok` */
+export function newestRoom(m: QtoModel, ok: (r: Room) => boolean): Room | null {
   let best: Room | null = null;
-  for (const r of m.fin.rooms) if (r.id !== not && r.name.trim().toLowerCase() === k && (!best || r.born > best.born || (r.born === best.born && r.id > best.id))) best = r;
+  for (const r of m.fin.rooms) if (ok(r) && (!best || r.born > best.born || (r.born === best.born && r.id > best.id))) best = r;
   return best;
 }
 
-/** the settings of the last room (the one made last) with this name - what a new room of that name offers */
-export function roomDefaults(m: QtoModel, name: string, not?: string): Partial<RoomSettings> {
-  const best = templateRoom(m, name, not);
-  if (!best) return {};
+/** the last room (the one made last) with this name: what a new room of that name copies */
+export function templateRoom(m: QtoModel, name: string, not?: string): Room | null {
+  const k = name.trim().toLowerCase();
+  return newestRoom(m, (r) => r.id !== not && r.name.trim().toLowerCase() === k);
+}
+
+/** a room's settings as a new room takes them: all but the tick for the faces of cut-outs, which is about its own outline */
+function settingsOf(r: Room): Partial<RoomSettings> {
   const out: Partial<RoomSettings> = {};
-  for (const f of ROOM_SETTING_FIELDS) (out as Record<string, unknown>)[f] = best[f];
+  for (const f of ROOM_SETTING_FIELDS) if (f !== 'cfw') (out as Record<string, unknown>)[f] = r[f];
   return out;
 }
 
@@ -41,7 +54,7 @@ function settingOps(m: QtoModel, id: string, patch: Partial<RoomSettings>): Op[]
     else if (f === 'cm') ops.push([id, f, v === 'manual' ? 'manual' : null]);
     else if (f === 'gm') ops.push([id, f, v === 'all' || v === 'pick' ? (v as string) : null]);
     else if (f === 'pm') ops.push([id, f, v === 'up' || v === 'full' ? (v as string) : null]);
-    else if (f === 'cs' || f === 'ppf' || f === 'bn') ops.push([id, f, v === true ? true : null]);
+    else if (f === 'cs' || f === 'ppf' || f === 'bn' || f === 'cfw') ops.push([id, f, v === true ? true : null]);
   }
   return ops;
 }
@@ -67,7 +80,7 @@ export function newRoomOps(m: QtoModel, owner: string, o: { name: string; desc?:
   // v0.18.1 (Nabil, 11 Nov) soffit first: a new room's ceiling is the soffit; false ceilings go under it
   const ord = (r.ops.find((x) => x[1] === 'ord')?.[2] as string | null) ?? '';
   const tpl = o.name.trim() ? fromTemplate(m, owner, { id, par: o.par ?? '', ord }, name) : { settings: {}, ops: [] as Op[] };
-  const defaults = tpl.settings;
+  const defaults = withRoomDefaults(m, o.par ?? '', tpl.settings);
   ops.push(...settingOps(m, id, { ...defaults, cs: true, ...(o.settings ?? {}) }).filter((x) => x[2] !== null), ...tpl.ops);
   return { id, ops, defaults };
 }
@@ -78,10 +91,11 @@ export function newRoomOps(m: QtoModel, owner: string, o: { name: string; desc?:
  * made before 0.18.1 (its main ceiling a false ceiling at the ceiling height): that ceiling comes as a full-room
  * false ceiling under the soffit (one drawn by hand: a false ceiling to draw), the soffit's code left for the QS.
  */
-export function fromTemplate(m: QtoModel, owner: string, room: { id: string; par: string; ord: string }, name: string, not?: string): { settings: Partial<RoomSettings>; ops: Op[]; n: number } {
-  const tpl = templateRoom(m, name, not);
+export function fromTemplate(m: QtoModel, owner: string, room: { id: string; par: string; ord: string }, from: string | Room, not?: string): { settings: Partial<RoomSettings>; ops: Op[]; n: number } {
+  // (v0.25 a room as well as a name: "as the last room")
+  const tpl = typeof from === 'string' ? templateRoom(m, from, not) : from;
   if (!tpl) return { settings: { cs: true }, ops: [], n: 0 };
-  const settings: Partial<RoomSettings> = { ...roomDefaults(m, name, not), cs: true };
+  const settings: Partial<RoomSettings> = { ...settingsOf(tpl), cs: true };
   const host = { id: room.id, par: room.par, it: { ord: room.ord } } as unknown as Room;
   const ops: Op[] = [];
   let n = 0;
@@ -98,7 +112,7 @@ export function fromTemplate(m: QtoModel, owner: string, room: { id: string; par
       n++;
     }
   }
-  return { settings, ops, n };
+  return { settings: withRoomDefaults(m, room.par, settings, tpl), ops, n };
 }
 
 /**

@@ -242,10 +242,8 @@ export function ProblemReports({ info, who, dir, redact = false }: { info: AppIn
   );
 }
 
-/** Help: the version, where updates come from and what the last look found */
-export function UpdateStatusLine() {
-  const u = useUpdate();
-  const s = u.snap;
+/** what the last look for a new version found, in words */
+function updateWords(s: UpdateState['snap']): { text: string; bad: boolean } {
   const at = s?.checked ? new Date(s.checked).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   const text = !s || s.state === 'idle' ? 'not checked yet'
     : s.state === 'checking' ? 'checking…'
@@ -254,7 +252,25 @@ export function UpdateStatusLine() {
     : s.state === 'empty' ? 'nothing published yet'
     : s.state === 'error' ? (s.err || 'the last check failed')
     : `${s.available} is out (the pill at the top)`;
-  const bad = !!s && (s.state === 'error' || s.state === 'unreachable');
+  return { text, bad: !!s && (s.state === 'error' || s.state === 'unreachable') };
+}
+
+/** v0.25.0 the menu under the person's name: look for a new version now. The menu stays open: the answer is its last line */
+export function UpdateMenuItem() {
+  const u = useUpdate();
+  return <button data-checkupdates disabled={u.snap?.state === 'checking'} onClick={u.checkNow}>Check for updates</button>;
+}
+export function UpdateMenuLine() {
+  const u = useUpdate();
+  const { text, bad } = updateWords(u.snap);
+  return <div className="umenu-ver faint" data-updstatus>Version {u.own}: <span className={bad ? 'updstatus bad' : ''}>{text}</span></div>;
+}
+
+/** Help: the version, where updates come from and what the last look found */
+export function UpdateStatusLine() {
+  const u = useUpdate();
+  const s = u.snap;
+  const { text, bad } = updateWords(s);
   return (
     <span className={'updstatus' + (bad ? ' bad' : '')} data-updstatus title={s?.source ? `Looks at ${s.source} when the app starts and every 4 hours` : undefined}>
       Version {u.own} · Updates: from GitHub — {text}

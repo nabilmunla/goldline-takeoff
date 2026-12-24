@@ -25,7 +25,8 @@ import { FilterSign, type FilterCtl } from './FilterBar';
 import { rowShown } from './listview';
 import { isOn, type ShowFilter } from '../../engine/qto/showfilter';
 import type { Store } from '../../engine/store';
-import { BeamFields, StructFields, ElementBox, itemCat, ByTag, DisplayFields, QtyExtras, SegTable, WallFields, WallTimes } from './Panels15';
+import { cutGross } from './cutouts';
+import { Num, BeamFields, StructFields, ElementBox, itemCat, ByTag, DisplayFields, QtyExtras, SegTable, WallFields, WallTimes } from './Panels15';
 import type { Opening, Shape } from '../../engine/qto/model';
 import { useEscClose } from '../escape';
 import { BoqTab, QaMark, AddDialog, type EstEdit } from './BoqTab';
@@ -38,6 +39,7 @@ import { countedWhere, isOpening } from './counted';
 import { numbered } from '../../engine/qto/finishes';
 import { AreaCounts, AreaFields, UseWallArea, lostHeight, measureName } from './AreaHeight';
 import type { Hidden } from '../../engine/qto/listops';
+import { OpeningNote } from './OpeningNote';
 import { useRoomPanel, useE2EHook, RoomIcon, FinishCodeField } from './RoomPanel';
 
 // measured numbers: decimals as set on this PC (Decimals in the sheet's tool bar)
@@ -419,6 +421,8 @@ export function ItemsPanel(p: {
   segHi: { shape: string; segs: number[] } | null;
   onSegHi: (v: { shape: string; segs: number[] } | null) => void;
   onEditOpening: (o: Opening) => void;
+  /** v0.25.0 doors / openings that meet, shown on the drawing (OpeningNote.tsx) */
+  onShowOpenings: (shape: string, ids: string[]) => void;
   labelFor: (s: Shape) => string;
   // ---- v0.16 (b2): one selection with the drawing; the properties of what is selected
   /** rows selected (take-offs and headings) */
@@ -434,6 +438,7 @@ export function ItemsPanel(p: {
   /** link one or several take-offs to a BOQ line */
   onLinkMany: (ids: string[]) => void;
   onDupHeading: (hid: string, withValues: boolean) => void;
+  onDefaults: (hid: string) => void;
   /** v0.16: a take-off's "Go to sheet…" (its row menu) */
   onGoToSheet?: (ti: string, at: { x: number; y: number }) => void;
   /** v0.16 (e): who drew the selected shapes, and a total split when not all its shapes are shown (People16.tsx) */
@@ -577,6 +582,7 @@ export function ItemsPanel(p: {
           onDeleteNodes={rp.onDeleteNodes}
           onLink={p.onLinkMany}
           onDupHeading={p.onDupHeading}
+          onDefaults={p.onDefaults}
           onGoToSheet={p.onGoToSheet}
           rooms={rp.rooms}
         />
@@ -584,30 +590,11 @@ export function ItemsPanel(p: {
       {/* (one per take-off: the name typed in one is never saved onto the next one selected - a click on the
           drawing right after a new take-off was selected renamed it with the name of the one before) */}
       {hasProps && <div className="qto-split" data-split title="Drag to give the list more or less room" onPointerDown={dragSplit} />}
+      {rp.props && one?.kind === 'room' && <OpeningNote model={model} it={one} onShow={p.onShowOpenings} />}
       {rp.props}
       {!rp.props && one && <ItemDetails key={one.id} {...p} item={one} onLinkRoom={rp.onLinkRoom} />}
       {rp.dialog}
       {!rp.props && p.selItems.length > 1 && <MultiProps model={model} items={p.selItems} readOnly={p.readOnly} onCommit={p.onCommit} onLink={() => p.onLinkMany(p.selItems.map((x) => x.id))} onDelete={() => p.onDeleteNodes([...p.picked])} onClose={() => p.onPick(new Set())} onBeamTypes={p.onBeamTypes} picked={p.picked} />}
-    </div>
-  );
-}
-
-function NumField({ label, value, onSave, placeholder, disabled, suffix, title }: { label: string; value: number | null; onSave: (v: number | null) => void; placeholder?: string; disabled?: boolean; suffix?: string; title?: string }) {
-  const [v, setV] = useState(value === null ? '' : String(value));
-  useEffect(() => setV(value === null ? '' : String(value)), [value]);
-  const save = () => {
-    const n = parseNum(v);
-    // sizes, times and waste are never zero or below: 0 (or a minus) is taken as a slip and undone
-    if (n === undefined || (n !== null && n <= 0)) { setV(value === null ? '' : String(value)); return; }
-    if (n !== value) onSave(n);
-  };
-  return (
-    <div className="field" title={title}>
-      <label>{label}</label>
-      <div className="sfx">
-        <input className="input" value={v} placeholder={placeholder} disabled={disabled} onChange={(e) => setV(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setV(value === null ? '' : String(value)); }} />
-        {suffix && <span>{suffix}</span>}
-      </div>
     </div>
   );
 }
@@ -672,7 +659,9 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
   const counted = it.ded.map((id) => model.itemById.get(id)).filter((o): o is TItem => !!o && privOk(o));
   /** (a room's ceiling: with its room, and its number) */
   const dedName = (o: TItem) => (o.rm && model.itemById.get(o.rm) ? model.itemById.get(o.rm)!.name + ' – ' : '') + numbered(o.name, model.fin.partById.get(o.id)?.no);
-  const canDeduct = it.kind === 'area' || it.kind === 'line' || it.kind === 'wall';
+  // (v0.25 a stair has no openings to take off: only what it had before stays, and can be deleted)
+  const canDeduct = it.sk === 'stair' ? it.ded.length > 0 || it.dmin !== null : it.kind === 'area' || it.kind === 'line' || it.kind === 'wall';
+  const conc = !!it.sk || it.kind === 'beam';
   const notes = model.notes.filter((n) => n.on === it.id);
   const mine = it.owner === p.me || p.isAdmin || !it.owner;
 
@@ -708,6 +697,9 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
           {it.kind === 'area' && <span>perimeter {m1(qty.perim)}</span>}
           {it.kind === 'count' && qty.area > 0 && <span>{m2(qty.area)} of openings</span>}
           {qty.vol > 0 && <span>{m3(qty.vol)}</span>}
+          {/* (v0.25.0 the cut-outs as the openings: what they took off, and the small ones left in - S12, M4) */}
+          {qty.cutOff > 0 && <span className="ded" data-cutoff>−{m2(qty.cutOff)} cut-outs (gross {m2(cutGross(it, qty))})</span>}
+          {qty.nCutKept > 0 && <span className="faint" data-cutkept>{qty.nCutKept} small cut-out{qty.nCutKept > 1 ? 's' : ''} left in ({m2(qty.cutKept)})</span>}
           {qty.dedArea > 0 && <span className="ded">−{m2(qty.dedArea)} openings (gross {m2(qty.gross)})</span>}
           {qty.keptOpenings > 0 && <span className="faint">{qty.keptOpenings} small opening{qty.keptOpenings > 1 ? 's' : ''} left in</span>}
           {it.waste > 0 && <span>incl. {it.waste}% waste</span>}
@@ -717,6 +709,7 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
         {/* v0.18 the elements picked on the drawing: figures of their own */}
         {(it.kind === 'beam' || it.sk) && p.selShapes && p.selShapes.some((s) => s.ti === it.id) && <ElementBox model={model} it={it} shapes={p.selShapes} ro={ro} onCommit={p.onCommit} />}
         {p.ownerBits?.(it)}
+        <OpeningNote model={model} it={it} onShow={p.onShowOpenings} />
         {qty.unscaled > 0 && <div className="warnbox"><TIcon k="warn" /><div><b>{qty.unscaled} shape{qty.unscaled > 1 ? 's are' : ' is'} on a sheet with no scale</b> — not in the quantity yet. Set the scale on that sheet.</div></div>}
         {qty.badHoles > 0 && <div className="warnbox"><TIcon k="warn" /><div><b>{qty.badHoles} cut-out{qty.badHoles > 1 ? 's are' : ' is'} not deducted</b> — {qty.badHoles > 1 ? 'they lie' : 'it lies'} partly outside the area or over another cut-out (a corner moved since). Fix the cut-out and it counts again.</div></div>}
         {qty.mixed > 0 && <div className="warnbox"><TIcon k="warn" /><div><b>{qty.mixed} shape{qty.mixed > 1 ? 's cross' : ' crosses'} the edge of a viewport</b> — {it.kind === 'line' ? 'each part is measured at the scale where it lies' : 'measured at the scale of its middle'}. Check it belongs to that drawing.</div></div>}
@@ -728,18 +721,19 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
           {/* v0.17.1 the settings in labelled groups - v0.18.1 in the order asked: size, what comes off it, where it goes */}
           <h5 className="qd-gh" data-grp="size">Size</h5>
           {it.kind === 'wall' && !it.sk && <WallFields it={it} set={set} />}
-          {it.kind === 'beam' && <BeamFields model={model} it={it} set={set} onTypes={p.onBeamTypes} ro={ro} />}
+          {it.kind === 'beam' && <BeamFields model={model} it={it} qty={qty} set={set} onCommit={p.onCommit} onTypes={p.onBeamTypes} ro={ro} />}
           {/* v0.17 slabs, drop panels, columns, shear walls */}
-          {it.sk && <StructFields model={model} it={it} set={set} onTypes={(c) => p.onSchedule?.(c)} ro={ro} />}
+          {it.sk && <StructFields model={model} it={it} qty={qty} set={set} onCommit={p.onCommit} onTypes={(c) => p.onSchedule?.(c)} ro={ro} />}
           <div className="fields">
-            {it.kind === 'line' && <NumField label="Height" suffix="m" value={it.h} placeholder="length only" onSave={(v) => set('h', v, 'Height')} title="Length × height = area (walls, tiling)" />}
+            {it.kind === 'line' && <Num label="Height" suffix="m" value={it.h} placeholder="length only" onSave={(v) => set('h', v, 'Height')} title="Length × height = area (walls, tiling)" />}
             {it.kind === 'area' && !it.sk && <AreaFields model={model} it={it} onCommit={p.onCommit} />}
-            {it.kind === 'line' && it.h && <NumField label="Thickness" suffix="m" value={it.d} placeholder="—" onSave={(v) => set('d', v, 'Thickness')} title="Area × thickness = volume" />}
-            {it.kind === 'count' && !it.dc && !it.sk && <NumField label="Opening W" suffix="m" value={it.ow} placeholder="—" onSave={(v) => set('ow', v, 'Opening width')} title="Width of one (doors, windows): lets walls and skirting deduct it" />}
-            {it.kind === 'count' && !it.dc && !it.sk && <NumField label="Opening H" suffix="m" value={it.oh} placeholder="—" onSave={(v) => set('oh', v, 'Opening height')} />}
-            {!it.dc && <NumField label="Times" suffix="×" value={it.x === 1 ? null : it.x} placeholder="1" onSave={(v) => set('x', v === null || v === 1 ? null : v, 'Multiplier')} title="e.g. 2 for both faces of a wall" />}
-            <NumField label="Waste" suffix="%" value={it.waste || null} placeholder="0" onSave={(v) => set('waste', v || null, 'Waste')} />
+            {it.kind === 'line' && it.h && <Num label="Thickness" suffix="m" value={it.d} placeholder="—" onSave={(v) => set('d', v, 'Thickness')} title="Area × thickness = volume" />}
+            {it.kind === 'count' && !it.dc && !it.sk && <Num label="Opening W" suffix="m" value={it.ow} placeholder="—" onSave={(v) => set('ow', v, 'Opening width')} title="Width of one (doors, windows): lets walls and skirting deduct it" />}
+            {it.kind === 'count' && !it.dc && !it.sk && <Num label="Opening H" suffix="m" value={it.oh} placeholder="—" onSave={(v) => set('oh', v, 'Opening height')} />}
+            {!it.dc && <Num label="Times" suffix="×" value={it.x === 1 ? null : it.x} placeholder="1" onSave={(v) => set('x', v === null || v === 1 ? null : v, 'Multiplier')} title="e.g. 2 for both faces of a wall" />}
+            <Num label="Waste" suffix="%" value={it.waste || null} placeholder="0" onSave={(v) => set('waste', v || null, 'Waste')} />
           </div>
+          {conc && it.waste > 0 && <p className="hint" data-wastehint>The waste goes on the formwork and the steel too.</p>}
           {it.kind === 'area' && !it.sk && <AreaCounts model={model} it={it} ro={ro} onCommit={p.onCommit} />}
           {it.ah && <UseWallArea model={model} items={[it]} ro={roLink || ro} onCommit={p.onCommit} />}
 
@@ -747,13 +741,13 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
           {it.kind === 'wall' && (
             <div className="qd-sec">
               <h5>Doors and openings on it</h5>
-              <p className="hint">While measuring the wall press <kbd>D</kbd> and click on it for a door (its tag from the door schedule), or <kbd>O</kbd> for another opening (its size). They come off the area, are counted, and get a lintel.</p>
+              <p className="hint">While measuring the wall press <kbd>D</kbd> and click on it for a door (its tag from the door schedule), or <kbd>O</kbd> for another opening (its size). They come off the area, are counted{conc ? '' : ', and get a lintel'}.</p>
               <button className="btn sm" onClick={p.onDoorSchedule}><TIcon k="door" /> Door schedule ({model.doors.length})…</button>
             </div>
           )}
           {canDeduct && (
             <div className="qd-sec">
-              <h5>{it.kind === 'wall' ? 'Openings measured elsewhere' : 'Openings'}</h5>
+              <h5>{it.sk && it.kind === 'area' ? `Openings measured elsewhere, taken off this ${it.sk === 'stair' ? 'stair' : it.sk === 'drop' ? 'drop panel' : it.sk === 'raft' ? 'raft' : 'slab'}` : it.kind === 'wall' ? 'Openings measured elsewhere' : 'Openings'}</h5>
               <label className="check tp">
                 <input type="checkbox" checked={it.dmin !== null} onChange={(e) => set('dmin', e.target.checked ? 1 : null, 'Opening rule')} />
                 Leave in openings up to
@@ -773,7 +767,7 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
                     </span>
                   );
                 })}
-                {!ro && offered.length > 0 && (
+                {!ro && it.sk !== 'stair' && offered.length > 0 && (
                   <select className="input sm" value="" onChange={(e) => e.target.value && p.onCommit([[it.id, 'ded', JSON.stringify([...it.ded, e.target.value])], [it.id, 'dd:' + e.target.value, true]], 'Openings')}>
                     <option value="">Deduct openings from…</option>
                     {offered.filter(isOpening).map((o) => <option key={o.id} value={o.id}>{o.name}{o.dc ? ' (doors at their schedule sizes)' : ` (${o.ow}${o.oh ? '×' + o.oh : ''} m)`}</option>)}
@@ -783,7 +777,8 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
               </div>
               {counted.map((o) => <p key={o.id} className="hint" data-counted={o.id}><b>{dedName(o)}</b>: {countedWhere(model, o)}.</p>)}
               {counted.length > 0 && <p className="hint">{counted.length === 1 ? 'It comes' : 'They come'} off with all of that. Only some of them are in this one? Count those as a take-off of their own.</p>}
-              {it.ded.length === 0 && <p className="hint">Measure doors and windows once as counts with their size, then pick them here: they come off every wall, plaster and paint take-off that lists them.</p>}
+              {it.ded.length === 0 && it.sk && it.kind === 'area' && it.sk !== 'stair' && <p className="hint">Shafts and ducts counted once with their size can be picked here. A cut-out drawn in the {it.sk === 'raft' ? 'raft' : it.sk === 'drop' ? 'drop panel' : 'slab'} comes off by itself.</p>}
+              {it.ded.length === 0 && !(it.sk && it.kind === 'area') && <p className="hint">Measure doors and windows once as counts with their size, then pick them here: they come off every wall, plaster and paint take-off that lists them.</p>}
             </div>
           )}
           <h5 className="qd-gh" data-grp="where">Where it goes</h5>

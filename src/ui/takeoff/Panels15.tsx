@@ -3,37 +3,34 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { Op } from '../../engine/types';
 import type { Box } from '../../engine/qto/geometry';
-import { LINTEL_DEFAULT, tagBase, tagOwn, hasTagOwn, stairSizes, isConcWall, wallTypeOf, isLineKind, openingSize, pageKey, segLensAt, shapeQtyAt, isCountedStruct, colTypeOf, typesFor, flightSteps, shapeOverridden, SK_LABEL, type StructKind, type BeamType, type ItemQty, type Opening, type QtoModel, type Shape, type TItem } from '../../engine/qto/model';
+import { LINTEL_DEFAULT, tagBase, tagOwn, hasTagOwn, stairSizes, isConcWall, concWallH, wallTypeOf, isLineKind, openingSize, pageKey, shapeQtyAt, isCountedStruct, colTypeOf, typesFor, flightSteps, shapeOverridden, SK_LABEL, type StructKind, type BeamType, type ItemQty, type Opening, type QtoModel, type Shape, type TItem } from '../../engine/qto/model';
 import { setSegTagsOps, segOwnOps, tagsOf, shapeOverrideOps } from '../../engine/qto/ops';
+import { setOpeningSillOps } from '../../engine/qto/roomops';
 import { LINE_WIDTHS } from './numfmt';
 import { m1, m2, m3, q as fq } from './numfmt';
-import { parseNum } from '../format';
 import { TIcon } from './ticons';
+import { BoxInput, IDLE, LongSize, type Typing } from './SizeBox';
 import { pickSegs, type SegAnchor } from './segpick';
-import { mmOf } from './Dialogs15';
+import { mmOf, sillIn } from './Dialogs15';
+import { DropField } from './DropField';
 import { wallTimes } from '../../engine/qto/doorcount';
 import type { MemberCat } from '../../engine/qto/beamsched';
+import { segCountedAt } from '../../engine/qto/beamends';
+import { slabField } from '../../engine/qto/slabover';
+import { BeamEndsTick, DefaultType, DoorEdgeTick, SlabLine } from './StructLines';
 
 type Set1 = (f: string, v: string | number | boolean | null, label?: string) => void;
 
-/** a number field saved on leaving it; empty = the default (shown greyed) */
-export function Num({ label, value, onSave, placeholder, suffix, title, allowZero, disabled, help, name }: { label: string; value: number | null; onSave: (v: number | null) => void; placeholder?: string; suffix?: string; title?: string; allowZero?: boolean; disabled?: boolean; help?: ReactNode; name?: string }) {
-  const [v, setV] = useState<string | null>(null);
-  const shown = v ?? (value === null ? '' : String(value));
-  const save = () => {
-    if (v === null) return;
-    const n = parseNum(v);
-    setV(null);
-    if (n === undefined || (n !== null && (allowZero ? n < 0 : n <= 0))) return;
-    if (n !== value) onSave(n);
-  };
+/** a number field saved on leaving it; empty = the default (shown greyed). In metres it is a size (SizeBox.tsx) - `amount`: metres of
+ *  something counted by the metre, no size: 150 is 150 m */
+export function Num({ label, value, onSave, placeholder, suffix, title, allowZero, disabled, help, name, amount }: { label: string; value: number | null; onSave: (v: number | null) => void; placeholder?: string; suffix?: string; title?: string; allowZero?: boolean; disabled?: boolean; help?: ReactNode; name?: string; amount?: boolean }) {
+  const [t, setT] = useState<Typing>(IDLE);
+  const size = !amount && (suffix === 'm' || suffix === 'm high');
   return (
     <div className="field" title={title} data-num={name}>
       <label>{label}{help}</label>
-      <div className="sfx">
-        <input className="input" value={shown} placeholder={placeholder} disabled={disabled} onChange={(e) => setV(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setV(null); }} />
-        {suffix && <span>{suffix}</span>}
-      </div>
+      <BoxInput {...{ value, t, setT, onSave, size, zero: allowZero, unit: suffix, placeholder, disabled }} />
+      {size && !disabled && <LongSize value={value} />}
     </div>
   );
 }
@@ -114,28 +111,22 @@ export function SubFields({ it, set, ro }: { it: TItem; set: Set1; ro: boolean }
           <Num name="blx" label="Projection" suffix="mm" value={mm(it.blx)} placeholder="50" allowZero onSave={(v) => set('blx', v === null ? null : v / 1000, 'Polythene projection')} title="How far the polythene reaches past its edges, all round. Empty = 50 mm" />
         </div>
       )}
+      {(rw || it.sk === 'raft') && (it.wb || it.bln || it.pe) && <p className="hint" data-twice>{rw ? 'On a raft that has these too, both are counted: tick them on one.' : 'A wall on this raft that has these too is counted as well: tick them on one.'}</p>}
     </div>
   );
 }
 
 /** beams: the type of segments without one, and the slab whose thickness comes off the depth (v0.17: upstands) */
-export function BeamFields({ model, it, set, onTypes, ro }: { model: QtoModel; it: TItem; set: Set1; onTypes: () => void; ro: boolean }) {
+export function BeamFields({ model, it, qty, set, onCommit, onTypes, ro }: { model: QtoModel; it: TItem; qty: ItemQty; set: Set1; onCommit: (ops: Op[], label: string) => void; onTypes: () => void; ro: boolean }) {
   return (
     <>
       <div className="fields">
-        <div className="field l" style={{ gridColumn: 'span 2' }}>
-          <label>Type of segments without one</label>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <select className="input" value={it.bt} disabled={ro} onChange={(e) => set('bt', e.target.value || null, 'Beam type')}>
-              <option value="">— none —</option>
-              {model.beamTypes.map((t) => <option key={t.id} value={t.id}>{t.name} ({mmOf(t.w)}×{mmOf(t.d)})</option>)}
-            </select>
-            <button className="btn sm" onClick={onTypes} title="Beam schedule: sizes, steel, colours">Types…</button>
-          </div>
-        </div>
-        <Num label="Slab" suffix="m" value={it.st} placeholder="0" allowZero onSave={(v) => set('st', v || null, 'Slab thickness')} title={it.up ? 'Slab thickness: an upstand counts the part above the slab (the overall depth less this), formwork both sides' : 'Slab thickness: taken off each beam\'s depth for the volume and the formwork sides (beam below a slab)'} />
-        <Num label="Steel" suffix="kg/m³" value={it.sr ?? null} placeholder="by type" onSave={(v) => set('sr', v, 'Steel ratio')} title="Used for beam types that have no steel ratio of their own" />
+        <DefaultType model={model} items={[it]} types={model.beamTypes} cat="beam" what="Beam" ro={ro} onCommit={onCommit} onTypes={onTypes} />
+        <Num name="st" label="Slab" suffix="m" value={it.st} placeholder="none" allowZero onSave={(v) => set('st', v, 'Slab thickness')} title={it.up ? 'Slab thickness: an upstand counts the part above the slab (the overall depth less this), formwork both sides' : 'Slab thickness: taken off each beam\'s depth for the volume and the formwork sides (beam below a slab)'} />
+        <Num label="Steel" suffix="kg/m³" allowZero value={it.sr ?? null} placeholder="by type" onSave={(v) => set('sr', v, 'Steel ratio')} title="Used for beam types that have no steel ratio of their own" />
       </div>
+      <SlabLine model={model} it={it} set={set} ro={ro} />
+      <BeamEndsTick it={it} qty={qty} set={set} onCommit={onCommit} ro={ro} />
       <label className="check tp" title="An upstand (inverted beam) stands on the slab: the part above it counts (the overall depth less the slab), formwork both sides, no soffit">
         <input type="checkbox" data-upstand checked={!!it.up} disabled={ro} onChange={(e) => set('up', e.target.checked ? true : null, e.target.checked ? 'Upstand beam' : 'Beam below the slab')} /> Upstand (above the slab)
       </label>
@@ -144,19 +135,23 @@ export function BeamFields({ model, it, set, onTypes, ro }: { model: QtoModel; i
 }
 
 /** v0.17 slabs, drop panels, columns, shear walls: their sizes, default type and steel ratio */
-export function StructFields({ model, it, set, onTypes, ro }: { model: QtoModel; it: TItem; set: Set1; onTypes: (cat: MemberCat) => void; ro: boolean }) {
+export function StructFields({ model, it, qty, set, onCommit, onTypes, ro }: { model: QtoModel; it: TItem; qty: ItemQty; set: Set1; onCommit: (ops: Op[], label: string) => void; onTypes: (cat: MemberCat) => void; ro: boolean }) {
+  const parts = (model.shapesByItem.get(it.id) ?? []).filter((s) => s.k === 'poly').length;
   if (it.sk === 'slab' || it.sk === 'drop' || it.sk === 'raft' || it.sk === 'sog') {
     return (
       <>
         <div className="fields" data-structfields={it.sk}>
           <Num label={it.sk === 'drop' ? 'Depth below the slab' : 'Thickness'} suffix="m" value={it.d} placeholder="needed" onSave={(v) => set('d', v, 'Thickness')} title={it.sk === 'drop' ? 'How far the drop panel projects below the slab: area × this = its concrete; its edges × this = side formwork' : it.sk === 'raft' ? 'Area × thickness = concrete; its edges × thickness = side formwork (it sits on the ground: no soffit)' : 'Area × thickness = concrete; the edges × thickness = edge formwork (with the soffit)'} />
-          <Num label="Steel" suffix="kg/m³" value={it.sr ?? null} placeholder="—" onSave={(v) => set('sr', v, 'Steel ratio')} title="Reinforcement in kg per m³ of concrete" />
+          <Num label="Steel" suffix="kg/m³" allowZero value={it.sr ?? null} placeholder="—" onSave={(v) => set('sr', v, 'Steel ratio')} title="Reinforcement in kg per m³ of concrete" />
         </div>
         {it.sk === 'slab' && (
           <label className="check tp" title="Formwork under the slab: its area less the drop panels and the beams under it (their own soffits are counted with them). Off = the slab's whole area">
             <input type="checkbox" data-fdx checked={!!it.fdx} disabled={ro} onChange={(e) => set('fdx', e.target.checked ? true : null, e.target.checked ? 'Soffit less drops and beams' : 'Whole soffit')} /> Soffit formwork: less drop panels and beams
           </label>
         )}
+        {it.sk === 'slab' && it.fdx && parts > 0 && qty.soffitOff <= 0 && <p className="hint" data-wholesoffit>Nothing under it on this sheet: whole soffit.</p>}
+        {it.sk === 'slab' && <p className="hint">The soffit over walls and columns is counted in full.</p>}
+        {(it.sk === 'slab' || it.sk === 'raft') && parts > 1 && <p className="hint">Parts drawn side by side each get their own edge formwork, also along the joint.</p>}
         {(it.sk === 'slab' || it.sk === 'sog') && (
           <label className="check tp" title="A254 mesh over this slab: its m² (the slab's area) shows under Mesh in Finalize › Structure, with its own link button">
             <input type="checkbox" data-mesh checked={!!it.mesh} disabled={ro} onChange={(e) => set('mesh', e.target.checked ? true : null, e.target.checked ? 'A254 mesh' : 'No mesh')} /> A254 mesh <span className="faint">(m² in Finalize)</span>
@@ -170,6 +165,7 @@ export function StructFields({ model, it, set, onTypes, ro }: { model: QtoModel;
   if (it.sk === 'stair') {
     const st = it.bt ? model.stairTypeById.get(it.bt) : null;
     return (
+      <>
       <div className="fields" data-structfields="stair">
         <div className="field l" style={{ gridColumn: 'span 2' }}>
           <label>Default stair type</label>
@@ -186,8 +182,10 @@ export function StructFields({ model, it, set, onTypes, ro }: { model: QtoModel;
         <Num label="Flight width" suffix="m" value={it.ow} placeholder={st?.w ? 'by type' : 'needed'} onSave={(v) => set('ow', v, 'Flight width')} title="Steps of a flight = its area on the plan ÷ (width × tread) - change it on the flight if the drawing says otherwise" />
         <Num label="Waist" suffix="m" value={it.d} placeholder={st?.d ? 'by type' : 'needed'} onSave={(v) => set('d', v, 'Waist thickness')} title="The sloping slab under the steps: its thickness" />
         <Num label="Landing thickness" suffix="m" value={it.st} placeholder={st?.t ? 'by type' : 'needed'} onSave={(v) => set('st', v, 'Landing thickness')} title="Landings: their area × this" />
-        <Num label="Steel" suffix="kg/m³" value={it.sr ?? null} placeholder="—" onSave={(v) => set('sr', v, 'Steel ratio')} title="Reinforcement in kg per m³ of concrete" />
+        <Num label="Steel" suffix="kg/m³" allowZero value={it.sr ?? null} placeholder="—" onSave={(v) => set('sr', v, 'Steel ratio')} title="Reinforcement in kg per m³ of concrete" />
       </div>
+      <p className="hint">Formwork: as many risers as treads. The sides of flights and landings are not counted.</p>
+      </>
     );
   }
   const cat = catOfSk(it.sk);
@@ -197,9 +195,9 @@ export function StructFields({ model, it, set, onTypes, ro }: { model: QtoModel;
     <>
     <div className="fields" data-structfields={it.sk}>
       {cat !== 'ftg' && <Num label="Height" suffix="m" value={it.h} placeholder="needed" onSave={(v) => set('h', v, 'Height')} title={cat === 'wall' ? 'The wall\'s height: length × height × its type\'s thickness = concrete; both faces = formwork' : 'Each one\'s height: section × height = its concrete. Floor to floor? give the slab thickness next to it and it comes off'} />}
-      {(cat === 'col' || cat === 'swall') && <Num name="cst" label="Slab" suffix="m" value={it.cst ?? null} placeholder="0" onSave={(v) => set('cst', v, 'Slab thickness')} title="Slab thickness: taken off the height (the slab is measured with the slab, not twice)" />}
-      <div className="field l" style={{ gridColumn: 'span 2' }}>
-        <label>{cat === 'wall' || cat === 'rwall' ? 'Type of segments without one' : `Type of ${noun.toLowerCase()}s without one`}</label>
+      {slabField(it) && <Num name="cst" label={cat === 'col' ? 'Slab + drop' : 'Slab'} suffix="m" value={it.cst ?? null} placeholder="none" allowZero onSave={(v) => set('cst', v, 'Slab thickness')} title={`Slab thickness${cat === 'col' ? ' (with the drop panel under it, if there is one)' : ''}: taken off the height (the slab is measured with the slab, not twice)`} />}
+      {cat === 'wall' || cat === 'rwall' ? <DefaultType model={model} items={[it]} types={types} cat={cat} what={noun} ro={ro} onCommit={onCommit} onTypes={() => onTypes(cat)} /> : <div className="field l" style={{ gridColumn: 'span 2' }}>
+        <label>{`Type of ${noun.toLowerCase()}s without one`}</label>
         <div style={{ display: 'flex', gap: 6 }}>
           <select className="input" value={it.bt} disabled={ro} onChange={(e) => set('bt', e.target.value || null, noun + ' type')}>
             <option value="">— none —</option>
@@ -207,9 +205,11 @@ export function StructFields({ model, it, set, onTypes, ro }: { model: QtoModel;
           </select>
           <button className="btn sm" onClick={() => onTypes(cat)} title={noun + ' schedule: sizes, steel, colours'}>Types…</button>
         </div>
-      </div>
-      <Num label="Steel" suffix="kg/m³" value={it.sr ?? null} placeholder="by type" onSave={(v) => set('sr', v, 'Steel ratio')} title="Used for types that have no steel ratio of their own" />
+      </div>}
+      <Num label="Steel" suffix="kg/m³" allowZero value={it.sr ?? null} placeholder="by type" onSave={(v) => set('sr', v, 'Steel ratio')} title="Used for types that have no steel ratio of their own" />
     </div>
+    <SlabLine model={model} it={it} set={set} ro={ro} />
+    {it.sk === 'shear' && <DoorEdgeTick it={it} set={set} ro={ro} />}
     {(it.sk === 'ftg' || it.sk === 'rw') && <SubFields it={it} set={set} ro={ro} />}
     </>
   );
@@ -320,7 +320,7 @@ export function QtyExtras({ it, qty }: { it: TItem; qty: ItemQty }) {
   if (it.kind === 'line' && qty.doors + qty.opens > 0) {
     return (
       <div className="qd-stats" data-lendoors>
-        <span>{fq(qty.doors + qty.opens, 'cnt')} door{qty.doors + qty.opens === 1 ? '' : 's'} / opening{qty.doors + qty.opens === 1 ? '' : 's'} off{!it.h && qty.dedLen > 0 ? ': − ' + m1(qty.dedLen) : it.h && qty.dedArea > 0 ? ': − ' + m2(qty.dedArea) : ''}</span>
+        <span>{fq(qty.doors + qty.opens, 'cnt')} door{qty.doors + qty.opens === 1 ? '' : 's'} / opening{qty.doors + qty.opens === 1 ? '' : 's'} {!it.h && !qty.dedLen ? 'on it, above the floor: nothing off the length' : 'off'}{!it.h && qty.dedLen > 0 ? ': − ' + m1(qty.dedLen) : it.h && qty.dedArea > 0 ? ': − ' + m2(qty.dedArea) : ''}</span>
       </div>
     );
   }
@@ -336,7 +336,8 @@ export function QtyExtras({ it, qty }: { it: TItem; qty: ItemQty }) {
         {qty.pea > 0 && <span>polythene {m2(qty.pea)}</span>}
         {it.sk === 'slab' && it.fdx && qty.soffitOff > 0 && <span title="Drop panels and beams under the slab: their soffits are counted with them">{m2(qty.soffitOff)} of soffit under drops / beams</span>}
         {(it.sk === 'shear' || it.sk === 'rw') && qty.doors + qty.opens > 0 && <span>{fq(qty.doors + qty.opens, 'cnt')} opening{qty.doors + qty.opens === 1 ? '' : 's'} off</span>}
-        {qty.form > 0 && <span>formwork {m2(qty.form)}</span>}
+        {!!qty.ends && qty.ends.off > 0 && <span data-endsoff title="The part of these beams inside the columns: counted with the columns">− {m1(qty.ends.off)} inside columns</span>}
+        {qty.form > 0 && <span title={qty.edgeForm ? `${m2(qty.edgeForm)} of it around doors and openings` : undefined}>formwork {m2(qty.form)}</span>}
         {qty.kg > 0 && <span>steel {fq(qty.kg, 'kg')} kg</span>}
         {(it.sk === 'slab' || it.sk === 'drop' || it.sk === 'raft' || it.sk === 'sog') && !it.d && <span className="warnline">set the thickness to get m³</span>}
         {(it.sk === 'col' || it.sk === 'sw' || it.sk === 'shear' || it.sk === 'rw') && !it.h && qty.vol <= 0 && <span className="warnline">set the height to get m³</span>}
@@ -354,7 +355,7 @@ export function QtyExtras({ it, qty }: { it: TItem; qty: ItemQty }) {
 
 /** how this take-off is drawn ('' = as set on this PC under Display) */
 export function DisplayFields({ it, set }: { it: TItem; set: Set1 }) {
-  const seg = (f: 'sw' | 'fill' | 'lab', opts: { v: string | number | null; label: string }[], cur: string | number | null, label: string) => (
+  const seg = (f: 'fill', opts: { v: string | number | null; label: string }[], cur: string | number | null, label: string) => (
     <div className="dispsel">
       <span>{label}</span>
       <span className="seg">
@@ -365,9 +366,9 @@ export function DisplayFields({ it, set }: { it: TItem; set: Set1 }) {
   return (
     <div className="qd-sec">
       <h5>On the drawing</h5>
-      {seg('sw', [{ v: null, label: 'As set' }, ...LINE_WIDTHS.map((w) => ({ v: w.k, label: w.label }))], it.sw, 'Lines')}
+      <DropField label="Lines" value={it.sw ?? null} opts={[{ v: null, label: 'As set' }, ...LINE_WIDTHS.map((w) => ({ v: w.k, label: w.label }))]} onPick={(v) => set('sw', v, 'Display')} />
       {it.kind === 'area' && seg('fill', [{ v: null, label: 'As set' }, { v: 'hatch', label: 'Hatched' }, { v: 'none', label: 'Outline only' }], it.fill || null, 'Fill')}
-      {seg('lab', [{ v: null, label: 'As set' }, { v: 'always', label: 'Always' }, { v: 'hover', label: 'On hover' }, { v: 'never', label: 'Selected only' }], it.lab || null, 'Numbers')}
+      <DropField label="Numbers" value={it.lab || null} opts={[{ v: null, label: 'As set' }, { v: 'always', label: 'Always' }, { v: 'hover', label: 'On hover' }, { v: 'never', label: 'Selected only' }]} onPick={(v) => set('lab', v, 'Display')} />
     </div>
   );
 }
@@ -526,8 +527,18 @@ function SegOwnFields({ s, segs, beam, onCommit }: { s: Shape; segs: number[]; b
   );
 }
 
+/** v0.25.0 (M2) an opening's sill in the segment list (mm; empty or 0 = from the floor) */
+function SillBox({ o, ro, onCommit }: { o: Opening; ro: boolean; onCommit: (ops: Op[], label: string) => void }) {
+  const save = (t: string) => { const v = sillIn(t); if (v !== undefined && Math.abs(v - (o.sill ?? 0)) > 1e-6) onCommit(setOpeningSillOps(o.id, v || null), 'Opening sill'); };
+  return (
+    <label className="rf-sill" title="Its height above the floor, mm. 0 = from the floor">sill{' '}
+      <input key={o.sill} className="input xs num" data-segsill disabled={ro} defaultValue={mmOf(o.sill) || '0'} onClick={(e) => e.stopPropagation()} onBlur={(e) => save(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+    </label>
+  );
+}
+
 function Segments({ model, it, s, picked, ro, onClick, onEditOpening, onCommit }: { model: QtoModel; it: TItem; s: Shape; picked: Set<number>; ro: boolean; onClick: (i: number, e: React.MouseEvent) => void; onEditOpening: (o: Opening) => void; onCommit: (ops: Op[], label: string) => void }) {
-  const sl = segLensAt(model, s);
+  const sl = segCountedAt(model, it, s);
   const tags = tagsOf(s);
   const ops = model.openingsByShape.get(s.id) ?? [];
   const wall = it.kind === 'wall';
@@ -535,7 +546,7 @@ function Segments({ model, it, s, picked, ro, onClick, onEditOpening, onCommit }
   const cw = isConcWall(it.sk);
   // the height the take-off counts for this shape: a concrete wall's own height first (as the take-off does - the rows
   // used the take-off's height alone, and hid the area when only the element had one - 0.23.2, DeepSeek #34)
-  const wh = cw ? s.xh ?? it.h : it.h;
+  const wh = cw ? concWallH(it, s) : it.h;
   return (
     <div className="segs">
       <div className="seghdr"><span>#</span><span>Length</span>{wall && wh ? <span>Area</span> : null}{beam || cw ? <span>Type</span> : <span>Tag</span>}</div>
@@ -562,7 +573,8 @@ function Segments({ model, it, s, picked, ro, onClick, onEditOpening, onCommit }
               return (
                 <div key={o.id} className={'seg1 op' + (o.uns ? ' bad' : '')}>
                   <span className="n"><TIcon k={o.k === 'door' ? 'door' : 'hole'} size={12} /></span>
-                  <span className="lb">{o.k === 'door' ? (d?.tag ?? o.tag ?? 'door') : o.tag || 'opening'} <span className="faint">{w ? mmOf(w) : '?'}×{h ? mmOf(h) : '?'}{o.lint ? ' · lintel' : ''}{o.uns ? ' · not in the schedule' : ''}</span></span>
+                  <span className="lb">{o.k === 'door' ? (d?.tag ?? o.tag ?? 'door') : o.tag || 'opening'} <span className="faint">{w ? mmOf(w) : '?'}×{h ? mmOf(h) : '?'}{o.lint && !cw ? ' · lintel' : ''}{o.uns ? ' · not in the schedule' : ''}</span>
+                    {o.k === 'open' && (wall || it.kind === 'line') && <SillBox o={o} ro={ro} onCommit={onCommit} />}</span>
                   {wall && wh ? <span className="num neg">{a ? '−' + m2(a) : a0 ? <span className="faint" title="Not deducted: no bigger than the smallest opening deducted">kept</span> : ''}</span> : null}
                   <span className="tg">
                     {!ro && <button className="linkbtn" onClick={() => onEditOpening(o)}>change</button>}

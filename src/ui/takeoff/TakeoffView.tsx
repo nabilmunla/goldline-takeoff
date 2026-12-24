@@ -12,13 +12,12 @@ import { writeExport } from './exported';
 import type { Auth } from '../App';
 import { undoText, type ProjectSession } from '../../engine/session';
 import type { Op, PresenceInfo, Value } from '../../engine/types';
-import { buildQtoModel, pageKey, scaleAt, shapeQtyAt, needsFormat3, needsFormat16, needsFormat164, needsFormat165, needsFormat17, needsFormat18, needsFormat181, doorTagKey, openingSize, isLineKind, doorItem, filePage, isOldBinder, isPageSheet, sheetTitle, type QtoModel, type Shape, type TItem, type Kind, type Note, type Opening } from '../../engine/qto/model';
+import { buildQtoModel, pageKey, scaleAt, shapeQtyAt, needsFormat3, needsFormat16, needsFormat164, needsFormat165, needsFormat17, needsFormat18, needsFormat181, doorTagKey, openingSize, isLineKind, doorItem, filePage, isOldBinder, isPageSheet, sheetTitle, type QtoModel, type Region, type Shape, type TItem, type Kind, type Note, type Opening } from '../../engine/qto/model';
 import { scaleFromRatio, scaleText, scalesInText, selfCrosses, polyInside, polysOverlap, bbox, flatten as flattenPath, yRatio, arcCircle, type Box, type Pt } from '../../engine/qto/geometry';
-import { newItemOps, newStructOps, imageOps, shapeOps, moveShapesOps, copyShapesOps, addHoleOps, vertexOps, insertVertexOps, deleteVertexOps, replacePointsOps, noteOps, deleteItemOps, setBulgeOps, splitLineOps, splitLineAtOps, explodeLineOps, joinLinesOps, openingOps, doorRowsOps, duplicateItemOps, reassignOpeningsOps, newShapesIn } from '../../engine/qto/ops';
+import { newItemOps, likeItsSource, newStructOps, imageOps, shapeOps, moveShapesOps, copyShapesOps, vertexOps, insertVertexOps, deleteVertexOps, replacePointsOps, noteOps, deleteItemOps, setBulgeOps, splitLineOps, splitLineAtOps, explodeLineOps, joinLinesOps, openingOps, doorRowsOps, duplicateItemOps, reassignOpeningsOps, newShapesIn } from '../../engine/qto/ops';
 import { issueFromPath, replacedInPlaceOps, markCheckedOps, makeCurrentOps, moveOffPageOps, splitBinderOps, type FoundFile } from '../../engine/qto/revisions';
 import { exportQto } from '../../engine/qto/export';
 import type { Template } from '../../engine/qto/templates';
-import { randomId } from '../../engine/ids';
 import { pdfEngine, engineNotices, type PdfEngine, type PageSize } from './pdfengine';
 import { loadDrawing, preview, previewScale, statPicked, trimCache, drives, toUnc, baseName, fingerprint, heavySrc, locate, scanPdf, siblingFingerprints, type Loaded } from './drawings';
 import { SheetTabs, FloatTab, GoToSheetMenu, MAX_TABS, openTab, closeTab, emptyTab, moveTab, closeOthers, retarget, tabTarget, floatTab, mainTabOf, tabLabel, type SheetTab } from './Sheets16';
@@ -34,7 +33,13 @@ import { goesElsewhere } from '../../engine/qto/elsewhere';
 import { ImagesMenu, type ImagePlace } from './Images18';
 import { sheetLabel } from './Panels';
 import { ScalePop } from './ScalePop';
-import { pageScaleOps, paperText, scaleTargetsOf, type ScaleScope } from '../../engine/qto/pagescale';
+import { newRegionOps, regionScaleOps, shapesChangedBy } from '../../engine/qto/scalechange';
+import type { ScaleChange } from './ScaleField';
+import { copyScaleOf, copyScaleSaid } from './copyscale';
+import { moveRefusal } from './movefits';
+import { cutLeftIn } from './cutouts';
+import { namedAfter, tagName, takesMarks } from './tagtarget';
+import { pageScaleOps, paperText, scaleTargetsOf } from '../../engine/qto/pagescale';
 import { KeysButton, ClearScaleDialog, AID_ICON } from './Aids16';
 import { aids, setAids, useAids } from './aids';
 import { bandWidthOf, clearScaleOps, shapesLosingScale } from '../../engine/qto/drawaids';
@@ -42,7 +47,7 @@ import { beamTagOps, beamTagProposals, type BeamProp, type MemberCat } from '../
 import { STRUCT_TOOLS, type StructTool } from './StructButton';
 import { ToolBarGroups, TB_GROUP_LABEL, type TbGroup } from './ToolBar18';
 import { HScroll } from './Scroller';
-import { SK_KIND, SK_LABEL, IMAGE_FILE_RE, colTypeOf, tagBase, hasTagOwn, isCountedStruct, typesFor, shapeOverridden, type StructKind, type Measure } from '../../engine/qto/model';
+import { SK_KIND, SK_LABEL, IMAGE_FILE_RE, colTypeOf, isConcWall, concWallH, tagBase, hasTagOwn, isCountedStruct, typesFor, shapeOverridden, type StructKind, type Measure } from '../../engine/qto/model';
 import { DuplicateDialog, DoorScheduleDialog, BeamTypesDialog, type SchedTab, OpeningPicker, AutoCountDialog, mmOf } from './Dialogs15';
 import { findTags, tagKey, type Found, type TagMode, type Word } from '../../engine/qto/autocount';
 import { useWordGo, wordSearchRunning } from './WordSearch';
@@ -53,9 +58,16 @@ import { onRevealInBoq } from './boqnav';
 import type { EstEdit } from './BoqTab';
 import { unresolvedCount } from '../../engine/qto/additional';
 import { fitOnScreen } from './ItemTree';
-import { FORMAT_XY_SCALES, FORMAT_WALLS, FORMAT_V16, FORMAT_V164, FORMAT_V165, FORMAT_V17, FORMAT_V18, FORMAT_V181, FORMAT_V24 } from '../../engine/version';
+import { FORMAT_XY_SCALES, FORMAT_WALLS, FORMAT_V16, FORMAT_V164, FORMAT_V165, FORMAT_V17, FORMAT_V18, FORMAT_V181, FORMAT_V24, FORMAT_V25 } from '../../engine/version';
 import { needsFormat24 } from '../../engine/qto/v24';
-import { ScaleDialog, RegionDialog, CopyDialog, NoteDialog, LinkDialog, RepeatDialog, MoveToItemDialog, type ScaleDir } from './Dialogs';
+import { needsStructFormat } from '../../engine/qto/structformat';
+import { needsFormat25 } from '../../engine/qto/v25';
+import { continuedTags, isTypedLine, lineTypesFor } from '../../engine/qto/owntype';
+import { segCountedAt } from '../../engine/qto/beamends';
+import { countRefusal } from '../../engine/qto/samespot';
+import { inTable } from '../../engine/qto/marktable';
+import { TypePick } from './StructLines';
+import { ScaleDialog, RegionDialog, VIEWPORT_TAKES, type ScaleWhere, CopyDialog, NoteDialog, LinkDialog, RepeatDialog, MoveToItemDialog, type ScaleDir } from './Dialogs';
 import { TIcon } from './ticons';
 import { m1, m2, qtoFmt, useQtoFmt } from './numfmt';
 import { NumFmtPop } from './NumFmtPop';
@@ -64,6 +76,8 @@ import { descendants } from '../../engine/qto/headings';
 import { deleteNodesOps, deleteQuestion, duplicateHeadingOps, hiddenItemsOf, loadHidden, noneHidden, removeSheetQuestion, saveHidden, toggleHeadEye, toggleItemEye, type Hidden } from '../../engine/qto/listops';
 import { DeleteDialog } from './ListBits';
 import { MultiLinkDialog } from './MultiProps';
+import { DefaultsDlg } from './DefaultsDlg';
+import { withDefaults } from '../../engine/qto/defaults';
 import { catOfSk, typeSize } from './Panels15';
 import { SheetQtyTable, segBox } from './SheetQty';
 import { RevMenu, revName, revThat } from './RevMenu';
@@ -80,10 +94,12 @@ import { isOn, NO_FILTER, shapeShown } from '../../engine/qto/showfilter';
 import { rectOps } from '../../engine/qto/rectedit';
 import { useFollowRevision } from './sheetload';
 // v0.16 rooms on the drawing (group g1)
-import { duplicateRoomOps, newRoomOps, roomOpeningOps, setOpeningSillOps, pickEdgeLineOps, repeatOps } from '../../engine/qto/roomops';
+import { cutOutOps, duplicateRoomOps, newRoomOps, roomOpeningOps, setOpeningSillOps, pickEdgeLineOps, repeatOps } from '../../engine/qto/roomops';
 import { alongOutline, copyWithRoomsOps, deleteShapesOps, edgeFlagFits, edgeToggleOps, hiddenWithRooms, isRoomOutline, nearestOutline, outlineFollowOps, roomDoorRefusal, roomOutlines, tagText, withAttached } from '../../engine/qto/roomdraw';
 import { edgeFlags } from '../../engine/qto/rooms';
 import { onRoomMode, roomModeDone, type RoomMode } from './roommode';
+import { alsoInOps, openingHere, openingName, roomsBeside } from '../../engine/qto/openclash';
+import { lastSizes, nextRoomName, openSizeText, withLast, type OpenSize } from './openplace';
 import { doorCounterOps, doorCountOps, doorCountRefusal, DOOR_COUNTER_NAME } from '../../engine/qto/doorcount';
 import { FinishesSummary } from './FinishesSummary';
 
@@ -104,7 +120,7 @@ const TOOLS: { k: UiTool; label: string; key: string; hint: string }[] = [
   { k: 'area', label: 'Area', key: 'A', hint: 'Floors, ceilings, slabs: node by node (or a rectangle / circle)' },
   { k: 'line', label: 'Length', key: 'L', hint: 'Skirting, kerbs, pipes: along the line' },
   { k: 'count', label: 'Count', key: 'C', hint: 'Click each one' },
-  { k: 'wall', label: 'Wall', key: 'B', hint: 'Blockwork: length × height × width. While drawing: D = a door, O = another opening' },
+  { k: 'wall', label: 'Wall', key: 'B', hint: 'Blockwork: length × height × width, drawn along its centre. While drawing: D = a door, O = another opening' },
   { k: 'beam', label: 'Beam', key: 'E', hint: 'Beams by type: concrete, formwork, steel' },
   { k: 'room', label: 'Room', key: 'F', hint: 'Finishes: draw the room’s outline as an area. D = a door, O = another opening on it' },
   { k: 'hole', label: 'Cut-out', key: 'H', hint: 'Select an area first, then draw the part to cut out of it' },
@@ -140,10 +156,14 @@ export function TakeoffView(props: {
   toast: (t: ReactNode, opts?: { action?: { label: string; fn: () => void }; color?: string; about?: string }) => void;
   /** shown inside an estimation project */
   embedded?: boolean;
+  /** who else is in the project, as far as this person may see (whoIsSeen) */
   others: PresenceInfo[];
+  unnamed: PresenceInfo[];
   onModel?: (m: QtoModel) => void;
   /** the take-off on its own: linking it to an estimate, at the top of the BOQ panel (nothing when linked) */
   linkBox?: ReactNode;
+  /** v0.25 Settings in the header: opens the project's settings each time it goes up */
+  settings?: number;
   /** v0.24 take-offs on this BOQ, this one included (Export ▾: "all take-offs on this BOQ") */
   sharing?: number;
   /** v0.16: inside the estimate - additional items' lines are changed in the estimate */
@@ -198,6 +218,8 @@ export function TakeoffView(props: {
   // (the take-off being measured into is not brought back when the project is opened again: the next
   // shape of its kind went into it silently)
   const [activeId, setActiveId] = useState<string | null>(null);
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
   // ONE selection (v0.16): shapes on the drawing and rows in the take-off list. Shapes selected on the
   // drawing select their take-offs' rows; rows selected in the list select their shapes on the sheet open.
   const [selected, setSelectedRaw] = useState<Set<string>>(new Set());
@@ -243,7 +265,7 @@ export function TakeoffView(props: {
   const [focus, setFocus] = useState<{ box: Box; token: number; pk: string; ifOff?: boolean } | null>(null);
   const [dialog, setDialog] = useState<
     | null
-    | { k: 'scale'; a: Pt; b: Pt; next?: ScaleDir | null; nextScope?: 'page' | 'group' | 'all' }
+    | { k: 'scale'; a: Pt; b: Pt; /** the viewport both points are in */ region: string | null; next?: ScaleDir | null; nextScope?: ScaleWhere }
     | { k: 'region'; box: Box }
     | { k: 'copy'; ids: string[] }
     | { k: 'note'; on: string; at?: Pt; dwg?: string; pg?: number }
@@ -262,7 +284,7 @@ export function TakeoffView(props: {
     | { k: 'linkmany'; ids: string[]; measure?: Measure }
   >(null);
   /** auto-count: what was found on a sheet, each kept (on) or left out, waiting to be counted */
-  const [auto, setAuto] = useState<{ dwg: string; pg: number; q: string; perTag: boolean; doors?: boolean; list: { f: Found; on: boolean; dup: boolean; in: string }[] } | null>(null);
+  const [auto, setAuto] = useState<{ dwg: string; pg: number; q: string; perTag: boolean; /** chosen in place of the take-off named after it */ into: string | null; doors?: boolean; list: { f: Found; on: boolean; dup: boolean; in: string }[] } | null>(null);
   const wordsCache = useRef(new Map<string, Word[]>());
   /** v0.16.6 beam marks found on the sheet, each with the segment it would tag (kept when said) */
   const [beamAuto, setBeamAuto] = useState<{ dwg: string; pg: number; list: BeamProp[]; cat?: 'beam' | 'wall' | 'rwall' } | null>(null);
@@ -277,12 +299,19 @@ export function TakeoffView(props: {
   /** the schedules' last tab */
   const [schedTab, setSchedTab] = useState<SchedTab>('doors');
   /** v0.17 column marks found on the sheet: columns placed there (kept when said) */
-  const [colAuto, setColAuto] = useState<{ dwg: string; pg: number; list: { p: Pt; bt: string; text: string; on: boolean; dup: boolean }[]; ck?: 'col' | 'sw' | 'ftg' } | null>(null);
+  const [colAuto, setColAuto] = useState<{ dwg: string; pg: number; list: { p: Pt; bt: string; text: string; on: boolean; dup: boolean; tab?: boolean }[]; ck?: 'col' | 'sw' | 'ftg' } | null>(null);
   /** v0.15: the door / opening picker on the drawing, segments picked in the details, take-offs highlighted */
   const [opick, setOpick] = useState<{ k: 'door' | 'open'; shape: string; p: Pt; client: [number, number]; edit?: Opening; choose?: 'wall' | 'count' } | null>(null);
   // v0.16.1 the last door placed or counted: the next click uses it (shown on the bar, ▾ = another) -
   // walls, rooms and the Count tool's door mode alike
   const [lastDoor, setLastDoor] = useState<{ id: string; lint: boolean } | null>(null);
+  /** v0.25.0 (S1) the opening sizes used, the last one first: the next click puts that one, as with doors */
+  const [openSizes, setOpenSizes] = useState<OpenSize[]>([]);
+  const openLint = useRef(true);
+  /** v0.25.0 (S2) a door / an opening put on a wall goes in the rooms beside it too: as last ticked in the picker */
+  const alsoOn = useRef(true);
+  /** v0.25.0 (M1) doors / openings shown on the drawing for a warning of the panel */
+  const [openSel, setOpenSel] = useState<ReadonlySet<string> | null>(null);
   /** the Count tool counts doors of the schedule (doors not on a wall: cores, partitions) */
   const [doorModeSet, setDoorMode] = useState(false);
   // (tests: forget the last door, so the next door asks again)
@@ -320,8 +349,8 @@ export function TakeoffView(props: {
   useEffect(() => onRevealInBoq(session.meta.id, () => setRight('boq')), [session]);
 
   // Undo / Redo say what they could not do (someone else worked on it since)
-  const doUndo = () => { const t = undoText(session.undo(), 'undo'); if (t) toast(t); };
-  const doRedo = () => { const t = undoText(session.redo(), 'redo'); if (t) toast(t); };
+  const doUndo = () => { const t = undoText(session.undo(), 'undo', auth.isAdmin); if (t) toast(t); };
+  const doRedo = () => { const t = undoText(session.redo(), 'redo', auth.isAdmin); if (t) toast(t); };
   // ---------- v0.16 (e): each person's shapes ----------
   /** a QS sees his own shapes (others' to look at, switched on); estimators and administrators everyone's */
   const isQs = me.role === 'qs' && !auth.isAdmin;
@@ -332,7 +361,7 @@ export function TakeoffView(props: {
   editOthersRef.current = mayEditOthers;
   const names = useMemo(() => { const n = new Map<string, string>(); try { for (const a of listAccounts(auth.accounts.store)) n.set(a.username, a.name); } catch { /* */ } return n; }, [auth.accounts, ver]);
   const nameOf = useCallback((u: string) => names.get(u) || u, [names]);
-  // v0.24 the one filter: People ▾, What ▾, "Show only this", headings (FilterBar.tsx); screen only
+  // v0.24 the one filter: People ▾, Show ▾, "Show only this", headings (FilterBar.tsx); screen only
   const peopleList = useMemo(() => peopleWithShapes(model), [model]);
   const start = useStartStrip(model, me.username, session.meta.id);
   const flt = useFilter({ model, projectId: session.meta.id, qs: isQs, me: me.username, nameOf, people: peopleList });
@@ -378,6 +407,7 @@ export function TakeoffView(props: {
     if (needsFormat18(ops as [string, string, unknown][])) session.needFormat(FORMAT_V18);
     if (needsFormat181(ops as [string, string, unknown][])) session.needFormat(FORMAT_V181);
     if (needsFormat24(ops)) session.needFormat(FORMAT_V24);
+    if (needsStructFormat(ops, (id) => modelRef.current.itemById.get(id)?.sk) || needsFormat25(modelRef.current, ops)) session.needFormat(FORMAT_V25);
     const r = session.commit(ops, label, opts);
     // (what the drawing commits during a room step - not the panel's changes meanwhile - for its Cancel)
     if (r && stepRef.current && stepRec.current && opts?.recordUndo !== false) { const mk = session.undoMark(); if (mk) stepMarks.current.push(mk); }
@@ -1044,7 +1074,7 @@ export function TakeoffView(props: {
   /** an "Undo" button for a message: undoes that step only, not whatever was done after it */
   const undoAction = () => {
     const mark = session.undoMark();
-    return { label: 'Undo', fn: () => { const r = session.undoIfTop(mark), t = r === 'moved' ? 'Other changes were made since. Use Ctrl+Z to step back through them in order.' : undoText(r, 'undo'); if (t) toast(t); } };
+    return { label: 'Undo', fn: () => { const r = session.undoIfTop(mark), t = r === 'moved' ? 'Other changes were made since. Use Ctrl+Z to step back through them in order.' : undoText(r, 'undo', auth.isAdmin); if (t) toast(t); } };
   };
 
   // ---------- tools ----------
@@ -1054,6 +1084,8 @@ export function TakeoffView(props: {
   const pickTool = (t: UiTool, nsk: StructKind = '') => {
     if (readOnly && t !== 'select') return toast('View only.');
     if (t !== tool || nsk !== sk) keepShape();
+    // (v0.25 a tool picked closes the bar of the schedule's marks)
+    if (t !== 'select') { setBeamAuto(null); setColAuto(null); }
     // (v0.16 another tool ends a room step)
     if (stepRef.current) endStep();
     // switching to another kind of measuring: the active take-off can't take it (v0.17: nor a slab's the Area tool)
@@ -1076,6 +1108,12 @@ export function TakeoffView(props: {
   };
   /** the structural tool in use ('' = none) */
   const structOn: StructTool | '' = tool === 'beam' ? 'beam' : sk && KIND_OF_TOOL[tool] === SK_KIND[sk as Exclude<StructKind, ''>] ? (sk as StructTool) : '';
+  /** v0.25 beams, core and retaining walls: the types the bar lists, and the one picked for what is drawn next */
+  const lineOf = tool === 'beam' ? 'beam' as const : tool === 'wall' && isConcWall(sk) ? sk as 'shear' | 'rw' : null;
+  const lineTypes = lineOf ? lineTypesFor(model, lineOf) : [];
+  const pickedType = lineTypes.some((t) => t.id === colType) ? colType : '';
+  /** (no lintel over an opening there: the concrete carries itself) */
+  const onConcWall = (sh: string) => { const s = model.shapes.find((x) => x.id === sh); return !!s && isConcWall(model.itemById.get(s.ti)?.sk); };
   /** P / R / O: how the shape is drawn (outside a measuring tool: the take-off in use, else an area) */
   const pickMode = (m: ShapeMode) => {
     if (tool === 'hole') { if (m !== holeMode) keepShape(); setHoleMode(m); return; }
@@ -1100,6 +1138,7 @@ export function TakeoffView(props: {
    */
   const escToolDone = () => {
     if (auto) { setAuto(null); return; }
+    if (openSel) { setOpenSel(null); return; }
     if (stepRef.current) { endStep({ restore: true }); return; }
     if (ONE_OFF.includes(tool) && !readOnly) { setTool(workTool.current); return; }
     if (activeId) { activate(null); return; }
@@ -1127,6 +1166,8 @@ export function TakeoffView(props: {
       }
     }
   };
+  /** ▶ on a row: measure into it - a room with an outline: the next outline goes in it ("Continue drawing") */
+  const measureInto = (id: string) => (modelRef.current.itemById.get(id)?.kind === 'room' && hasOutline(id) && cur && ready ? startStepRef.current({ k: 'outline', room: id }) : activate(id));
   /** ■ (on its row, or the take-off chip beside the sheet tabs): stop measuring into it - back to Select */
   const stopMeasuring = () => {
     activate(null);
@@ -1151,7 +1192,8 @@ export function TakeoffView(props: {
    */
   const endStep = (o: { restore?: boolean; cancel?: boolean } = {}) => {
     const m = stepRef.current;
-    if (!m) return;
+    // (Done with an outline under way: keeping it ended the step)
+    if (!m) { if (o.restore && step) { if (activeId) setActiveId(null); setTool('select'); } return; }
     stepRef.current = null;
     setStepS(null);
     setPlaceArm(null);
@@ -1261,7 +1303,7 @@ export function TakeoffView(props: {
     const room = model.itemById.get(m.room)?.name ?? 'the room';
     const part = m.part ? model.itemById.get(m.part)?.name ?? '' : '';
     switch (m.k) {
-      case 'outline': return `Draw an outline of ${room} · Space = another outline · H = a cut-out`;
+      case 'outline': return `Draw an outline of ${room} · the one after it is a new room`;
       case 'addLine': return model.fin.partById.get(m.part ?? '')?.ak === 'bh' ? `Draw ${part} under the ceiling of ${room}` : `Draw ${part} along the outline of ${room} · it runs along its edges`;
       case 'pickLine': return model.fin.partById.get(m.part ?? '')?.wa ? `Click the plan edges of ${room} that ${part} stands for (again to take one back) · Enter when done` : `Click the edges ${part} runs along (again to take one back) · Enter when done`;
       case 'misc': return `Measure ${part} of ${room} · on any sheet`;
@@ -1378,7 +1420,7 @@ export function TakeoffView(props: {
   /** v0.17 the column types' marks on this sheet: a column at each (where none is counted yet), kept when said */
   const colMarks = async (ck: 'col' | 'sw' | 'ftg' = isCountedStruct(sk as StructKind) ? (sk as 'col' | 'sw' | 'ftg') : 'col') => {
     if (!cur) return;
-    const found: { p: Pt; bt: string; text: string; on: boolean; dup: boolean }[] = [];
+    const found: { p: Pt; bt: string; text: string; on: boolean; dup: boolean; tab?: boolean }[] = [], at: Found[] = [];
     const counted = (model.shapesByPage.get(pageKey(cur.dwg, cur.pg)) ?? []).filter((s) => s.k === 'pt' && model.itemById.get(s.ti)?.sk === ck);
     for (const t of typesFor(model, ck)) {
       const l = await findOnSheet(t.name, 'exact');
@@ -1387,8 +1429,11 @@ export function TakeoffView(props: {
         const h = Math.max(4, Math.min(f.x1 - f.x0, f.y1 - f.y0) * 3);
         const dup = counted.some((s) => Math.hypot(s.pts[0][0] - f.p[0], s.pts[0][1] - f.p[1]) < h + 6);
         found.push({ p: f.p, bt: t.id, text: f.text, on: !dup, dup });
+        at.push(f);
       }
     }
+    // (v0.25 the marks of a schedule printed on the sheet are no columns: offered, not ticked)
+    inTable(at, (ready && wordsCache.current.get(ready.key + '#' + fpg)) || []).forEach((yes, i) => { if (yes) { found[i].tab = true; found[i].on = false; } });
     if (!found.length) return toast(`None of the ${SK_LABEL[ck].toLowerCase()} schedule’s marks is written on this sheet (as text: a scanned drawing has none).`);
     setAuto(null); setBeamAuto(null);
     setColAuto({ dwg: cur.dwg, pg: cur.pg, list: found, ck });
@@ -1404,8 +1449,8 @@ export function TakeoffView(props: {
     const ck = colAuto.ck ?? 'col';
     let ti = active?.sk === ck ? active.id : '';
     const ops: Op[] = [];
-    if (!ti) { const r = newStructOps(m0, me.username, ck, (curHead && m0.headingById.has(curHead) ? curHead : '') || ''); ops.push(...r.ops); ti = r.id; }
-    for (const x of take) { const r = shapeOps(ti, cur.dwg, cur.pg, 'pt', [x.p], me.username, 1, ready?.key ?? ''); ops.push(...r.ops, [r.id, 'mt', x.bt]); }
+    if (!ti) { const r = withDefaults(m0, newStructOps(m0, me.username, ck, (curHead && m0.headingById.has(curHead) ? curHead : '') || '')); ops.push(...r.ops); ti = r.id; }
+    for (const x of take) { const r = shapeOps(ti, cur.dwg, cur.pg, 'pt', [x.p], me.username, 1, ready?.key ?? ''); ops.push(...r.ops, [r.id, 'mt', x.bt], ...(ck === 'col' ? [[r.id, 'mk', true] as Op] : [])); }
     setColAuto(null);
     if (commit(ops, SK_LABEL[ck] + 's from their marks')) {
       setActiveId(ti); setTool('count'); setSk(ck);
@@ -1424,16 +1469,15 @@ export function TakeoffView(props: {
     setBeamAuto(null);
     if (ops.length && commit(ops, (beamAuto.cat === 'wall' ? 'Core walls' : beamAuto.cat === 'rwall' ? 'Retaining walls' : 'Beams') + ' tagged from their marks')) toast(`${n} ${noun} segment${n > 1 ? 's' : ''} tagged from the marks on the drawing.${live.length < beamAuto.list.length ? ' (Some were changed meanwhile: left alone.)' : ''}`);
   };
-  /** the count take-off(s) the marks go into: one per tag, or the count in use, or a new one */
-  // (v0.16.2 never the door counter: only doors of the schedule go into it, as doors)
-  const autoTargets = (q: string, perTag: boolean) => (text: string) => {
-    // (v0.17 never into columns: their points have a type - "From their marks" places those)
-    if (perTag) return model.items.find((it) => it.kind === 'count' && !it.dc && !it.sk && tagKey(it.name) === tagKey(text)) ?? null;
-    return active?.kind === 'count' && !active.dc && !active.sk ? active : model.items.find((it) => it.kind === 'count' && !it.dc && !it.sk && tagKey(it.name) === tagKey(q)) ?? null;
+  /** the count take-off(s) the marks go into: the one with the tag's name (null = a new one), or the one chosen instead */
+  const autoTargets = (name: string, perTag: boolean, into: string | null) => (text: string) => {
+    const chosen = !perTag && into ? model.itemById.get(into) : null;
+    return takesMarks(chosen) ? chosen : namedAfter(model.items, perTag ? text : name, active);
   };
-  const showAuto = (found: Found[], q: string, perTag: boolean) => {
+  const showAuto = (found: Found[], q0: string, perTag: boolean, into: string | null) => {
     if (!cur) return;
-    const target = autoTargets(q, perTag);
+    const q = tagName(found, q0);
+    const target = autoTargets(q, perTag, into);
     // a mark where a count already is - in that take-off, or in another count take-off (counted before
     // under another tag or one take-off per tag): left out, named, can be taken back
     const counts = (model.shapesByPage.get(pageKey(cur.dwg, cur.pg)) ?? []).filter((s) => s.k === 'pt' && model.itemById.get(s.ti)?.kind === 'count');
@@ -1451,15 +1495,13 @@ export function TakeoffView(props: {
       // (v0.16 e: counted by someone else - perhaps not on this person's drawing - says by whom)
       return { f, on: !hit, dup: !!hit, in: hit ? (model.itemById.get(hit.ti)?.name ?? '') + (isMine(model, hit, me.username) ? '' : ' (by ' + nameOf(ownerOf(model, hit)) + ')') : '' };
     });
-    // shown and named as written on the drawing ("SCALE", not the "scale" typed), when it is one tag
-    const groups = new Set(found.map((f) => tagKey(f.text)));
-    setAuto({ dwg: cur.dwg, pg: cur.pg, q: groups.size === 1 ? found[0].text.replace(/\s+/g, '') : q, perTag, doors: doorMode, list });
+    setAuto({ dwg: cur.dwg, pg: cur.pg, q, perTag, into, doors: doorMode, list });
     setDialog(null);
     setTool('select');
   };
   const keepAuto = () => {
     if (!auto) return;
-    const target = autoTargets(auto.q, auto.perTag);
+    const target = autoTargets(auto.q, auto.perTag, auto.into);
     const ops: Op[] = [];
     const made = new Map<string, string>();
     const itemFor = (text: string): string => {
@@ -1488,7 +1530,7 @@ export function TakeoffView(props: {
       }
       const ti = itemFor(x.f.text);
       last = ti;
-      ops.push(...shapeOps(ti, auto.dwg, auto.pg, 'pt', [x.f.p], me.username, 1, ready?.key ?? '').ops);
+      ops.push(...shapeOps(ti, auto.dwg, auto.pg, 'pt', [x.f.p], me.username, 1, ready?.key ?? '').ops.flatMap((o) => (o[1] === 'ti' ? [o, [o[0], 'mk', true] as Op] : [o])));
       n++;
     }
     if (!n) { setAuto(null); return; }
@@ -1509,8 +1551,9 @@ export function TakeoffView(props: {
     });
     if (!commit(ops, `Auto-count ${n} × ${auto.q}`)) return;
     setAuto(null);
-    if (!auto.perTag && last) setActiveId(last);
-    toast(<span>Counted <b>{n}</b> × “{auto.q}”{nd ? <> ({nd} as doors of the schedule, in <b>{DOOR_COUNTER_NAME}</b>)</> : null}{made.size ? ` (${made.size} new count take-off${made.size > 1 ? 's' : ''})` : ''}.</span>, { action: undoAction() });
+    // (it is not made the one measured into: the next tag went into it too - v0.25.0; said by name instead)
+    const at = !auto.perTag && last ? model.itemById.get(last)?.name ?? fresh.find((f) => f.id === last)?.name : '';
+    toast(<span>Counted <b>{n}</b> × “{auto.q}”{at ? <> into <b>{at}</b></> : null}{nd ? <> ({nd} as doors of the schedule, in <b>{DOOR_COUNTER_NAME}</b>)</> : null}{made.size ? ` (${made.size} new count take-off${made.size > 1 ? 's' : ''})` : ''}.</span>, { action: undoAction() });
   };
 
   /** v0.16 (e): the model with only the shapes this person may change (what a copy with its shapes copies) */
@@ -1600,13 +1643,21 @@ export function TakeoffView(props: {
   };
 
   // ---------- measuring ----------
-  const ensureItem = (kind: Kind): string | null => {
+  /** v0.25.0 the last outline drawn, and its room: that room has one, also before the model on screen shows it */
+  const lastOutline = useRef<{ room: string; shape: string } | null>(null);
+  const hasOutline = (room: string) => {
+    const l = lastOutline.current;
+    return !!modelRef.current.shapesByItem.get(room)?.some((s) => s.k === 'poly') || (l?.room === room && session.store.ents.has(l.shape) && session.store.get(l.shape, 'del') !== true);
+  };
+  /** `pre`: what makes a new room, to go in one step with its outline */
+  const ensureItem = (kind: Kind, pre: Op[]): string | null => {
     // (v0.17 a structural element: the take-off in use if it is one of that kind, else a new one)
     const want = sk && SK_KIND[sk as Exclude<StructKind, ''>] === kind ? sk : '';
-    if (active && active.kind === kind && (active.sk ?? '') === want) return active.id;
+    // (v0.25.0 each outline is a room of its own; "Continue drawing" in a room's panel puts the next one in that room)
+    if (active && active.kind === kind && (active.sk ?? '') === want && (kind !== 'room' || stepRef.current?.k === 'outline' || !hasOutline(active.id))) return active.id;
     if (want) {
       const m0 = modelRef.current;
-      const r = newStructOps(m0, me.username, want as Exclude<StructKind, ''>, (curHead && m0.headingById.has(curHead) ? curHead : '') || (active?.par ?? ''));
+      const r = withDefaults(m0, newStructOps(m0, me.username, want as Exclude<StructKind, ''>, (curHead && m0.headingById.has(curHead) ? curHead : '') || (active?.par ?? '')));
       if (!commit(r.ops, 'New ' + SK_LABEL[want as Exclude<StructKind, ''>].toLowerCase())) return null;
       setActiveId(r.id);
       toast(<span>New take-off <b>{String(r.ops.find((o) => o[1] === 'name')?.[2])}</b> — {want === 'slab' || want === 'drop' || want === 'raft' || want === 'sog' ? 'its thickness' : want === 'stair' ? 'its tread, riser, flight width, waist and landing thickness' : want === 'ftg' ? 'the footing types (L × W × D)' : want === 'col' ? 'its height (and the column types)' : 'its height (and the wall types)'} on the right.</span>);
@@ -1614,15 +1665,12 @@ export function TakeoffView(props: {
     }
     const m = modelRef.current;
     const par = (curHead && m.headingById.has(curHead) ? curHead : '') || (active?.par ?? '');
-    // v0.16 a new room: with the settings of the last room of its name (the Room tool with no room in use)
     if (kind === 'room') {
-      const r = newRoomOps(m, me.username, { name: '', par });
-      if (!commit(r.ops, 'New room')) return null;
-      setActiveId(r.id);
-      toast(<span>New room <b>{String(r.ops.find((o) => o[0] === r.id && o[1] === 'name')?.[2] ?? '')}</b> — name it on the right.</span>);
+      const r = newRoomOps(m, me.username, { name: nextRoomName(m), par });
+      pre.push(...r.ops);
       return r.id;
     }
-    const { id, ops } = newItemOps(m, me.username, kind, undefined, par);
+    const { id, ops } = withDefaults(m, newItemOps(m, me.username, kind, undefined, par));
     if (!commit(ops, 'New take-off')) return null;
     setActiveId(id);
     toast(<span>New take-off <b>{String(ops.find((o) => o[1] === 'name')?.[2])}</b> — rename it on the right.</span>);
@@ -1672,16 +1720,33 @@ export function TakeoffView(props: {
       } else if (!outl.length && !(goesElsewhere(modelRef.current, part.id) && modelRef.current.shapesByItem.get(part.rm ?? '')?.length)) toast(<span>The room has no outline on this sheet: <b>{part.name}</b> is kept, but it can’t be matched to the room’s edges here.</span>, { color: '#b45309' });
       else if (k === 'poly' && outl.length && !outl.some((o) => polyInside(flattenPath(pts, b, true), o.flat))) toast(<span>That area is not inside the room’s outline — it is kept and flagged in the room.</span>, { color: '#b45309' });
     }
-    const ti = ensureItem(kind);
+    const pre: Op[] = [];
+    const ti = ensureItem(kind, pre);
     if (!ti) return null;
-    const { id, ops } = shapeOps(ti, cur.dwg, cur.pg, k, pts, me.username, 1, ready?.key ?? '', b);
+    // v0.25 one mark is counted once: a second click on it is refused (another take-off's count there is fine)
+    if (k === 'pt' && sheetApi.current) {
+      const a = sheetApi.current.at(0, 0), z = sheetApi.current.at(100, 0), px = 100 / (Math.hypot(z[0] - a[0], z[1] - a[1]) || 100);
+      const no = countRefusal(modelRef.current, ti, cur.dwg, cur.pg, pts[0], Math.max(4, Math.min(9, 6 * Math.sqrt(px / 0.6))) / px);
+      if (no) { toast(no, { color: '#b45309' }); return null; }
+    }
+    const own = k === 'line' ? pickedType : '';
+    const { id, ops } = shapeOps(ti, cur.dwg, cur.pg, k, pts, me.username, 1, ready?.key ?? '', b, own ? pts.slice(1).map(() => own) : undefined);
+    ops.unshift(...pre);
     if (part) ops.push(...far.drawnFor(part, id, pts));
     // v0.17 a column: the type picked in the bar (else the take-off's default type)
     if (k === 'pt' && isCountedStruct(sk as StructKind) && colType && typesFor(modelRef.current, sk as StructKind).some((t) => t.id === colType)) ops.push([id, 'mt', colType]);
+    // v0.25 clicked by hand: it stands at its centre (beams stop at its faces - beamends.ts)
+    if (k === 'pt' && sk === 'col') ops.push([id, 'mk', false]);
     // v0.18 a stair's landing (the bar under the drawing says which is being drawn)
     if (k === 'poly' && sk === 'stair' && stairPart === 'l') ops.push([id, 'sp', 'l']);
-    if (!commit(ops, k === 'pt' ? (isCountedStruct(sk as StructKind) ? SK_LABEL[sk as 'col'] : 'Count') : k === 'line' ? (kind === 'wall' ? 'Measured wall' : kind === 'beam' ? 'Measured beam' : part ? 'Drew ' + part.name : 'Measured length') : kind === 'room' ? 'Room outline' : part ? 'Drew ' + part.name : 'Measured area', {})) return null;
+    if (!commit(ops, k === 'pt' ? (isCountedStruct(sk as StructKind) ? SK_LABEL[sk as 'col'] : 'Count') : k === 'line' ? (kind === 'wall' ? 'Measured wall' : kind === 'beam' ? 'Measured beam' : part ? 'Drew ' + part.name : 'Measured length') : kind === 'room' ? (pre.length ? 'New room' : 'Room outline') : part ? 'Drew ' + part.name : 'Measured area', {})) return null;
     if (k === 'pt') countRun.current.push(id);
+    if (kind === 'room' && k === 'poly') {
+      lastOutline.current = { room: ti, shape: id };
+      if (pre.length) { setActiveId(ti); toast(<span>New room <b>{String(pre.find((o) => o[0] === ti && o[1] === 'name')?.[2] ?? '')}</b>: name it on the right.</span>); }
+      // ("Continue drawing" is for one outline: the next one is a new room again)
+      if (stepRef.current?.k === 'outline') endStep();
+    }
     warnCrossing(k, pts, b);
     if (k !== 'pt') setSelected(new Set([id]));
     if (!pageInfo?.sc && k !== 'pt' && !model.regions.some((r) => r.dwg === cur.dwg && r.pg === cur.pg)) {
@@ -1691,7 +1756,26 @@ export function TakeoffView(props: {
   };
 
   // ---------- doors and openings on walls (v0.15) ----------
-  const placeDoor = (d: { id: string } | { tag: string; sw: number | null; sh: number | null }, lint: boolean) => placeDoorWith(opick, d, lint);
+  const placeDoor = (d: { id: string } | { tag: string; sw: number | null; sh: number | null }, lint: boolean, also: string[]) => { alsoTicked(also); placeDoorWith(opick, d, lint, also); };
+  /** the rooms beside the wall a door / an opening is being put on, whose outlines this person may change */
+  const besideOf = (pk0: typeof opick, z?: { sill?: number; h?: number | null }) => {
+    const m = modelRef.current;
+    return !pk0 || pk0.edit || pk0.choose ? [] : roomsBeside(m, pk0.shape, pk0.p, z).filter((r) => { const s = m.shapes.find((x) => x.id === r.shape); return !!s && canEditShape(s); });
+  };
+  /** (chosen on the bar, before there is a wall: asked for the next clicks) */
+  const alsoRows = opick?.choose === 'wall' && tool !== 'room' && tool !== 'line' ? [{ shape: '', name: 'the rooms beside the wall' }] : besideOf(opick);
+  const alsoTicked = (also: string[]) => { if (alsoRows.length) alsoOn.current = also.length > 0; };
+  /** `also`: the rooms ticked in the picker; not given: a click that repeats the last one - as ticked then, and said */
+  const inRoomsToo = (pk0: typeof opick, also: string[] | undefined, o: { k: 'door' | 'open'; door?: string; tag: string; w?: number; h?: number | null; sill?: number }) => {
+    const rooms = besideOf(pk0, { sill: o.sill, h: o.h }).filter((r) => (also ? also.includes(r.shape) : alsoOn.current));
+    const names = rooms.map((r) => r.name).join(', ');
+    return { ops: alsoInOps(modelRef.current, rooms, { ...o, h: o.k === 'door' ? null : o.h }), text: names && ', also in ' + names, say: () => { if (names && !also) toast(<span>Put on the wall, also in <b>{names}</b> (their finishes only).</span>); } };
+  };
+  /** v0.25.0 (M1) one there already: said, nothing is put */
+  const hereAlready = (shape: string, p: Pt, z: { sill?: number; h?: number | null }): string | null => {
+    const o = openingHere(modelRef.current, shape, p, z);
+    return o && openingName(modelRef.current, o) + ' is already here.';
+  };
   /** v0.16.1 a door counted where the Count tool was clicked (door mode): into the door counter */
   const countDoorAt = (p: Pt, door: string, pre: Op[] = []): string | null => {
     const m = modelRef.current;
@@ -1707,9 +1791,10 @@ export function TakeoffView(props: {
     if (c.ops.length) toast(<span>Doors not on walls are counted in <b>{DOOR_COUNTER_NAME}</b>: they count in the door schedule, and reach the BOQ through it.</span>);
     return d.id;
   };
-  const placeDoorWith = (pk0: typeof opick, d: { id: string } | { tag: string; sw: number | null; sh: number | null }, lint: boolean) => {
+  const placeDoorWith = (pk0: typeof opick, d: { id: string } | { tag: string; sw: number | null; sh: number | null }, lint: boolean, also?: string[]) => {
     if (!pk0) return;
     const ops: Op[] = [];
+    let rooms: ReturnType<typeof inRoomsToo> | null = null;
     let door: string, tag: string;
     if ('id' in d) { door = d.id; tag = model.doorById.get(d.id)?.tag ?? ''; }
     else {
@@ -1732,53 +1817,65 @@ export function TakeoffView(props: {
     if (pk0.edit) {
       const id = pk0.edit.id;
       ops.push([id, 'k', 'door'], [id, 'door', door], [id, 'tag', tag], [id, 'w', null], [id, 'h', null], [id, 'lint', lint || inRoom ? null : false]);
-      if (inRoom) ops.push(...setOpeningSillOps(id, null));
+      if (pk0.edit.sill) ops.push(...setOpeningSillOps(id, null));
     } else if (inRoom) {
       const r = roomOpeningOps(model, pk0.shape, { k: 'door', x: pk0.p[0], y: pk0.p[1], door, tag });
       if ('error' in r) { toast(r.error, { color: '#b45309' }); setOpick(null); return; }
       ops.push(...r.ops);
     } else ops.push(...openingOps({ sh: pk0.shape, x: pk0.p[0], y: pk0.p[1], k: 'door', door, tag, w: null, h: null, lint, ln: onLength(pk0.shape) }).ops);
-    if (!commit(ops, pk0.edit ? 'Changed door' : (inRoom ? 'Room door ' : 'Door ') + tag)) { setOpick(null); return; }
+    if (!pk0.edit && !inRoom) { const r = model.doorById.get(door); rooms = inRoomsToo(pk0, also, { k: 'door', door, tag, h: r ? r.sh ?? r.ch : 'sh' in d ? d.sh : null }); ops.push(...rooms.ops); }
+    if (!commit(ops, pk0.edit ? 'Changed door' : (inRoom ? 'Room door ' : 'Door ') + tag + (rooms?.text ?? ''))) { setOpick(null); return; }
+    rooms?.say();
     setOpick(null);
     // v0.16.1 the next click on a wall / room edge puts the same door (Esc stops; ▾ on the bar = another door)
     if (!pk0.edit) { setLastDoor({ id: door, lint }); if (!stepRef.current && !placedWhileDrawing.current) setPlaceArm({ k: 'door', token: Date.now() }); }
   };
-  const placeOpen = (o: { w: number; h: number; tag: string; sill?: number }, lint: boolean) => {
-    const pk0 = opick;
+  const placeOpen = (o: OpenSize, lint: boolean, also: string[]) => { alsoTicked(also); placeOpenWith(opick, o, lint, also); };
+  const placeOpenWith = (pk0: typeof opick, o: OpenSize, lint: boolean, also?: string[]) => {
     if (!pk0) return;
+    const used = () => { setOpenSizes((l) => withLast(l, o)); openLint.current = lint; };
+    // the bar's ▾: the size the next clicks use
+    if (pk0.choose) { setOpick(null); used(); setPlaceArm({ k: 'open', token: Date.now() }); return; }
+    // (the picker stays: another height above the floor may be free)
+    const why = pk0.edit ? null : hereAlready(pk0.shape, pk0.p, o);
+    if (why) { toast(why, { color: '#b45309' }); return; }
     const inRoom = opickInRoom(pk0);
     let ops: Op[];
+    let rooms: ReturnType<typeof inRoomsToo> | null = null;
     if (pk0.edit) {
       ops = [[pk0.edit.id, 'k', 'open'], [pk0.edit.id, 'door', null], [pk0.edit.id, 'tag', o.tag || null], [pk0.edit.id, 'w', o.w], [pk0.edit.id, 'h', o.h], [pk0.edit.id, 'lint', lint || inRoom ? null : false]];
-      if (inRoom) ops.push(...setOpeningSillOps(pk0.edit.id, o.sill || null));
+      ops.push(...setOpeningSillOps(pk0.edit.id, o.sill || null));
     } else if (inRoom) {
       const r = roomOpeningOps(model, pk0.shape, { k: 'open', x: pk0.p[0], y: pk0.p[1], tag: o.tag, w: o.w, h: o.h, sill: o.sill || null });
       if ('error' in r) { toast(r.error, { color: '#b45309' }); setOpick(null); return; }
       ops = r.ops;
-    } else ops = openingOps({ sh: pk0.shape, x: pk0.p[0], y: pk0.p[1], k: 'open', door: null, tag: o.tag, w: o.w, h: o.h, lint, ln: onLength(pk0.shape) }).ops;
-    commit(ops, pk0.edit ? 'Changed opening' : (inRoom ? 'Room opening ' : 'Opening ') + mmOf(o.w) + '×' + mmOf(o.h) + (inRoom && o.sill ? ' sill ' + mmOf(o.sill) : ''));
+    } else ops = openingOps({ sh: pk0.shape, x: pk0.p[0], y: pk0.p[1], k: 'open', door: null, tag: o.tag, w: o.w, h: o.h, sill: o.sill, lint, ln: onLength(pk0.shape) }).ops;
+    if (!pk0.edit && !inRoom) { rooms = inRoomsToo(pk0, also, { ...o, k: 'open' }); ops.push(...rooms.ops); }
+    const done = commit(ops, pk0.edit ? 'Changed opening' : (inRoom ? 'Room opening ' : 'Opening ') + mmOf(o.w) + '×' + mmOf(o.h) + (o.sill ? ' sill ' + mmOf(o.sill) : '') + (rooms?.text ?? ''));
     setOpick(null);
+    if (!done || pk0.edit) return;
+    rooms?.say();
+    used();
+    if (!stepRef.current && !placedWhileDrawing.current) setPlaceArm({ k: 'open', token: Date.now() });
   };
-  /** v0.16 shapes moved to another take-off: a room's outline only to a room, a room takes areas only */
-  const roomMoveRefusal = (ids: string[], ti: string): string | null => {
-    const to = model.itemById.get(ti);
-    const list = model.shapes.filter((s) => ids.includes(s.id));
-    if (to?.kind === 'room' && list.some((s) => s.k !== 'poly')) return 'A room’s outline is an area: only areas can go into a room.';
-    if (to?.kind !== 'room' && list.some((s) => isRoomOutline(model, s))) return 'A room’s outline can only go into another room (its doors and edges go with it).';
-    return null;
-  };
+  // v0.25.0 (S5) the picker closed: the keyboard goes back to the drawing (the next O was the Circle tool)
+  const picking = useRef(false);
+  useEffect(() => { if (picking.current && !opick) sheetApi.current?.focus(); picking.current = !!opick; }, [opick]);
   /** the drawing: a door / an opening clicked onto a wall or (v0.16) a room's edge - its picker opens there */
   const rearm = useRef(false);
   /** v0.16.1 the door went on a wall still being drawn: the wall goes on after it (door placing is not kept on) */
   const placedWhileDrawing = useRef(false);
   const onOpening = (k: 'door' | 'open', at: { shape: string; p: Pt; client: [number, number]; drawing?: boolean }) => {
     placedWhileDrawing.current = !!at.drawing;
-    const why = roomDoorRefusal(modelRef.current, at.shape, at.p);
-    // (refused on an open edge: said, and the next click goes on placing it)
+    const ld = lastDoor && modelRef.current.doorById.has(lastDoor.id) ? lastDoor : null, lo = stepRef.current ? null : openSizes[0] ?? null;
+    const row = ld && modelRef.current.doorById.get(ld.id);
+    // (a door not chosen yet: as high as a door is; an opening not sized yet: asked, then looked at)
+    const why = roomDoorRefusal(modelRef.current, at.shape, at.p) ?? (k === 'door' ? hereAlready(at.shape, at.p, { h: (row && (row.sh ?? row.ch)) || 2 }) : lo && hereAlready(at.shape, at.p, lo));
+    // (refused - an open edge, one there already: said, and the next click goes on placing it)
     if (why) { toast(why, { color: '#b45309' }); rearm.current = true; setPlaceArm({ k, token: Date.now() }); return; }
     // v0.16.1 a door again: the last one used, at once (outside a room step from the panel, which asks each time)
-    const ld = lastDoor && modelRef.current.doorById.has(lastDoor.id) ? lastDoor : null;
     if (k === 'door' && ld && !stepRef.current) { placeDoorWith({ k, shape: at.shape, p: at.p, client: at.client }, { id: ld.id }, ld.lint); return; }
+    if (k === 'open' && lo) { placeOpenWith({ k, shape: at.shape, p: at.p, client: at.client }, lo, openLint.current); return; }
     setOpick({ k, shape: at.shape, p: at.p, client: at.client });
   };
   /** v0.16 the door / opening being placed or changed is in a room (on a room's outline) */
@@ -1833,16 +1930,25 @@ export function TakeoffView(props: {
           ea: s.pts[o.seg], eb: s.pts[(o.seg + 1) % s.pts.length],
           a: [p[0] - ux * half, p[1] - uy * half],
           b: [p[0] + ux * half, p[1] + uy * half],
-          label: o.k === 'door' ? (d?.tag || o.tag || 'door') + (o.uns ? ' (not in schedule)' : !w ? ' (no size)' : '') : (o.tag || (w && h ? `${mmOf(w)}×${mmOf(h)}` : 'opening')) + (o.room && o.sill ? ` · sill ${mmOf(o.sill)}` : ''),
+          label: o.k === 'door' ? (d?.tag || o.tag || 'door') + (o.uns ? ' (not in schedule)' : !w ? ' (no size)' : '') : (o.tag || (w && h ? `${mmOf(w)}×${mmOf(h)}` : 'opening')) + (o.sill ? ` · sill ${mmOf(o.sill)}` : ''),
           color: o.uns ? '#c92a2a' : o.k === 'door' ? '#1864ab' : '#7a4fc4',
           k: o.k,
+          sel: openSel?.has(o.id),
           band: model.itemById.get(s.ti)?.kind === 'wall' ? model.itemById.get(s.ti)?.d ?? null : null,
         });
       }
     }
     return out;
   };
-  const pageOpenings: OpeningMark[] = useMemo(() => (cur ? openingsOn(pageShapes, cur, doorsHidden) : []), [model, pageShapes, cur?.dwg, cur?.pg, hiddenItems, doorsHidden]);
+  const pageOpenings: OpeningMark[] = useMemo(() => (cur ? openingsOn(pageShapes, cur, doorsHidden) : []), [model, pageShapes, cur?.dwg, cur?.pg, hiddenItems, doorsHidden, openSel]);
+  /** v0.25.0 (M1) a warning clicked in the panel: its doors / openings lit up in the middle of the view */
+  const showOpenings = (shape: string, ids: string[]) => {
+    const s = model.shapes.find((x) => x.id === shape), at = (model.openingsByShape.get(shape) ?? []).filter((o) => ids.includes(o.id));
+    if (!s || !at.length) return;
+    const xs = at.map((o) => o.x), ys = at.map((o) => o.y), r = 60;
+    openSheet(s.dwg, s.pg, { box: { x0: Math.min(...xs) - r, y0: Math.min(...ys) - r, x1: Math.max(...xs) + r, y1: Math.max(...ys) + r } });
+    setOpenSel(new Set(ids));
+  };
   /** a segment's tag on the drawing: a beam type's name and colour, else the text */
   const segTag = (s: Shape, i: number) => {
     // (v0.16 a room's edge flags - open edge, shadow gap - are not tags: drawn as the edge's look)
@@ -1872,7 +1978,12 @@ export function TakeoffView(props: {
     if (selfCrosses(pts)) return toast('That cut-out crosses itself — draw it again node by node.', { color: '#b45309' });
     if (!polyInside(pts, s.flat)) return toast('A cut-out has to be inside the area it comes off. Not added.', { color: '#b45309' });
     if (s.holes.some((h) => polysOverlap(pts, h))) return toast('That cut-out overlaps another one — it would be deducted twice. Not added.', { color: '#b45309' });
-    commit(addHoleOps(s, pts), 'Cut-out');
+    const why = cutLeftIn(model, s, pts);
+    const cut = cutOutOps(model, s, pts);
+    const done = commit(cut.ops, 'Cut-out');
+    if (done && why) toast(why);
+    else if (done && cut.faces) toast('Its faces count in the skirting and walls of this room. If they get no finish, untick it in the room\'s panel.');
+    return done;
   };
   // an outline that crosses itself has a meaningless area: say so (it is kept, a corner can be moved)
   const warnCrossing = (k: string, pts: Pt[], b?: number[]) => {
@@ -1891,7 +2002,7 @@ export function TakeoffView(props: {
       const r = copyWithRoomsOps(model, shapes, { ...cur, rv: ready?.key }, me.username, dx, dy);
       if (!commit(r.ops, 'Copied shapes')) return;
       setSelected(new Set(r.ids.slice(0, shapes.length)));
-    } else commit(moveShapesOps(withAttached(model, shapes), dx, dy, model.openingsByShape), 'Moved');
+    } else return commit(moveShapesOps(withAttached(model, shapes), dx, dy, model.openingsByShape), 'Moved');
   };
 
   const onVertex = (id: string, ring: number, idx: number, p: Pt) => {
@@ -1903,8 +2014,9 @@ export function TakeoffView(props: {
   };
 
   const onReplace = (id: string, pts: Pt[], b?: number[], sg?: (string | null)[]) => {
-    const s = model.shapes.find((x) => x.id === id);
-    if (s) commit(replacePointsOps(s, pts, b, sg), sg ? 'Continued from a node' : 'Continued line');
+    const s = model.shapes.find((x) => x.id === id), it = s && model.itemById.get(s.ti);
+    // (v0.25 the type picked on the bar goes on what is new in it, as on a new one)
+    if (s) commit(replacePointsOps(s, pts, b, it && isTypedLine(it) && pickedType ? continuedTags(s, pts, sg, pickedType) : sg), sg ? 'Continued from a node' : 'Continued line');
     setSelected(new Set([id]));
   };
   const onBulge = (id: string, seg: number, bulge: number) => {
@@ -2099,24 +2211,34 @@ export function TakeoffView(props: {
   const scaleNext = useRef<ScaleDir | null>(null);
   /** the sheets the across (X) step was set on: the up-down (Y) step goes on the same ones (they all
    *  have a scale by then - "never overwrite" would leave all but this sheet without their Y) */
-  const scaleTargets = useRef<{ at: string; list: { dwg: string; pg: number }[]; scope: ScaleScope } | null>(null);
+  const scaleTargets = useRef<{ at: string; list: { dwg: string; pg: number }[]; scope: ScaleWhere } | null>(null);
   // (only for that sheet, while the scale tool stays on)
   useEffect(() => { if (tool !== 'scale') { scaleNext.current = null; scaleTargets.current = null; } }, [tool]);
   // (S3-3: the scale's popover and dialogs belong to the sheet they were opened on: another sheet, and they go)
   useEffect(() => { scaleNext.current = null; scaleTargets.current = null; setScaleOpen(null); setDialog((d) => (d?.k === 'scale' || d?.k === 'region' ? null : d)); }, [pk]);
   /** the scale's popover is open: on this sheet */
   const [scaleOpen, setScaleOpen] = useState<string | null>(null);
-  const setPageScale = (sc: number, label: string, scope: ScaleScope, dir: ScaleDir = 'both', more = false, typed: { y: { sc: number; label: string } | null } | null = null) => {
-    if (!cur) return;
+  type ScaleTo = { sc: number; label: string; scope: ScaleWhere; dir?: ScaleDir; y?: { sc: number; label: string } | null; region?: Region | null };
+  /** what a scale changes: written by setPageScale, counted before that by the dialog's question */
+  const scaleChange = ({ sc, label, scope, dir = 'both', y, region }: ScaleTo, at: { dwg: string; pg: number }) => {
+    if (scope === 'viewport') return { ...(region ? regionScaleOps(region, { sc, label, dir }) : { ops: [], text: label, xy: false }), targets: [], kept: 0 };
     // (the up-down step after a wide across step goes on the same sheets: they have a scale by then)
     const afterX = dir === 'y' && scope !== 'page' && scaleTargets.current?.at === pk ? scaleTargets.current.list : null;
-    const { targets, kept } = afterX ? { targets: afterX, kept: 0 } : scaleTargetsOf(model, cur, sheetsInOrder, scope);
-    const { ops, text, xy } = pageScaleOps(model, { targets, sc, label, dir, y: typed?.y, page });
+    const { targets, kept } = afterX ? { targets: afterX, kept: 0 } : scaleTargetsOf(model, at, sheetsInOrder, scope);
+    return { ...pageScaleOps(model, { targets, sc, label, dir, y, page }), targets, kept };
+  };
+  /** the question before measured shapes change (ScaleField.tsx ScaleAsk) */
+  const scaleAsks = (ops: Op[], from: string, to: string): ScaleChange => ({ n: shapesChangedBy(model, ops), from, to });
+  const setPageScale = (o: ScaleTo, more = false, typed = false) => {
+    if (!cur) return;
+    const { scope, dir = 'both' } = o;
+    if (scope === 'viewport' && !o.region) return toast('That viewport was removed meanwhile.', { color: '#b45309' });
+    const { ops, text, xy, targets, kept } = scaleChange(o, cur);
     // an up-down scale of its own: older apps would count it at the across scale - they open this
     // take-off view only from now on (the project is marked with the format that has it)
     if (xy && !readOnly && !session.readOnly) session.needFormat(FORMAT_XY_SCALES);
-    if (!save(ops, 'Scale ' + text)) return;
-    const on = targets.length === 1 ? 'this sheet' : targets.length + ' sheets', left = kept ? ` ${kept} sheet${kept === 1 ? ' that has a scale keeps its own' : 's that have a scale keep their own'}.` : '';
+    if (!save(ops, (scope === 'viewport' ? 'Viewport scale ' : 'Scale ') + text)) return;
+    const on = scope === 'viewport' ? 'this viewport, the sheet keeps its own' : targets.length === 1 ? 'this sheet' : targets.length + ' sheets', left = kept ? ` ${kept} sheet${kept === 1 ? ' that has a scale keeps its own' : 's that have a scale keep their own'}.` : '';
     toast(typed ? <span><b>{text}</b> set{targets.length === 1 ? '' : ' on ' + on}.{left} Check it on one dimension with the <b>Ruler</b> (Q).</span> : `Scale ${text} set on ${on}.${left}`);
     scaleTargets.current = dir === 'x' ? { at: pk, list: targets, scope } : null;
     if (more) return;
@@ -2173,9 +2295,11 @@ export function TakeoffView(props: {
     if (had !== undefined) return had;
     const it = model.itemById.get(s.ti);
     if (!it) return '';
-    const q = shapeQtyAt(model, s, it.dmin);
+    const q = shapeQtyAt(model, s, it.dmin), wh = isConcWall(it.sk) ? concWallH(it, s) : it.h;
+    // (v0.25 a beam's length as it counts: to the column faces when its take-off says so)
+    const len = (segCountedAt(model, it, s).off ?? []).reduce((l, x) => l - x, q.len);
     const mixed = q.mixed ? ' (across viewports)' : '';
-    const t = s.k === 'pt' ? String(q.cnt) : !q.scaled ? 'no scale' : s.k === 'poly' ? m2(it.ah && countsAs(it) === 'warea' ? q.perim * it.ah : q.area) + mixed : m1(q.len) + (it.h ? ' · ' + m2(q.len * it.h) : '') + mixed;
+    const t = s.k === 'pt' ? String(q.cnt) : !q.scaled ? 'no scale' : s.k === 'poly' ? m2(it.ah && countsAs(it) === 'warea' ? q.perim * it.ah : q.area) + mixed : m1(len) + (wh ? ' · ' + m2(len * wh) : '') + mixed;
     labels.set(s, t);
     return t;
   };
@@ -2188,20 +2312,18 @@ export function TakeoffView(props: {
     return q.scaled ? { len: closed ? q.perim : q.len, area: q.area } : null;
   };
   const [fmtOpen, setFmtOpen] = useState(false);
+  // v0.25 Project settings, for the project ('') or a heading
+  const [defAt, setDefAt] = useState<string | null>(null);
+  useEffect(() => { if (props.settings) setDefAt(''); }, [props.settings]);
   // how the shape is drawn: in the bar under the drawing, next to straight / arc (the tool bar above
   // stays the same whatever the tool, so the drawing never jumps when another tool is picked)
   const lastDoorTag = lastDoor ? model.doorById.get(lastDoor.id)?.tag ?? null : null;
-  const chooseDoor = (choose: 'wall' | 'count', client: [number, number]) => setOpick({ k: 'door', shape: '', p: [0, 0], client, choose });
+  const chooseDoor = (choose: 'wall' | 'count', client: [number, number], k: 'door' | 'open' = 'door') => setOpick({ k, shape: '', p: [0, 0], client, choose });
   const ckTypes = typesFor(model, sk as StructKind);
   const modeStrip = tool === 'count' && isCountedStruct(sk as StructKind) && !readOnly ? (
     // v0.17 columns (v0.18 shear walls, footings): the type each click puts down; the marks on the sheet place them all (after a look)
     <span className="segmode modestrip" data-colstrip={sk}>
-      <span className="faint">Type</span>
-      <select className="input sm" data-coltype value={ckTypes.some((t) => t.id === colType) ? colType : ''} onChange={(e) => { if (e.target.value === '+') openSched(catOfSk(sk as StructKind)); else setColType(e.target.value); }}>
-        <option value="">{active?.bt && ckTypes.some((t) => t.id === active.bt) ? 'the take-off’s default (' + ckTypes.find((t) => t.id === active.bt)!.name + ')' : '— none —'}</option>
-        {ckTypes.map((t) => <option key={t.id} value={t.id}>{t.name} ({typeSize(t, catOfSk(sk as StructKind))})</option>)}
-        <option value="+">{SK_LABEL[sk as 'col']} schedule…</option>
-      </select>
+      <TypePick types={ckTypes} cat={catOfSk(sk as StructKind)} what={SK_LABEL[sk as 'col']} value={colType} def={active?.bt} onPick={setColType} onSchedule={() => openSched(catOfSk(sk as StructKind))} />
       <button data-frommarks onClick={() => { void colMarks(); }} disabled={!ckTypes.length || !ready} title={`Place them all at once: finds the ${SK_LABEL[sk as 'col'].toLowerCase()} marks of the schedule written on this sheet and puts one of that type at each - shown first, kept when you say`}><TIcon k="auto" size={13} /> Place from their marks</button>
       <span className="faint tip">click = one · pick placed ones to give them their own size or steel (right panel)</span>
     </span>
@@ -2229,10 +2351,16 @@ export function TakeoffView(props: {
             <>
             {/* v0.18.1 (Nabil, 11 Nov: "maybe the normal wall tool should give 3 options? block, core, or retaining?") */}
             {tool === 'wall' && (
-              <span className="segmode modestrip walltype" data-walltype title="What the wall is: a take-off keeps its type">
-                <button className={!sk ? 'on' : ''} data-wt="block" onClick={() => pickTool('wall', '')} title="Blockwork: length × height × the block width; lintels over doors and openings"><TIcon k="wall" size={13} /> Block</button>
-                <button className={sk === 'shear' ? 'on' : ''} data-wt="shear" onClick={() => pickStruct('shear')} title="Concrete core wall: length × height × its type's thickness; formwork both faces; openings come off, no lintels"><TIcon k="shear" size={13} /> Core</button>
-                <button className={sk === 'rw' ? 'on' : ''} data-wt="rw" onClick={() => pickStruct('rw')} title="Concrete retaining wall: as a core wall, from its own schedule; waterproofing on one face or both, and under it"><TIcon k="rw" size={13} /> Retaining</button>
+              <select className="input sm walltype" data-walltype aria-label="What the wall is" value={sk} title="What the wall is: blockwork, or a concrete core or retaining wall with its type's thickness and formwork. A take-off keeps its type" onChange={(e) => { const t = e.target.value; if (t) pickStruct(t as 'shear' | 'rw'); else pickTool('wall', ''); sheetApi.current?.focus(); }}>
+                <option value="">Block wall</option>
+                <option value="shear">Core wall</option>
+                <option value="rw">Retaining wall</option>
+              </select>
+            )}
+            {/* v0.25 beams, core and retaining walls: the type of what is drawn next, as columns have */}
+            {lineOf && (
+              <span className="segmode modestrip walltype" data-linetype={lineOf}>
+                <TypePick types={lineTypes} cat={lineOf === 'beam' ? 'beam' : catOfSk(lineOf)} what={lineOf === 'beam' ? 'Beam' : SK_LABEL[lineOf]} value={colType} def={active?.bt} onPick={setColType} onSchedule={() => openSched(lineOf === 'beam' ? 'beam' : catOfSk(lineOf))} />
               </span>
             )}
             <span className="segmode modestrip" title="How the shape is drawn. While drawing: A = next segments as arcs, L = straight">
@@ -2274,7 +2402,7 @@ export function TakeoffView(props: {
       { id: 'tagcount', label: 'Count by tag', icon: 'auto', key: 'T', cat: 'measure', disabled: readOnly || !ready, hint: 'Find a tag written on this sheet (D01, SD-1…) and count every one, after a look', run: () => { pickTool('count'); setDialog({ k: 'auto' }); } },
       tool1('hole', 'note')] },
     { id: 'arch', label: TB_GROUP_LABEL.arch, items: [
-      { ...tool1('wall', 'block'), label: 'Wall', text: 'Wall', hint: 'Blockwork: length × height × width (Core and Retaining walls: the bar under the drawing, or Structure). While drawing: D = a door, O = another opening', on: wallOn },
+      { ...tool1('wall', 'block'), label: 'Wall', text: 'Wall', hint: 'Blockwork: length × height × width, drawn along its centre (Core and Retaining walls: the bar under the drawing, or Structure). While drawing: D = a door, O = another opening', on: wallOn },
       tool1('room', 'finish'),
       { id: 'door', label: 'Door', icon: 'door', key: 'D', hint: 'Put a door from the schedule on a wall, a room’s edge or a length: click where it goes', cat: 'block', disabled: readOnly, run: () => armOpening('door') },
       { id: 'opening', label: 'Opening', icon: 'hole', key: 'O', hint: 'Put another opening (a window, a hole) on a wall or a room’s edge: click where it goes, then its size', cat: 'block', disabled: readOnly, run: () => armOpening('open') },
@@ -2282,12 +2410,12 @@ export function TakeoffView(props: {
     { id: 'struct', label: TB_GROUP_LABEL.struct, items: [
       ...STRUCT_TOOLS.map((t) => ({ id: t.k, label: t.label, icon: t.icon, key: t.key, hint: t.hint, cat: 'struct', on: structOn === t.k, disabled: readOnly, mattrs: { 'data-structpick': t.k }, run: () => pickStruct(t.k) })),
       // (v0.18.1 the schedules' marks written on the sheet: found only in a tool's bar or the schedule before)
-      ...([['colmarks', 'Columns from marks', 'col'], ['swmarks', 'Shear walls from marks', 'sw'], ['ftgmarks', 'Footings from marks', 'ftg']] as const).map(([id, label, ck], i) => ({
-        id, label, icon: 'auto', cat: 'struct', sec: i === 0 ? 'From the schedule marks on this sheet' : undefined, disabled: readOnly || !ready || !typesFor(model, ck).length,
+      ...([['colmarks', 'Columns from marks', 'col'], ['swmarks', 'Shear walls from marks', 'sw'], ['ftgmarks', 'Footings from marks', 'ftg']] as const).map(([id, label, ck]) => ({
+        id, label, icon: 'auto', cat: 'struct', under: 'From the marks on this sheet', disabled: readOnly || !ready || !typesFor(model, ck).length,
         hint: `Finds the schedule’s marks (C1, C2…) written on this sheet and puts one of that type at each - shown first, kept when you say${typesFor(model, ck).length ? '' : ' (fill its schedule first)'}`,
         run: () => { pickStruct(ck); void colMarks(ck); } })),
       ...([['beammarks', 'Beams: type from marks', 'beam', model.beamTypes.length], ['wallmarks', 'Core walls: type from marks', 'wall', model.wallTypes.length], ['rwmarks', 'Retaining walls: type from marks', 'rwall', model.rwTypes.length]] as const).map(([id, label, cat, n]) => ({
-        id, label, icon: 'auto', cat: 'struct', disabled: readOnly || !ready || !n,
+        id, label, icon: 'auto', cat: 'struct', under: 'From the marks on this sheet', disabled: readOnly || !ready || !n,
         hint: 'The marks of the schedule written on this sheet give the segments drawn by them their type - shown first, kept when you say' + (n ? '' : ' (fill its schedule first)'),
         run: () => { void beamMarks(cat); } })),
     ] },
@@ -2345,12 +2473,12 @@ export function TakeoffView(props: {
               {ready && !isPageSheet(curDrawing) && ready.pages.length > 1 && <span className="sh-pg">page {cur!.pg + 1} of {ready.pages.length}</span>}
             </span>
             <button className="btn icon ghost sm" onClick={() => stepSheet(1)} title="Next sheet (PgDn)">›</button>
-            {cur && <InUseBy people={sheetPeople(cur.dwg, cur.pg)} />}
+            {cur && <InUseBy people={sheetPeople(cur.dwg, cur.pg)} unnamed={props.unnamed.some((o) => o.sheet === pageKey(cur.dwg, cur.pg))} />}
             <span className="grow" />
             <ScalePop model={model} cur={cur!} sheets={sheetsInOrder} label={scaleLabel ?? ''} warn={!scaleLabel || sizeChanged} page={page} detected={detectedScales} picture={!!ready && !!engine?.converted.has(ready.key)} armed={tool === 'scale'} readOnly={readOnly}
               note={scaleLabel && sizeChanged ? `${scaleLabel} was set on a page of ${paperText({ w: pageInfo!.w!, h: pageInfo!.h! })}; this file's page is ${paperText(page!)}. Measure the scale again, or check it.` : undefined}
               open={scaleOpen === pk} onOpen={(v) => (v && !scaleLabel ? pickTool('scale') : setScaleOpen(v ? pk : null))}
-              onSet={(x) => { setScaleOpen(null); setPageScale(x.sc, x.label, x.scope, 'both', false, { y: x.y }); }}
+              onSet={(x) => { setScaleOpen(null); setPageScale(x, false, true); }}
               onMeasure={() => { setScaleOpen(null); if (tool !== 'scale') { pickTool('scale'); setScaleOpen(null); } }}
               onViewport={() => { setScaleOpen(null); pickTool('region'); }} onClear={() => { setScaleOpen(null); if (tool === 'scale') toolDone(); askClearScale(); }} />
             {scaleLabel && sizeChanged && !readOnly && page ? (
@@ -2499,16 +2627,17 @@ export function TakeoffView(props: {
               plainLen={tool === 'line'}
               wallMode={!readOnly && !offView && (tool === 'wall' || tool === 'line' || (tool === 'select' && (active?.kind === 'wall' || selItemList.some((x) => x.kind === 'wall'))))}
               doorChip={lastDoorTag && !readOnly ? { tag: lastDoorTag, onChange: (c) => chooseDoor('wall', c) } : null}
+              openChip={openSizes[0] && !readOnly ? { tag: openSizeText(openSizes[0]), onChange: (c) => chooseDoor('wall', c, 'open') } : null}
               onOpening={onOpening}
               onOpeningMove={readOnly || offView ? undefined : (oid, p) => { commit([[oid, 'x', Math.round(p[0] * 100) / 100], [oid, 'y', Math.round(p[1] * 100) / 100]], 'Moved door / opening'); }}
               roomDoor={!readOnly && !offView && (tool === 'room' || (step?.k === 'door' || step?.k === 'open') || (tool === 'select' && (active?.kind === 'room' || selItemList.some((x) => x.kind === 'room'))))}
               armPlace={placeArm}
               onOpenEdges={() => {
                 // (after the outline being drawn is kept and the model has it: the room drawn into, else the one selected)
-                const id0 = active?.kind === 'room' ? active.id : selItemList.find((x) => x.kind === 'room')?.id;
+                const id0 = selItemList.find((x) => x.kind === 'room')?.id;
                 setTimeout(() => {
-                  const m = modelRef.current;
-                  const id = id0 ?? [...selectedRef.current].map((x) => m.shapes.find((s) => s.id === x)).find((s) => s && isRoomOutline(m, s))?.ti;
+                  const m = modelRef.current, on = activeIdRef.current;
+                  const id = (on && m.itemById.get(on)?.kind === 'room' ? on : null) ?? id0 ?? [...selectedRef.current].map((x) => m.shapes.find((s) => s.id === x)).find((s) => s && isRoomOutline(m, s))?.ti;
                   if (!id) return toast('Draw the room’s outline first, then pick its open edges.');
                   startStepRef.current({ k: 'edge', room: id });
                 }, 0);
@@ -2535,7 +2664,7 @@ export function TakeoffView(props: {
                   const was = x.cur ? tl.find((y) => y.id === x.cur)?.name : '';
                   return { p: x.p, on: x.on, to: x.at, seg: s ? [s.pts[x.seg], s.pts[(x.seg + 1) % s.pts.length]] as [Pt, Pt] : undefined, color: t?.color,
                     label: x.text + ' → ' + ((s ? model.itemById.get(s.ti)?.name : '') || (beamAuto.cat === 'wall' ? 'core wall' : 'beam')) + ' segment ' + (x.seg + 1) + (x.same ? ' · tagged ' + x.text + ' already' : was ? ' (was ' + was + ')' : '') };
-                }) : colAuto && cur && colAuto.dwg === cur.dwg && colAuto.pg === cur.pg ? colAuto.list.map((x) => ({ p: x.p, on: x.on, label: x.text + (x.dup ? ' · a column is counted there already' : ' → a column ' + x.text) }))
+                }) : colAuto && cur && colAuto.dwg === cur.dwg && colAuto.pg === cur.pg ? colAuto.list.map((x) => ({ p: x.p, on: x.on, label: x.text + (x.dup ? ' · a column is counted there already' : x.tab ? ' · in a table?' : ' → a column ' + x.text) }))
                 : null}
               onProposal={(i) => (wordGo.mark ? null : colAuto && !auto && !beamAuto ? setColAuto((a) => (a ? { ...a, list: a.list.map((x, j) => (j === i ? { ...x, on: !x.on } : x)) } : a)) : beamAuto && !auto ? setBeamAuto((a) => (a ? { ...a, list: a.list.map((x, j) => (j === i && !x.same ? { ...x, on: !x.on } : x)) } : a)) : setAuto((a) => (a ? { ...a, list: a.list.map((x, j) => (j === i ? { ...x, on: !x.on } : x)) } : a)))}
               onReplace={onDrawing(onReplace)}
@@ -2544,8 +2673,9 @@ export function TakeoffView(props: {
               onVertexDelete={onVertexDelete}
               onUndo={doUndo}
               onUndoCount={() => {
-                const id = countRun.current.pop();
-                if (id && modelRef.current.shapes.some((x) => x.id === id)) commit([[id, 'del', true]], 'Removed count');
+                // (v0.25.0 the last one still there: one taken back and put back by Ctrl+Z is of this run again)
+                const id = [...countRun.current].reverse().find((i) => modelRef.current.shapes.some((x) => x.id === i));
+                if (id) commit([[id, 'del', true]], 'Removed count');
               }}
               onHole={onDrawing(onHole)}
               onSelect={(ids, add) => {
@@ -2555,10 +2685,17 @@ export function TakeoffView(props: {
                 setSelected(n);
                 if (!n.size) setSelRows(new Set());
                 setSegHi(null);
+                setOpenSel(null);
               }}
               onMove={onMove}
               onVertex={onVertex}
-              onCalibrate={(a, b) => { setDialog({ k: 'scale', a, b, next: scaleNext.current, nextScope: scaleNext.current && scaleTargets.current?.at === pk ? scaleTargets.current.scope : undefined }); scaleNext.current = null; }}
+              onCalibrate={(a, b) => {
+                const [ra, rb] = [a, b].map((p) => scaleAt(model, cur.dwg, cur.pg, p).region?.id ?? null);
+                // (the line runs over two scales: it gives neither - the tool stays, for two other points)
+                if (ra !== rb) { toast('Both points must be inside the same viewport, or both outside.', { color: '#b45309' }); return; }
+                setDialog({ k: 'scale', a, b, region: ra, next: scaleNext.current, nextScope: scaleNext.current && scaleTargets.current?.at === pk ? scaleTargets.current.scope : undefined });
+                scaleNext.current = null;
+              }}
               onRegion={(box) => setDialog({ k: 'region', box })}
               onNote={(p) => setDialog({ k: 'note', on: activeHere(), at: p, dwg: cur?.dwg, pg: cur?.pg })}
               onNoteOpen={() => setRight('notes')}
@@ -2572,8 +2709,10 @@ export function TakeoffView(props: {
               onToolDone={escToolDone}
               onSnapState={setSnapState}
               bandWidth={(s, i) => bandWidthOf(model, model.itemById.get(s.ti), s, i)}
-              drawBand={tool === 'wall' && active?.kind === 'wall' ? (active.sk === 'shear' ? (active.bt ? model.wallTypeById.get(active.bt)?.w ?? null : null) : active.sk === 'rw' ? (active.bt ? model.rwTypeById.get(active.bt)?.w ?? null : null) : active.d) : tool === 'beam' && active?.kind === 'beam' ? (active.bt ? model.beamTypeById.get(active.bt)?.w ?? null : null) : null}
+              drawBand={lineOf ? lineTypes.find((t) => t.id === (pickedType || active?.bt))?.w ?? null : tool === 'wall' && active?.kind === 'wall' ? active.d : null}
+              keyFirst={(e) => { if (e.key !== 'Escape' || !(beamAuto || colAuto)) return false; e.preventDefault(); setBeamAuto(null); setColAuto(null); return true; }}
               api={sheetApi}
+              hintText={tool === 'hole' && !pageShapes.some((s) => s.k === 'poly' && selected.has(s.id)) ? 'Click the area to cut first' : undefined}
               {...far.canvas}
             />
   ));
@@ -2601,7 +2740,7 @@ export function TakeoffView(props: {
           {live && colAuto && !auto && !beamAuto && cur && colAuto.dwg === cur.dwg && colAuto.pg === cur.pg && (
             <div className="acbar" data-colauto>
               <TIcon k="auto" />
-              <span><b>{colAuto.list.filter((x) => x.on).length}</b> of {colAuto.list.length} column marks to place{colAuto.list.some((x) => x.dup) ? ` (${colAuto.list.filter((x) => x.dup).length} counted already: left out)` : ''}</span>
+              <span><b>{colAuto.list.filter((x) => x.on).length}</b> of {colAuto.list.length} column marks to place{colAuto.list.some((x) => x.dup) ? ` (${colAuto.list.filter((x) => x.dup).length} counted already: left out)` : ''}{colAuto.list.some((x) => x.tab && !x.dup) ? ` (${colAuto.list.filter((x) => x.tab && !x.dup).length} in a table? left out)` : ''}</span>
               <span className="msg">click a mark to leave it out / take it back</span>
               <button className="btn sm" onClick={() => setColAuto(null)}>Cancel <kbd>Esc</kbd></button>
               <button className="btn sm primary" data-colkeep disabled={!colAuto.list.some((x) => x.on)} onClick={keepColMarks}>Place {colAuto.list.filter((x) => x.on).length}</button>
@@ -2804,7 +2943,7 @@ export function TakeoffView(props: {
         {(live ? curDrawing : t?.dwg) && <FilterSign ctl={flt} model={model} where="drawing" extra={roomsLacking(canvasFilter(live ? cur!.dwg : t!.dwg, live ? cur!.pg : t!.pg))} hidden={hiddenItems.size} onShowHidden={() => setHidden(noneHidden())} />}
         {live && liveBanners()}
         {(live || (!t && where === 'main')) && !readOnly && <StartStrip model={model} start={start} onStep={doStep} />}
-        {live && cur && !readOnly && page && !scaleLabel && !pageRegions.length && !offView && scaleOpen !== pk && tool !== 'scale' && <NoScaleLine key={pk} detected={detectedScales} picture={!!ready && !!engine?.converted.has(ready.key)} onSet={(sc, label) => setPageScale(sc, label, 'page')} onMeasure={() => { pickTool('scale'); setScaleOpen(null); }} />}
+        {live && cur && !readOnly && page && !scaleLabel && !pageRegions.length && !offView && scaleOpen !== pk && tool !== 'scale' && <NoScaleLine key={pk} detected={detectedScales} picture={!!ready && !!engine?.converted.has(ready.key)} onSet={(sc, label) => setPageScale({ sc, label, scope: 'page' })} onMeasure={() => { pickTool('scale'); setScaleOpen(null); }} />}
         {stageEl(t, live, own, ost)}
       </div>
     );
@@ -2894,19 +3033,20 @@ export function TakeoffView(props: {
             isQs={isQs}
             activeId={activeId}
             cur={cur}
-            onActivate={(id) => (id ? activate(id) : stopMeasuring())}
+            onActivate={(id) => (id ? measureInto(id) : stopMeasuring())}
+            onShowOpenings={showOpenings}
             curHead={curHead}
             onCurHead={setCurHead}
             onNew={(kind: Kind, t?: Template, par?: string) => {
               const under = par ?? (curHead && model.headingById.has(curHead) ? curHead : '');
               // (v0.16: a room offers the settings of the last room with its name once it is named - roomops)
-              const r = kind === 'room' ? newRoomOps(model, me.username, { name: '', par: under }) : newItemOps(model, me.username, kind, t, under);
+              const r = kind === 'room' ? newRoomOps(model, me.username, { name: nextRoomName(model), par: under }) : withDefaults(model, newItemOps(model, me.username, kind, t, under));
               // made, measured into (▶) and selected (its properties, to name it)
               // (v0.17 a plain take-off: the structural element the tool measured is let go)
               if (commit(r.ops, kind === 'room' ? 'New room' : 'New take-off')) { setActiveId(r.id); setTool(TOOL_FOR_KIND[kind]); setSk(''); setMode('path'); pickRows(new Set([r.id])); }
             }}
             onNewStruct={(st, par) => {
-              const r = newStructOps(model, me.username, st, par ?? (curHead && model.headingById.has(curHead) ? curHead : ''));
+              const r = withDefaults(model, newStructOps(model, me.username, st, par ?? (curHead && model.headingById.has(curHead) ? curHead : '')));
               if (commit(r.ops, 'New ' + SK_LABEL[st].toLowerCase())) { setLastStruct(st); setActiveId(r.id); setTool(TOOL_FOR_KIND[SK_KIND[st]]); setSk(st); setMode('path'); pickRows(new Set([r.id])); }
             }}
             onCommit={save}
@@ -2935,6 +3075,7 @@ export function TakeoffView(props: {
             onDeleteNodes={askDelete}
             onLinkMany={linkRows}
             onDupHeading={dupHeading}
+            onDefaults={setDefAt}
             ownerBits={(it) => <OwnerBits model={model} it={it} me={me.username} nameOf={nameOf} selected={selected} shown={(s) => shownFor(model, s, people)} qs={isQs} locked={(s) => !mayEdit(model, s, me.username, mayEditOthers)} />}
             shapeShown={shapeShownFn}
             projectId={session.meta.id}
@@ -2993,12 +3134,12 @@ export function TakeoffView(props: {
           <div className="rowmenu" ref={fitOnScreen} style={{ left: Math.min(menu.x, activeWin().innerWidth - 290), top: Math.min(menu.y, activeWin().innerHeight - 360) }} onMouseDown={(e) => e.stopPropagation()}>
             {menu.opening && ctxOpening ? (
               <>
-                <div className="mh">{ctxOpening.k === 'door' ? 'Door ' + (ctxOpening.door ? model.doorById.get(ctxOpening.door)?.tag ?? '' : ctxOpening.tag) : 'Opening ' + (ctxOpening.tag || '')} · {(() => { const z = openingSize(model, ctxOpening); return z.w && z.h ? `${mmOf(z.w)} × ${mmOf(z.h)}` : 'no size'; })()}{ctxOpening.room && ctxOpening.k === 'open' && ctxOpening.sill ? ` · sill ${mmOf(ctxOpening.sill)}` : ''}{ctxOpening.uns ? ' · not in the schedule' : ''}</div>
-                <button className="mi" disabled={readOnly} onClick={() => { setMenu(null); if (!refuseLocked([ctxOpening.sh])) editOpening(ctxOpening, [menu.x, menu.y]); }}><span className="ck" /><span className="lb">{ctxOpening.k === 'door' ? 'Another door tag…' : ctxOpening.room ? 'Change its size and sill…' : 'Change its size…'}</span></button>
+                <div className="mh">{ctxOpening.k === 'door' ? 'Door ' + (ctxOpening.door ? model.doorById.get(ctxOpening.door)?.tag ?? '' : ctxOpening.tag) : 'Opening ' + (ctxOpening.tag || '')} · {(() => { const z = openingSize(model, ctxOpening); return z.w && z.h ? `${mmOf(z.w)} × ${mmOf(z.h)}` : 'no size'; })()}{ctxOpening.k === 'open' && ctxOpening.sill ? ` · sill ${mmOf(ctxOpening.sill)}` : ''}{ctxOpening.uns ? ' · not in the schedule' : ''}</div>
+                <button className="mi" disabled={readOnly} onClick={() => { setMenu(null); if (!refuseLocked([ctxOpening.sh])) editOpening(ctxOpening, [menu.x, menu.y]); }}><span className="ck" /><span className="lb">{ctxOpening.k === 'door' ? 'Another door tag…' : 'Change its size and sill…'}</span></button>
                 {/* (v0.16 in a room: it corrects the room's finishes only - no lintel; an opening has a sill) */}
                 {ctxOpening.room && ctxOpening.k === 'open' && <button className="mi" data-sillmenu disabled={readOnly} onClick={() => { setMenu(null); if (!refuseLocked([ctxOpening.sh])) editOpening(ctxOpening, [menu.x, menu.y]); }}><span className="ck" /><span className="lb">Sill {ctxOpening.sill ? mmOf(ctxOpening.sill) + ' mm' : '0 (from the floor)'}…</span></button>}
                 {ctxOpening.room && <div className="mi dim"><span className="ck" /><span className="lb faint">In a room: corrects its finishes only, never counted</span></div>}
-                {!ctxOpening.room && <button className="mi" disabled={readOnly} onClick={() => { commit([[ctxOpening.id, 'lint', ctxOpening.lint ? false : null]], ctxOpening.lint ? 'No lintel' : 'Lintel'); setMenu(null); }}><span className="ck">{ctxOpening.lint ? '✓' : ''}</span><span className="lb">Lintel over it</span></button>}
+                {!ctxOpening.room && !onConcWall(ctxOpening.sh) && <button className="mi" disabled={readOnly} onClick={() => { commit([[ctxOpening.id, 'lint', ctxOpening.lint ? false : null]], ctxOpening.lint ? 'No lintel' : 'Lintel'); setMenu(null); }}><span className="ck">{ctxOpening.lint ? '✓' : ''}</span><span className="lb">Lintel over it</span></button>}
                 {ctxOpening.k === 'door' && <button className="mi" onClick={() => { setDialog({ k: 'doors' }); setMenu(null); }}><span className="ck"><TIcon k="door" size={13} /></span><span className="lb">Door schedule…</span></button>}
                 <div className="msep" />
                 <button className="mi danger" disabled={readOnly} onClick={() => { commit([[ctxOpening.id, 'del', true]], ctxOpening.k === 'door' ? 'Removed door' : 'Removed opening'); setMenu(null); }}><span className="ck" /><span className="lb">Remove</span></button>
@@ -3120,32 +3261,33 @@ export function TakeoffView(props: {
       {clearAsk && cur && clearAsk.pk === pk && (
         <ClearScaleDialog n={clearAsk.n} label={scaleLabel ?? ''} onCancel={() => setClearAsk(null)} onClear={() => { setClearAsk(null); clearScale(); }} />
       )}
-      {dialog?.k === 'scale' && cur && (
+      {defAt !== null && <DefaultsDlg model={model} at={defAt} readOnly={readOnly} onAt={setDefAt} onCommit={commit} onClose={() => setDefAt(null)} />}
+      {dialog?.k === 'scale' && cur && ((r) => (
         <ScaleDialog
           a={dialog.a}
           b={dialog.b}
           detected={detectedScales}
           groupName={curDrawing?.grp ?? ''}
           cur={pageInfo?.sc ? { sc: pageInfo.sc, scy: pageInfo.scy } : null}
+          region={r && { sc: r.sc, scy: r.scy, label: scaleText(r.sc, r.scl, r.scy, r.scyl) }}
           next={dialog.next}
           nextScope={dialog.nextScope}
           onClose={() => { setDialog(null); scaleNext.current = null; scaleTargets.current = null; toolDone(); }}
-          onSave={(sc, label, scope, dir, more) => { setPageScale(sc, label, scope, dir, more); if (!more) setDialog(null); }}
+          change={(sc, label, scope, dir) => { const c = scaleChange({ sc, label, scope, dir, region: r }, cur); return scaleAsks(c.ops, scope === 'viewport' && r ? scaleText(r.sc, r.scl, r.scy, r.scyl) : scaleLabel ?? '', c.text); }}
+          onSave={(sc, label, scope, dir, more) => { setPageScale({ sc, label, scope, dir, region: r }, more); if (!more) setDialog(null); }}
         />
-      )}
+      ))(model.regions.find((x) => x.id === dialog.region) ?? null)}
       {dialog?.k === 'region' && cur && (
         <RegionDialog
           detected={detectedScales}
+          change={(sc, label, y) => scaleAsks(newRegionOps(dialog.box, cur, sc, label, y), scaleAt(model, cur.dwg, cur.pg, [(dialog.box.x0 + dialog.box.x1) / 2, (dialog.box.y0 + dialog.box.y1) / 2]).label, scaleText(sc, label, y?.sc, y?.label))}
           onClose={() => { setDialog(null); toolDone(); }}
           onSave={(sc, label, y) => {
-            const id = 'sr:' + randomId(10);
-            const b = dialog.box;
-            const ops: Op[] = [[id, 'dwg', cur.dwg], [id, 'pg', cur.pg], [id, 'r', JSON.stringify([b.x0, b.y0, b.x1, b.y1].map((v) => Math.round(v * 10) / 10))], [id, 'sc', sc], [id, 'scl', label]];
-            if (y) { ops.push([id, 'scy', y.sc], [id, 'scyl', y.label]); if (!readOnly && !session.readOnly) session.needFormat(FORMAT_XY_SCALES); }
-            if (!commit(ops, 'Viewport scale')) return;
+            if (y && !readOnly && !session.readOnly) session.needFormat(FORMAT_XY_SCALES);
+            if (!commit(newRegionOps(dialog.box, cur, sc, label, y), 'Viewport scale')) return;
             setDialog(null);
             toolDone();
-            toast(`Viewport set to ${scaleText(sc, label, y?.sc, y?.label)}. Shapes that start inside it use this scale.`);
+            toast(`Viewport set to ${scaleText(sc, label, y?.sc, y?.label)}. ${VIEWPORT_TAKES}.`);
           }}
         />
       )}
@@ -3153,7 +3295,7 @@ export function TakeoffView(props: {
         <CopyDialog
           model={model}
           from={cur}
-          count={dialog.ids.length}
+          shapes={model.shapes.filter((s) => dialog.ids.includes(s.id))}
           onClose={() => setDialog(null)}
           onCopy={(targets) => {
             const shapes = model.shapes.filter((s) => dialog.ids.includes(s.id));
@@ -3161,7 +3303,7 @@ export function TakeoffView(props: {
             for (const t of targets) ops.push(...copyWithRoomsOps(model, shapes, { ...t, rv: model.dwgById.get(t.dwg)?.hash }, me.username, 0, 0).ops);
             if (!commit(ops, `Copied to ${targets.length} sheets`)) return;
             setDialog(null);
-            toast(`Copied ${shapes.length} shape${shapes.length > 1 ? 's' : ''} to ${targets.length} sheet${targets.length > 1 ? 's' : ''}, same position. Check each sheet: walls that moved need their nodes adjusted.${notCopied(model, shapes)}`);
+            toast(`Copied ${shapes.length} shape${shapes.length > 1 ? 's' : ''} to ${targets.length} sheet${targets.length > 1 ? 's' : ''}, same position.${copyScaleSaid(targets.map((t) => copyScaleOf(model, shapes, t)))} Check each sheet: walls that moved need their nodes adjusted.${notCopied(model, shapes)}`);
           }}
         />
       )}
@@ -3180,7 +3322,8 @@ export function TakeoffView(props: {
           onClose={() => setDialog(null)}
           onPick={(ti) => {
             // (v0.16 a room's outline goes to another room only, and only areas become a room's outline)
-            const why = roomMoveRefusal(dialog.ids, ti);
+            // (somebody else may have changed them since the list was made)
+            const why = moveRefusal(model, model.shapes.filter((s) => dialog.ids.includes(s.id)), model.itemById.get(ti));
             if (why) return toast(why, { color: '#b45309' });
             if (!commit(dialog.ids.map((id) => [id, 'ti', ti] as Op), 'Moved to another take-off')) return;
             setDialog(null); setSelected(new Set(dialog.ids));
@@ -3191,7 +3334,7 @@ export function TakeoffView(props: {
             if (!src || !from) return;
             if (from.kind === 'room' && model.shapes.some((s) => dialog.ids.includes(s.id) && s.ti !== from.id)) return toast('Pick the outlines of one room only.', { color: '#b45309' });
             const r = from.kind === 'room' ? newRoomOps(model, me.username, { name, par: from.par }) : newItemOps(model, me.username, from.kind, undefined, from.par);
-            const ops: Op[] = [...r.ops.map((o) => (o[1] === 'name' ? ([o[0], 'name', name] as Op) : o))];
+            const ops: Op[] = likeItsSource(r.ops, from).map((o) => (o[1] === 'name' ? ([o[0], 'name', name] as Op) : o));
             // same measuring settings as the take-off it came from
             for (const f of ['h', 'ah', 'd', 'x', 'waste', 'dmin', 'lb', 'ld', 'lw', 'st', 'sw'] as const) if (from[f] !== null && from[f] !== undefined && !(f === 'x' && from.x === 1) && !(f === 'waste' && !from.waste)) ops.push([r.id, f, from[f] as number]);
             for (const f of ['aq', 'bt', 'fill', 'lab'] as const) if (from[f]) ops.push([r.id, f, from[f]]);
@@ -3257,13 +3400,12 @@ export function TakeoffView(props: {
       {dialog?.k === 'doors' && (
         <DoorScheduleDialog model={model} readOnly={readOnly} noLink={noLink} onCommit={save} onLink={(id) => setDialog({ k: 'linkdoor', id })} onClose={() => setDialog(null)} toast={toast} onTab={openSched} />
       )}
-      {dialog?.k === 'beams' && <BeamTypesDialog key={dialog.cat ?? 'beam'} model={model} readOnly={readOnly} onCommit={save} onClose={() => setDialog(null)} toast={toast} cat={dialog.cat ?? 'beam'} onTab={openSched}
-        onAutoTag={cur && ready && dialog.cat !== 'stair' && (dialog.cat === 'col' || dialog.cat === 'swall' || dialog.cat === 'ftg' || shownShapes.some((s) => markable(s, dialog.cat ?? 'beam'))) ? () => { void (dialog.cat === 'col' || dialog.cat === 'swall' || dialog.cat === 'ftg' ? colMarks(dialog.cat === 'swall' ? 'sw' : dialog.cat === 'ftg' ? 'ftg' : 'col') : beamMarks(dialog.cat === 'wall' ? 'wall' : dialog.cat === 'rwall' ? 'rwall' : 'beam')); } : null} />}
+      {dialog?.k === 'beams' && <BeamTypesDialog key={dialog.cat ?? 'beam'} model={model} readOnly={readOnly} onCommit={save} onClose={() => setDialog(null)} toast={toast} cat={dialog.cat ?? 'beam'} onTab={openSched} />}
       {dialog?.k === 'linkdoor' && doorItem(model, dialog.id) && (
         <LinkDialog model={model} item={doorItem(model, dialog.id)!} readOnly={readOnly} onClose={() => setDialog({ k: 'doors' })} onCommit={save} toast={toast} />
       )}
       {dialog?.k === 'auto' && (
-        <AutoCountDialog key={pk} target={active?.kind === 'count' && !active.dc ? active.name : null} isDoor={doorMode ? (t) => model.doors.some((d) => doorTagKey(d.tag) === doorTagKey(t)) : undefined} find={async (q, mode) => (await findOnSheet(q, mode)) ?? []} onClose={() => setDialog(null)} onShow={showAuto} />
+        <AutoCountDialog key={pk} items={model.items} active={active ?? null} isDoor={doorMode ? (t) => model.doors.some((d) => doorTagKey(d.tag) === doorTagKey(t)) : undefined} find={async (q, mode) => (await findOnSheet(q, mode)) ?? []} onClose={() => setDialog(null)} onShow={showAuto} />
       )}
       {opick && (
         <OpeningPicker
@@ -3272,7 +3414,11 @@ export function TakeoffView(props: {
           model={model}
           current={opick.edit ? { door: opick.edit.door, tag: opick.edit.tag, ...openingSize(model, opick.edit), lint: opick.edit.lint, sill: opick.edit.sill ?? null } : null}
           room={opickInRoom(opick)}
+          conc={onConcWall(opick.edit ? opick.edit.sh : opick.shape)}
           counter={opick.choose === 'count'}
+          next={!!opick.choose}
+          sizes={opick.edit ? [] : lastSizes(model, openSizes)}
+          also={alsoRows}
           onClose={() => setOpick(null)}
           onDoor={onDrawing(placeDoor)}
           onOpen={onDrawing(placeOpen)}
