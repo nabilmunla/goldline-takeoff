@@ -1,4 +1,11 @@
 {
+  "0.25.2": [
+    "Settings start as in 0.24 again: the next outline goes in the room in use, new beams count as drawn, and nothing is copied or ticked by itself. What you made in 0.25.0 and 0.25.1 keeps its settings.",
+    "Wall height of a room: empty means up to the soffit. A height you type is for that room only.",
+    "New, only if you use it: right-click a heading, \"Defaults for this heading\", \"Wall finish height\". Your rooms under it with an empty box follow it; a height typed in a room stays.",
+    "The \"Rooms to check\" card lists only rooms made before this version with cut-outs whose faces are not counted, and says what to do.",
+    "The buttons are back where they were in 0.24: + Bulkhead, + False ceiling, + Item, Add a door and the rest in the sections of the room panel; Area, Length, Count, Wall, Room and More over the take-off list."
+  ],
   "0.25.1": [
     "Rooms to check: when you open a project, a card names the rooms you made that need a look. Click a name to go to the room, make the card small, or dismiss it. It changes nothing by itself.",
     "It lists rooms whose cut-outs have faces not counted in the walls, and rooms made on 24 December, before this version, whose walls go up to the soffit.",

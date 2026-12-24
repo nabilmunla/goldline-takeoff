@@ -8,7 +8,7 @@ import { buildQtoModel, type QtoModel } from '../src/engine/qto/model';
 import { newItemOps, newStructOps, duplicateItemOps } from '../src/engine/qto/ops';
 import { newRoomOps, setRoomOps, fromTemplate } from '../src/engine/qto/roomops';
 import { duplicateHeadingOps } from '../src/engine/qto/listops';
-import { defaultsAt, setDefaultOps, withDefaults } from '../src/engine/qto/defaults';
+import { defaultsAt, roomsFollowing, setDefaultOps, withDefaults } from '../src/engine/qto/defaults';
 import { roomIsBlank } from '../src/ui/takeoff/roomui';
 
 function project() {
@@ -29,7 +29,7 @@ test('nothing set: new take-offs as before', () => {
 test('the nearest heading counts, field by field, then the project; what is made already stays', () => {
   const p = project(), before = p.room('Before', 'hd:1');
   p.C(setDefaultOps(p.m(), '', 'rmh', 3)); p.C(setDefaultOps(p.m(), '', 'hs', 0.1)); p.C(setDefaultOps(p.m(), 'hd:1', 'rmh', 4.2));
-  assert.deepEqual(defaultsAt(p.m(), 'hd:1a'), { v: { rmh: 4.2, hs: 0.1, wh: null, ch: null }, from: { rmh: 'hd:1', hs: '' } });
+  assert.deepEqual(defaultsAt(p.m(), 'hd:1a'), { v: { rmh: 4.2, hw: null, hs: 0.1, wh: null, ch: null }, from: { rmh: 'hd:1', hs: '' } });
   const at = (h: string) => { const r = p.R(p.room('', h)); return [r.rmh, r.hs]; };
   assert.deepEqual([at('hd:1a'), at('hd:1'), at('hd:2'), at('')], [[4.2, 0.1], [4.2, 0.1], [3, 0.1], [3, 0.1]]);
   assert.equal(p.R(before).rmh, null);
@@ -59,4 +59,17 @@ test('copies stay as their source; a heading copied takes its defaults with it',
   const p = project(), a = p.room('Store', 'hd:1'); p.C(setDefaultOps(p.m(), 'hd:1', 'rmh', 3));
   const c = duplicateItemOps(p.m(), a, 'n', { links: false, shapes: true })!; p.C(c.ops); assert.equal(p.R(c.id).rmh, null);
   const d = duplicateHeadingOps(p.m(), 'hd:1', 'n', false)!; p.C(d.ops); assert.equal(defaultsAt(p.m(), d.id).v.rmh, 3);
+});
+
+test('v0.25.2 the wall finish height of a heading: its rooms with an empty box follow it, a typed one stays, no default = as always', () => {
+  const p = project(), a = p.room('A', 'hd:1'), b = p.room('B', 'hd:1a'), c = p.room('C', 'hd:1'), d = p.room('D', 'hd:2');
+  p.C([[c, 'hw', 2.4]]); assert.deepEqual([a, b, c, d].map((x) => p.R(x).hw), [null, null, 2.4, null], 'none set: empty, up to the soffit');
+  const set = (at: string, v: number | null, may?: (r: string) => boolean) => p.C([...roomsFollowing(p.m(), at, v, may), ...setDefaultOps(p.m(), at, 'hw', v)]);
+  set('hd:1', 3); assert.deepEqual([a, b, c, d].map((x) => p.R(x).hw), [3, 3, 2.4, null]); assert.equal(p.R(p.room('E', 'hd:1')).hw, 3, 'a new one too');
+  set('hd:1', 3.2, (r) => r !== b); assert.deepEqual([a, b, c, d].map((x) => p.R(x).hw), [3.2, 3, 2.4, null], 'only what the person may change');
+  set('hd:1', null); assert.deepEqual([a, c, d].map((x) => p.R(x).hw), [null, 2.4, null], 'taken off: up to the soffit again');
+});
+test('v0.25.2 nothing is copied: a new room and a new beam start as in 0.24.1', () => {
+  const p = project(), a = p.room('A', 'hd:1'); p.C([[a, 'rmh', 3.8]]); const r = p.R(p.room('B', 'hd:1')); assert.equal(r.rmh, null); assert.equal(r.hw, null);
+  assert.ok(!newItemOps(p.m(), 'n', 'beam').ops.some((o) => o[1] === 'bcf'));
 });

@@ -7,7 +7,8 @@ import { Store } from '../src/engine/store';
 import { buildQtoModel, type QtoModel } from '../src/engine/qto/model';
 import { scaleFromRatio } from '../src/engine/qto/geometry';
 import { roomWorking } from '../src/engine/qto/rooms';
-import { cutOutOps, duplicateRoomOps, fromTemplate, newestRoom, setRoomOps } from '../src/engine/qto/roomops';
+import { addHoleOps } from '../src/engine/qto/ops';
+import { duplicateRoomOps, fromTemplate, newestRoom, setRoomOps } from '../src/engine/qto/roomops';
 import { besideText, openingsBeside, sillsToAsk, takeOverOps } from '../src/engine/qto/roomdoors';
 import { needsFormat25 } from '../src/engine/qto/v25';
 import { doorSummary, doorSummaryRows } from '../src/engine/qto/doorsum';
@@ -139,17 +140,12 @@ test('S3: a column cut out of a room: its faces are said, and counted only when 
   near(q(model(s), 'skirting'), 26);
 });
 
-test('S3: the first cut-out drawn in a room has its faces counted; a room that has cut-outs keeps its setting', () => {
-  const s = add(start(), [...item('r', 'room', 'Lobby', base), ...shape('r', 'r', 'poly', rect(0, 0, 8, 5)), ...item('a', 'area', 'Screed', {}), ...shape('a', 'a', 'poly', rect(0, 0, 8, 5))]);
-  const pts = (x: number, y: number) => rect(x, y, 1, 1).map(([a, b]) => [a / S, b / S] as [number, number]);
-  const cut = (id: string, x: number, y: number) => { const m = model(s), r = cutOutOps(m, m.shapes.find((z) => z.id === id)!, pts(x, y)); add(s, r.ops); return r.faces; };
-  near(q(model(s), 'skirting'), 26);
-  assert.equal(cut('sh:r', 1, 1), true);
-  let m = model(s); near(q(m, 'floor'), 39); near(q(m, 'skirting'), 30); near(q(m, 'wall'), 87); near(q(m, 'plaster'), 90);
-  assert.equal(cut('sh:r', 4, 2), false); m = model(s); near(q(m, 'floor'), 38); near(q(m, 'skirting'), 34);
-  add(s, setRoomOps(m, 'ti:r', { cfw: false })); near(q(model(s), 'skirting'), 26);
-  assert.equal(cut('sh:r', 6, 2), false); m = model(s); near(q(m, 'floor'), 37); near(q(m, 'skirting'), 26);
-  assert.equal(cut('sh:a', 1, 1), false); assert.equal(needsFormat25(model(s), cutOutOps(model(s), model(s).shapes.find((z) => z.id === 'sh:a')!, pts(3, 3)).ops), false);
+test('v0.25.2 S3: a cut-out ticks nothing by itself, as in 0.24.1; its faces count once ticked', () => {
+  const s = add(start(), [...item('r', 'room', 'Lobby', base), ...shape('r', 'r', 'poly', rect(0, 0, 8, 5))]);
+  const pts = rect(1, 1, 1, 1).map(([a, b]) => [a / S, b / S] as [number, number]);
+  let m = model(s); const ops = addHoleOps(m.shapes.find((z) => z.id === 'sh:r')!, pts); assert.equal(needsFormat25(m, ops), false); add(s, ops);
+  m = model(s); near(q(m, 'floor'), 39); near(q(m, 'skirting'), 26); assert.equal(m.fin.roomById.get('ti:r')!.cfw, false);
+  add(s, setRoomOps(m, 'ti:r', { cfw: true })); near(q(model(s), 'skirting'), 30);
 });
 
 test('S3: a column against the wall: three faces, and no wall behind it; under a false ceiling its finish stops there too', () => {

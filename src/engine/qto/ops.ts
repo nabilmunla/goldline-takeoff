@@ -68,8 +68,6 @@ export function newItemOps(m: QtoModel, owner: string, kind: Kind, t?: Template,
     if (t.oh !== undefined) ops.push([id, 'oh', t.oh]);
     if (t.x !== undefined) ops.push([id, 'x', t.x]);
   }
-  // (v0.25 new beams stop at the column faces; those from before count as they did)
-  if (kind === 'beam') ops.push([id, 'bcf', true]);
   return { id, ops };
 }
 
@@ -672,7 +670,7 @@ export function deleteDoorOps(m: Pick<QtoModel, 'doorById' | 'openings'>, id: st
 }
 
 /** a new take-off made out of another one: its beams stop at the column faces only if that one's do */
-export const likeItsSource = (ops: Op[], from: Pick<TItem, 'bcf'>): Op[] => (from.bcf ? ops : ops.filter((o) => o[1] !== 'bcf'));
+export const likeItsSource = (ops: Op[], from: Pick<TItem, 'bcf'>): Op[] => (from.bcf ? [...ops, [ops[0][0], 'bcf', true]] : ops);
 /**
  * A copy of a take-off: its settings, optionally its links to the BOQ (same lines, measures,
  * factors) and its shapes (with their tags; walls with their doors and openings).

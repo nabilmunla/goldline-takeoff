@@ -91,9 +91,11 @@ const SIZE_COLS: Record<MemberCat, [SizeF, string][]> = {
 export const typesOf = (model: QtoModel, cat: MemberCat): BeamType[] => (cat === 'beam' ? model.beamTypes : cat === 'col' ? model.colTypes : cat === 'swall' ? model.swTypes : cat === 'ftg' ? model.ftgTypes : cat === 'rwall' ? model.rwTypes : cat === 'stair' ? model.stairTypes : model.wallTypes);
 
 /** beam / column / shear wall types: sizes, steel ratio, colour; import / update from Excel, export; marks on the drawing */
-export function BeamTypesDialog({ model, readOnly, onCommit, onClose, toast, cat = 'beam', onTab }: {
+export function BeamTypesDialog({ model, readOnly, onCommit, onClose, onAutoTag, toast, cat = 'beam', onTab }: {
   model: QtoModel; readOnly: boolean; onCommit: (ops: Op[], label: string) => boolean; onClose: () => void;
 
+  /** v0.16.6 the marks on the open sheet tag the beam segments they sit by (null: no sheet / no beams on it) */
+  onAutoTag?: (() => void) | null;
   toast: (t: ReactNode) => void;
   /** v0.17 which schedule (beams, columns, shear walls) and the tabs to the others */
   cat?: MemberCat;
@@ -187,6 +189,11 @@ export function BeamTypesDialog({ model, readOnly, onCommit, onClose, toast, cat
         {/* v0.18.1 (Feedback 3, 7: "it can be filtered and/or grouped by headings and subheadings") where a type is used: under these headings */}
         <HeadsFilter model={model} heads={heads} onChange={setHeads} />
         <div className="grow" />
+        {!readOnly && onAutoTag !== undefined && (
+          <button className="btn sm" data-beamautotag disabled={!onAutoTag || !types.length} onClick={() => onAutoTag?.()} title={!types.length ? 'Add the types first' : !onAutoTag ? `Open a sheet with ${noun}s measured on it` : `Find the ${noun} marks on the open sheet: each tags the ${noun} it sits by - shown first, kept when you say`}>
+            <TIcon k="auto" /> Tag {noun}s from their marks
+          </button>
+        )}
 
         {types.length > 0 && <button className="btn sm" data-schedexport onClick={exportIt}><TIcon k="excel" /> Export…</button>}
         {!readOnly && <button className="btn sm" data-beamimport disabled={busy} onClick={pick}><TIcon k="excel" /> {types.length ? 'Update from Excel…' : 'Import from Excel…'}</button>}

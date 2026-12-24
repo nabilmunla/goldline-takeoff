@@ -2,12 +2,12 @@
 import { useState } from 'react';
 import type { Op } from '../../engine/types';
 import type { QtoModel } from '../../engine/qto/model';
-import { DEF_FIELDS, defaultsAt, setDefaultOps } from '../../engine/qto/defaults';
+import { DEF_FIELDS, defaultsAt, roomsFollowing, setDefaultOps } from '../../engine/qto/defaults';
 import { useEscClose } from '../escape';
 import { BoxInput, IDLE, LongSize, type Typing } from './SizeBox';
 
-export function DefaultsDlg({ model, at, readOnly: ro, onAt, onCommit, onClose }: {
-  model: QtoModel; at: string; readOnly: boolean; onAt: (id: string) => void;
+export function DefaultsDlg({ model, at, readOnly: ro, may, onAt, onCommit, onClose }: {
+  model: QtoModel; at: string; readOnly: boolean; may: (room: string) => boolean; onAt: (id: string) => void;
   onCommit: (ops: Op[], label: string) => unknown; onClose: () => void;
 }) {
   const esc = useEscClose(onClose);
@@ -18,7 +18,7 @@ export function DefaultsDlg({ model, at, readOnly: ro, onAt, onCommit, onClose }
     <div className="scrim" onKeyDown={esc.onKeyDown} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={esc.box} tabIndex={-1} className="modal" style={{ width: 460, outline: 'none', color: 'var(--text)' }} role="dialog" aria-label="Project settings" data-defaults>
         <h2>Project settings</h2>
-        <p className="faint">What new take-offs start with. Those already made keep theirs: to change several, select them in the list.</p>
+        <p className="faint">What new take-offs start with. Those already made keep theirs, except the wall finish height: your rooms here with an empty box follow it.</p>
         <div className="row">
           <label>For</label>
           <select className="input" data-defat value={here} onChange={(e) => onAt(e.target.value)}>
@@ -29,8 +29,8 @@ export function DefaultsDlg({ model, at, readOnly: ro, onAt, onCommit, onClose }
         <fieldset className="qd-fields" disabled={ro}>
           <div className="fields">
             {DEF_FIELDS.map((x) => <Row key={here + x.k} label={x.label} title={x.title} zero={x.zero} value={own?.[x.k] ?? null}
-              placeholder={up && up.v[x.k] !== null ? `${up.v[x.k]} from ${name(up.from[x.k]!)}` : 'none'}
-              onSave={(v) => onCommit(setDefaultOps(model, here, x.k, v), `${x.label} of new take-offs, ${name(here)}`)} />)}
+              placeholder={up && up.v[x.k] !== null ? `${up.v[x.k]} from ${name(up.from[x.k]!)}` : x.k === 'hw' ? 'up to soffit' : 'none'}
+              onSave={(v) => onCommit([...setDefaultOps(model, here, x.k, v), ...(x.k === 'hw' ? roomsFollowing(model, here, v, may) : [])], `${x.label}${x.k === 'hw' ? '' : ' of new take-offs'}, ${name(here)}`)} />)}
           </div>
         </fieldset>
         {here && <p className="faint">An empty box takes the heading above it, then the project.</p>}

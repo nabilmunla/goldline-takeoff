@@ -5,9 +5,8 @@ import { generateKeyBetween } from 'fractional-indexing';
 import { randomId } from '../ids';
 import type { Op } from '../types';
 import { nearestSeg, type QtoModel, type Shape, type TItem } from './model';
-import type { Pt } from './geometry';
 import { withRoomDefaults } from './defaults';
-import { addHoleOps, copyShapesOps, newItemOps, geomTagsOps, tagsOf, nextColor, openingOps, shapeOps } from './ops';
+import { copyShapesOps, newItemOps, geomTagsOps, tagsOf, nextColor, openingOps, shapeOps } from './ops';
 import { outlinesOfRoom, repeatsWithRoom } from './elsewhere';
 import { ROOM_SETTING_FIELDS, CODE_FIELDS, LEN_FIELDS, FIN_CATS, EDGE_OPEN, EDGE_GAP, edgeFlags, withEdgeFlag, type FinCat, type RoomPart, type Room, type RoomSettings } from './rooms';
 
@@ -16,14 +15,6 @@ const lenVal = (v: unknown): number | null => {
   const n = typeof v === 'number' ? v : Number(v);
   return Number.isFinite(n) && n >= 0 ? n : null;
 };
-
-/** A cut-out drawn in an area. The first one of a room has its faces counted (cfw): a column in a room gets its skirting and wall
- *  finish too. A room that has cut-outs already keeps what it is set to: no figure of it moves by itself. */
-export function cutOutOps(m: QtoModel, s: Shape, hole: Pt[]): { ops: Op[]; faces: boolean } {
-  const ops = addHoleOps(s, hole);
-  const faces = m.itemById.get(s.ti)?.kind === 'room' && !m.fin.roomById.get(s.ti)?.cfw && !m.shapes.some((x) => x.ti === s.ti && x.holes.length > 0);
-  return { ops: faces ? [...ops, [s.ti, 'cfw', true]] : ops, faces };
-}
 
 /** the room made last, of those that `ok` */
 export function newestRoom(m: QtoModel, ok: (r: Room) => boolean): Room | null {

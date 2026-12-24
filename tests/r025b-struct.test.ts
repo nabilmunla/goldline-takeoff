@@ -29,7 +29,7 @@ function project(sc = 1 / M) {
   const m = (): QtoModel => buildQtoModel(s, null);
   for (const d of ['d1', 'd2']) C([['dwg:' + d, 'path', d + '.pdf'], ['dwg:' + d, 'name', d], [`pg:dwg:${d}.0`, 'w', 1684], [`pg:dwg:${d}.0`, 'h', 1191], [`pg:dwg:${d}.0`, 'sc', sc], [`pg:dwg:${d}.0`, 'scl', '1:100']]);
   const type = (pre: 'bt' | 'ct' | 'wt' | 'rt' | 'st' | 'ft', name: string, t: F) => { const r = memberTypeOps(pre, { name, w: null, d: null, r: null, color: '#364fc7', ...t } as never); C(r.ops); return r.id; };
-  const item = (sk: string, f: F = {}) => { const r = sk === 'beam' || sk === 'count' ? newItemOps(m(), 'n', sk) : newStructOps(m(), 'n', sk as 'slab'); C([...r.ops.filter((o) => !(o[1] in f)), ...Object.entries(f).map(([k, v]) => [r.id, k, v] as Op)]); return r.id; };
+  const item = (sk: string, f0: F = {}) => { const f: F = sk === 'beam' ? { bcf: true, ...f0 } : f0; const r = sk === 'beam' || sk === 'count' ? newItemOps(m(), 'n', sk) : newStructOps(m(), 'n', sk as 'slab'); C([...r.ops.filter((o) => !(o[1] in f)), ...Object.entries(f).map(([k, v]) => [r.id, k, v] as Op)]); return r.id; };
   const draw = (ti: string, k: 'poly' | 'line' | 'pt', p: number[], f: F = {}, sg?: (string | null)[], b?: number[], dwg = 'dwg:d1') => { const r = shapeOps(ti, dwg, 0, k, flat(p), 'n', 1, '', b, sg); C([...r.ops, ...Object.entries(k === 'pt' ? { mk: false, ...f } : f).map(([a, v]) => [r.id, a, v] as Op)]); return r.id; };
   const q = (ti: string): ItemQty => m().qty.get(ti)!;
   return { s, C, m, type, item, draw, q };

@@ -25,7 +25,6 @@ import { readSize } from './SizeBox';
 import { ofText, shownLines } from './listview';
 import type { FilterCtl } from './FilterBar';
 import { PopMenu } from './Sheets16';
-import { AddToRoom, type AddLine } from './RoomAdd';
 import { RoomDoorsLine } from './RoomDoors';
 import { roomLines, roomWarnings, elsewhereOf, placeState, type OnSheet, roomIsBlank, openEdgeCount, openEdgesOf, linkChoices, roomLabel, roomSelection, floorArea, DEFAULT_ROOM_NAME, type FinLine } from './roomui';
 
@@ -48,7 +47,7 @@ export function useRoomMode(projectId: string) {
 }
 export type RoomModeCtl = ReturnType<typeof useRoomMode>;
 const MODE_TEXT: Record<RoomMode['k'], string> = {
-  outline: 'Continue drawing the room: what you draw now is added to it.',
+  outline: 'Draw another outline of the room.',
   addLine: 'Draw it along the room’s outline on the drawing.',
   addArea: 'Draw it inside the room on the drawing.',
   ceil: 'Draw the ceiling area(s) inside the room on the drawing.',
@@ -417,20 +416,8 @@ export function RoomProps(p: RoomPropsP) {
   };
   const cq = q?.ceil;
   const floor = floorArea(model, id);
-  // v0.25 (tools part 2, T1) all that can be added to it, in one list
-  const adds: AddLine[] = [
-    { k: 'floor', label: 'Additional floor finish', run: () => addPart('floor') },
-    { k: 'skirting', label: 'Additional skirting', run: () => addPart('skirting') },
-    { k: 'wall', label: 'Additional wall finish', run: () => addPart('wall') },
-    { k: 'wa', label: 'Wall finish as an area (elevation)', tip: 'Cladding or a panel of any shape, drawn as an area on its elevation (any sheet): its own m²', run: () => addPart('wall', true) },
-    { k: 'ceiling', label: room.cs ? 'False ceiling' : 'Additional ceiling finish', run: () => addPart('ceiling') },
-    { k: 'bh', label: 'Bulkhead', tip: 'Running metres, its drop from the ceiling above it in its code (each drop its own rate)', run: () => addLinePart('bh') },
-    { k: 'up', label: 'Higher upturn (picked sides)', tip: 'Showers, a cistern tank’s walls: picked edges with a higher upturn, in place of the room’s there', off: room.pm ? undefined : 'tick Waterproofing first', run: () => addLinePart('up') },
-    { k: 'door', label: 'Door', tip: 'Corrects the room’s finishes only, never counted as a door', run: () => rm.start({ k: 'door', room: id }) },
-    { k: 'open', label: 'Opening', tip: 'Corrects the room’s finishes only', run: () => rm.start({ k: 'open', room: id }) },
-    { k: 'edge', label: 'Open edges (no wall)', run: () => rm.start({ k: 'edge', room: id }) },
-    { k: 'misc', label: 'Miscellaneous item', tip: 'Kitchen cabinets, wardrobes, vanities, mirrors…', run: addMisc },
-  ];
+  // v0.25.2 each "+" is back in its own section, as in 0.24.1 (0.25 had them in one list: a bulkhead was not found there)
+  const addBtn = (cat: FinCat, text = '+ Additional ' + CAT_NAME[cat].toLowerCase()) => !ro && <button className="linkbtn rf-add" data-add={cat} onClick={() => addPart(cat)}>{text}</button>;
   const lines = work ? roomWorking(model, id) : [];
 
   return (
@@ -472,8 +459,7 @@ export function RoomProps(p: RoomPropsP) {
         </div>
         {!ro && (
           <div className="rm-draw">
-            <button className="btn sm" data-drawoutline title={shapes ? 'What you draw now is added to this room' : undefined} onClick={() => { p.onMeasure(id); rm.send({ k: 'outline', room: id }); }}>{shapes ? 'Continue drawing' : 'Draw its outline'}</button>
-            <AddToRoom lines={adds} />
+            <button className="btn sm" data-drawoutline onClick={() => { p.onMeasure(id); rm.send({ k: 'outline', room: id }); }}>{shapes ? 'Draw another outline' : 'Draw its outline'}</button>
           </div>
         )}
         <Picking rm={rm} room={id} />
@@ -515,6 +501,7 @@ export function RoomProps(p: RoomPropsP) {
               <div className="field"><label>Code</label><CodeBox model={model} name="fc" value={room.fc} title="Floor finish code, as in the finishes schedule: its m² = the room's area (cut-outs off)" onSave={(c) => set({ fc: c }, 'Floor finish code')} /></div>
             </div>
             {subList('floor')}
+            {addBtn('floor')}
           </div>
 
           <div className={blk('skirting')} data-blk="skirting">
@@ -524,13 +511,14 @@ export function RoomProps(p: RoomPropsP) {
               <Num name="hs" label="Skirting height" suffix="m" value={room.hs} placeholder="none" allowZero onSave={(v) => set({ hs: v }, 'Skirting height')} help={<Help k="hs" />} title="Its height comes off the wall finish height (no skirting: leave empty)" />
             </div>
             {subList('skirting')}
+            {addBtn('skirting')}
           </div>
 
           <div className={blk('wall')} data-blk="wall">
             <div className="rf-h"><b>Wall finish</b><span className="num">{qtyOf('wall')}</span></div>
             <div className="rf-f">
               <div className="field"><label>Code</label><CodeBox model={model} name="wc" value={room.wc} title="Wall finish code (paint, tiles): its m² = the walls from the skirting up to each ceiling + the allowance, openings off" onSave={(c) => set({ wc: c }, 'Wall finish code')} /></div>
-              <Num name="hw" label={zoned ? 'Finish top' : 'Wall height'} suffix="m" value={room.hw} placeholder={zoned ? 'by the ceilings' : 'from floor'} onSave={(v) => set({ hw: v }, 'Wall finish height')} help={zoned ? <Help k="hw" /> : undefined} title={zoned ? 'Empty: up to each false ceiling + the allowance (the room height where there is none). Typed: that height all round' : 'Wall finish height from the finished floor; the band above the skirting is measured'} />
+              <Num name="hw" label={zoned ? 'Finish top' : 'Wall height'} suffix="m" value={room.hw} placeholder={hasFc ? 'by the ceilings' : 'up to soffit'} onSave={(v) => set({ hw: v }, 'Wall finish height')} help={zoned ? <Help k="hw" /> : undefined} title={zoned ? 'Empty: up to each false ceiling + the allowance (the room height where there is none). Typed: that height all round' : 'Wall finish height from the finished floor; the band above the skirting is measured'} />
             </div>
             {zoned && (
               <div className="rf-opt" data-blk="plaster">
@@ -545,6 +533,10 @@ export function RoomProps(p: RoomPropsP) {
               </div>
             )}
             {subList('wall')}
+            <div className="rf-adds">
+              {addBtn('wall')}
+              {!ro && <button className="linkbtn rf-add" data-add="wa" onClick={() => addPart('wall', true)} title="Cladding or a panel of any shape, drawn as an area on its elevation (any sheet): its own m²">+ As an area (elevation)</button>}
+            </div>
           </div>
 
           <div className={blk('ceiling')} data-blk="ceiling">
@@ -630,7 +622,9 @@ export function RoomProps(p: RoomPropsP) {
               )}
             </div>
             {subList('ceiling')}
+            {addBtn('ceiling', room.cs ? '+ False ceiling' : '+ Additional ceiling finish')}
             <div className="rf-subs" data-bulkheads>{lineParts('bh').map(lineRow)}</div>
+            {!ro && <button className="linkbtn rf-add" data-add="bh" onClick={() => addLinePart('bh')} title="Running metres, its drop from the ceiling above it in its code (each drop its own rate)">+ Bulkhead</button>}
           </div>
 
           {hasFc && (
@@ -672,6 +666,7 @@ export function RoomProps(p: RoomPropsP) {
               </>
             )}
             {(room.pm || lineParts('up').length > 0) && <div className="rf-subs" data-upturns>{lineParts('up').map(lineRow)}</div>}
+            {room.pm && !ro && <button className="linkbtn rf-add" data-add="up" onClick={() => addLinePart('up')} title="Showers, a cistern tank's walls: picked edges with a higher upturn, in place of the room's there">+ Higher upturn (picked sides)</button>}
 
           </div>
         </fieldset>
@@ -689,12 +684,19 @@ export function RoomProps(p: RoomPropsP) {
               {!ro && <button className="x" title="Remove" onClick={() => p.onCommit(removeRoomOpeningOps(o.id), 'Removed ' + (o.k === 'door' ? 'door' : 'opening') + ' from room')}>×</button>}
             </div>
           ))}
+          {!ro && (
+            <div className="rf-btns">
+              <button className="btn sm" data-add="door" onClick={() => rm.start({ k: 'door', room: id })}><TIcon k="door" /> Add a door</button>
+              <button className="btn sm" data-add="open" onClick={() => rm.start({ k: 'open', room: id })}>Add an opening</button>
+            </div>
+          )}
         </div>
 
         <div className="qd-sec">
           <h5>Open edges (no wall)</h5>
           <div className="rf-line">
             <span>{openN ? `${openN} edge${openN > 1 ? 's' : ''}${q ? ' · ' + unitQ(q.open, 'm') + ' m' : ''}` : <span className="faint">None — every edge has a wall.</span>}</span>
+            {!ro && <button className="btn sm" data-add="edge" onClick={() => rm.start({ k: 'edge', room: id })}>Pick open edges</button>}
 
           </div>
           {/* (v0.16.5 Nabil: each open edge can be made a wall edge again - its ×; or click it on the drawing + Del) */}
@@ -720,6 +722,7 @@ export function RoomProps(p: RoomPropsP) {
           <datalist id="misc-fin">{miscFins.map((n) => <option key={n} value={n} />)}</datalist>
           <fieldset className="qd-fields misc-list" disabled={ro}>{miscParts.map(miscRow)}</fieldset>
           {!miscParts.length && <div className="faint rf-hint">Kitchen cabinets, wardrobes, vanities, mirrors… counted, measured as a length or an area, or typed.</div>}
+          {!ro && <button className="linkbtn rf-add" data-add="misc" onClick={addMisc}>+ Item</button>}
 
         </div>
 

@@ -7,16 +7,18 @@ import { materialize } from './headings';
 import type { QtoModel } from './model';
 import type { RoomSettings } from './rooms';
 
-export interface Defaults { rmh: number | null; hs: number | null; wh: number | null; ch: number | null }
+export interface Defaults { rmh: number | null; hw: number | null; hs: number | null; wh: number | null; ch: number | null }
 export type DefField = keyof Defaults;
 /** the field in the project file, and what it is for */
 export const DEF_FIELDS: { k: DefField; f: string; label: string; title: string; zero?: boolean }[] = [
   { k: 'rmh', f: 'dfrmh', label: 'Room height', title: 'Finished floor to the underside of the slab' },
+  // (v0.25.2) none = up to the soffit, as always
+  { k: 'hw', f: 'dfhw', label: 'Wall finish height', title: 'How high the wall finish of a room goes. Empty: up to the soffit' },
   { k: 'hs', f: 'dfhs', label: 'Skirting height', title: 'Its height comes off the wall finish', zero: true },
   { k: 'wh', f: 'dfwh', label: 'Blockwork wall height', title: 'Of a new wall take-off' },
   { k: 'ch', f: 'dfch', label: 'Column and concrete wall height', title: 'Of new columns, shear walls, core walls and retaining walls' },
 ];
-const none = (): Defaults => ({ rmh: null, hs: null, wh: null, ch: null });
+const none = (): Defaults => ({ rmh: null, hw: null, hs: null, wh: null, ch: null });
 
 /** as saved: '' = the project, else a heading */
 export function readDefaults(store: Pick<Store, 'get'>, headings: Iterable<string>): Map<string, Defaults> {
@@ -50,11 +52,23 @@ export function setDefaultOps(m: Pick<QtoModel, 'itemTree'>, at: string, k: DefF
   return at ? [...materialize(m.itemTree, at), [at, f, v]] : [['project', f, v]];
 }
 
+/** v0.25.2 (Nabil: "change the default for multiple rooms under a certain heading") the wall finish height of the rooms already there
+ *  follows its default: those with an empty box, or still at the default it had. One typed in a room stays */
+export function roomsFollowing(m: Pick<QtoModel, 'fin' | 'defs' | 'headingById'>, at: string, v: number | null, may: (room: string) => boolean = () => true): Op[] {
+  const defs = new Map(m.defs), mine = { ...(defs.get(at) ?? none()), hw: v }; defs.set(at, mine);
+  const ops: Op[] = [];
+  for (const r of m.fin.rooms) {
+    const was = defaultsAt(m, r.par).v.hw, to = defaultsAt({ defs, headingById: m.headingById }, r.par).v.hw, has = r.hw ?? null;
+    if (to !== was && (has === null || has === was) && may(r.id)) ops.push([r.id, 'hw', to]);
+  }
+  return ops;
+}
+
 /** a new room's settings: a height the room it is made like did not have, or had only from the defaults of its own heading, is the
  *  one of the heading the new room is in; one typed for that room stays */
 export function withRoomDefaults(m: M, par: string, s: Partial<RoomSettings>, like?: { par: string }): Partial<RoomSettings> {
   const to = defaultsAt(m, par).v, was = like ? defaultsAt(m, like.par).v : null, r = { ...s };
-  for (const k of ['rmh', 'hs'] as const) if (to[k] !== null && ((r[k] ?? null) === null || (was && r[k] === was[k]))) r[k] = to[k];
+  for (const k of ['rmh', 'hw', 'hs'] as const) if (to[k] !== null && ((r[k] ?? null) === null || (was && r[k] === was[k]))) r[k] = to[k];
   return r;
 }
 
@@ -68,4 +82,4 @@ export function withDefaults(m: M, r: { id: string; ops: Op[] }): { id: string; 
 }
 
 /** a room that has nothing but what it was made with counts as blank: naming it can still bring the settings of its name */
-export const isDefault = (m: M, par: string, k: string, v: unknown): boolean => (k === 'rmh' || k === 'hs') && v !== null && defaultsAt(m, par).v[k] === v;
+export const isDefault = (m: M, par: string, k: string, v: unknown): boolean => (k === 'rmh' || k === 'hw' || k === 'hs') && v !== null && defaultsAt(m, par).v[k] === v;

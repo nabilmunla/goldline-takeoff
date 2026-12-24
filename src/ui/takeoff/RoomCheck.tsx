@@ -18,16 +18,14 @@ export function RoomCheck({ model, me, project, onRoom }: { model: QtoModel; me:
   if (!rooms.length) return null;
   const title = `${rooms.length} room${rooms.length > 1 ? 's' : ''} to check`;
   if (st === 'min') return <button className="roomcheck small" data-roomcheck="min" title="Open the list of your rooms to check" onClick={() => set('')}>{title}</button>;
-  const list = (l: typeof rooms, say: (r: (typeof rooms)[number]) => string) => (
+  const list = <T extends { id: string; name: string }>(l: T[], say: (r: T) => string) => (
     <ul>{l.map((r) => <li key={r.id}><button className="linkbtn" data-checkroom={r.id} title="Go to this room" onClick={() => onRoom(r.id)}>{r.name}</button> <span className="faint">{say(r)}</span></li>)}</ul>
   );
-  const faces = rooms.filter((r) => r.faces !== null), soffit = rooms.filter((r) => r.soffit !== null);
   return (
     <div className="roomcheck" data-roomcheck="open" role="region" aria-label={title}>
       <div className="rc-head"><b>{title}</b><button className="btn icon ghost sm" data-checkmin title="Make it small" onClick={() => set('min')}>–</button></div>
       <div className="rc-body">
-        {faces.length > 0 && <><p><b>Faces of cut-outs not in the walls.</b> The tick in the room's panel counts all of its cut-outs, so look at the large ones (cores, ramps, shafts) first: their walls may be measured already.</p>{list(faces, cutText)}</>}
-        {soffit.length > 0 && <><p><b>Walls up to the soffit</b> where there is no false ceiling. To stop them lower, type the height in Finish top.</p>{list(soffit, (r) => 'to ' + r.soffit!.toFixed(2) + ' m')}</>}
+        {rooms.length > 0 && <><p>These rooms have cut-outs whose faces are not counted in the walls. <b>Columns:</b> tick “Faces of cut-outs” in the room. <b>Cores and shafts already measured as walls:</b> nothing to do.</p>{list(rooms, cutText)}</>}
       </div>
       <button className="btn sm" data-checkdone title="The list does not come back for this project" onClick={() => set('done')}>Dismiss</button>
     </div>

@@ -171,7 +171,7 @@ function RoomsShared({ model, items, ro, onCommit }: { model: QtoModel; items: T
       <div className="fields">
         {num('rmh', 'Room height', { placeholder: 'floor to soffit', title: 'Finished floor to the underside of the slab' })}
         {num('hs', 'Skirting height', { placeholder: 'none', allowZero: true })}
-        {num('hw', all ? 'Finish top' : zoned ? 'Wall height or finish top' : 'Wall height', { placeholder: all ? 'by the ceilings' : 'from floor' })}
+        {num('hw', all ? 'Finish top' : zoned ? 'Wall height or finish top' : 'Wall height', { placeholder: all ? 'by the ceilings' : 'up to soffit' })}
         {zoned > 0 && num('fe', 'Finish above ceiling', { placeholder: '0.10', allowZero: true })}
       </div>
       <div className="fields">

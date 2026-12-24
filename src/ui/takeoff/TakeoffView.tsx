@@ -14,7 +14,7 @@ import { undoText, type ProjectSession } from '../../engine/session';
 import type { Op, PresenceInfo, Value } from '../../engine/types';
 import { buildQtoModel, pageKey, scaleAt, shapeQtyAt, needsFormat3, needsFormat16, needsFormat164, needsFormat165, needsFormat17, needsFormat18, needsFormat181, doorTagKey, openingSize, isLineKind, doorItem, filePage, isOldBinder, isPageSheet, sheetTitle, type QtoModel, type Region, type Shape, type TItem, type Kind, type Note, type Opening } from '../../engine/qto/model';
 import { scaleFromRatio, scaleText, scalesInText, selfCrosses, polyInside, polysOverlap, bbox, flatten as flattenPath, yRatio, arcCircle, type Box, type Pt } from '../../engine/qto/geometry';
-import { newItemOps, likeItsSource, newStructOps, imageOps, shapeOps, moveShapesOps, copyShapesOps, vertexOps, insertVertexOps, deleteVertexOps, replacePointsOps, noteOps, deleteItemOps, setBulgeOps, splitLineOps, splitLineAtOps, explodeLineOps, joinLinesOps, openingOps, doorRowsOps, duplicateItemOps, reassignOpeningsOps, newShapesIn } from '../../engine/qto/ops';
+import { addHoleOps, newItemOps, likeItsSource, newStructOps, imageOps, shapeOps, moveShapesOps, copyShapesOps, vertexOps, insertVertexOps, deleteVertexOps, replacePointsOps, noteOps, deleteItemOps, setBulgeOps, splitLineOps, splitLineAtOps, explodeLineOps, joinLinesOps, openingOps, doorRowsOps, duplicateItemOps, reassignOpeningsOps, newShapesIn } from '../../engine/qto/ops';
 import { issueFromPath, replacedInPlaceOps, markCheckedOps, makeCurrentOps, moveOffPageOps, splitBinderOps, type FoundFile } from '../../engine/qto/revisions';
 import { exportQto } from '../../engine/qto/export';
 import type { Template } from '../../engine/qto/templates';
@@ -95,7 +95,7 @@ import { isOn, NO_FILTER, shapeShown } from '../../engine/qto/showfilter';
 import { rectOps } from '../../engine/qto/rectedit';
 import { useFollowRevision } from './sheetload';
 // v0.16 rooms on the drawing (group g1)
-import { cutOutOps, duplicateRoomOps, newRoomOps, roomOpeningOps, setOpeningSillOps, pickEdgeLineOps, repeatOps } from '../../engine/qto/roomops';
+import { duplicateRoomOps, newRoomOps, roomOpeningOps, setOpeningSillOps, pickEdgeLineOps, repeatOps } from '../../engine/qto/roomops';
 import { alongOutline, copyWithRoomsOps, deleteShapesOps, edgeFlagFits, edgeToggleOps, hiddenWithRooms, isRoomOutline, nearestOutline, outlineFollowOps, roomDoorRefusal, roomOutlines, tagText, withAttached } from '../../engine/qto/roomdraw';
 import { edgeFlags } from '../../engine/qto/rooms';
 import { onRoomMode, roomModeDone, type RoomMode } from './roommode';
@@ -1167,8 +1167,8 @@ export function TakeoffView(props: {
       }
     }
   };
-  /** ▶ on a row: measure into it - a room with an outline: the next outline goes in it ("Continue drawing") */
-  const measureInto = (id: string) => (modelRef.current.itemById.get(id)?.kind === 'room' && hasOutline(id) && cur && ready ? startStepRef.current({ k: 'outline', room: id }) : activate(id));
+  /** ▶ on a row: measure into it */
+  const measureInto = (id: string) => activate(id);
   /** ■ (on its row, or the take-off chip beside the sheet tabs): stop measuring into it - back to Select */
   const stopMeasuring = () => {
     activate(null);
@@ -1304,7 +1304,7 @@ export function TakeoffView(props: {
     const room = model.itemById.get(m.room)?.name ?? 'the room';
     const part = m.part ? model.itemById.get(m.part)?.name ?? '' : '';
     switch (m.k) {
-      case 'outline': return `Draw an outline of ${room} · the one after it is a new room`;
+      case 'outline': return `Draw an outline of ${room} · Space = another outline · H = a cut-out`;
       case 'addLine': return model.fin.partById.get(m.part ?? '')?.ak === 'bh' ? `Draw ${part} under the ceiling of ${room}` : `Draw ${part} along the outline of ${room} · it runs along its edges`;
       case 'pickLine': return model.fin.partById.get(m.part ?? '')?.wa ? `Click the plan edges of ${room} that ${part} stands for (again to take one back) · Enter when done` : `Click the edges ${part} runs along (again to take one back) · Enter when done`;
       case 'misc': return `Measure ${part} of ${room} · on any sheet`;
@@ -1644,18 +1644,12 @@ export function TakeoffView(props: {
   };
 
   // ---------- measuring ----------
-  /** v0.25.0 the last outline drawn, and its room: that room has one, also before the model on screen shows it */
-  const lastOutline = useRef<{ room: string; shape: string } | null>(null);
-  const hasOutline = (room: string) => {
-    const l = lastOutline.current;
-    return !!modelRef.current.shapesByItem.get(room)?.some((s) => s.k === 'poly') || (l?.room === room && session.store.ents.has(l.shape) && session.store.get(l.shape, 'del') !== true);
-  };
   /** `pre`: what makes a new room, to go in one step with its outline */
   const ensureItem = (kind: Kind, pre: Op[]): string | null => {
     // (v0.17 a structural element: the take-off in use if it is one of that kind, else a new one)
     const want = sk && SK_KIND[sk as Exclude<StructKind, ''>] === kind ? sk : '';
-    // (v0.25.0 each outline is a room of its own; "Continue drawing" in a room's panel puts the next one in that room)
-    if (active && active.kind === kind && (active.sk ?? '') === want && (kind !== 'room' || stepRef.current?.k === 'outline' || !hasOutline(active.id))) return active.id;
+    // (v0.25.2 a room too, as in 0.24.1: the next outline goes in the room in use)
+    if (active && active.kind === kind && (active.sk ?? '') === want) return active.id;
     if (want) {
       const m0 = modelRef.current;
       const r = withDefaults(m0, newStructOps(m0, me.username, want as Exclude<StructKind, ''>, (curHead && m0.headingById.has(curHead) ? curHead : '') || (active?.par ?? '')));
@@ -1743,10 +1737,7 @@ export function TakeoffView(props: {
     if (!commit(ops, k === 'pt' ? (isCountedStruct(sk as StructKind) ? SK_LABEL[sk as 'col'] : 'Count') : k === 'line' ? (kind === 'wall' ? 'Measured wall' : kind === 'beam' ? 'Measured beam' : part ? 'Drew ' + part.name : 'Measured length') : kind === 'room' ? (pre.length ? 'New room' : 'Room outline') : part ? 'Drew ' + part.name : 'Measured area', {})) return null;
     if (k === 'pt') countRun.current.push(id);
     if (kind === 'room' && k === 'poly') {
-      lastOutline.current = { room: ti, shape: id };
       if (pre.length) { setActiveId(ti); toast(<span>New room <b>{String(pre.find((o) => o[0] === ti && o[1] === 'name')?.[2] ?? '')}</b>: name it on the right.</span>); }
-      // ("Continue drawing" is for one outline: the next one is a new room again)
-      if (stepRef.current?.k === 'outline') endStep();
     }
     warnCrossing(k, pts, b);
     if (k !== 'pt') setSelected(new Set([id]));
@@ -1980,10 +1971,8 @@ export function TakeoffView(props: {
     if (!polyInside(pts, s.flat)) return toast('A cut-out has to be inside the area it comes off. Not added.', { color: '#b45309' });
     if (s.holes.some((h) => polysOverlap(pts, h))) return toast('That cut-out overlaps another one — it would be deducted twice. Not added.', { color: '#b45309' });
     const why = cutLeftIn(model, s, pts);
-    const cut = cutOutOps(model, s, pts);
-    const done = commit(cut.ops, 'Cut-out');
+    const done = commit(addHoleOps(s, pts), 'Cut-out');
     if (done && why) toast(why);
-    else if (done && cut.faces) toast('Its faces count in the skirting and walls of this room. If they get no finish, untick it in the room\'s panel.');
     return done;
   };
   // an outline that crosses itself has a meaningless area: say so (it is kept, a corner can be moved)
@@ -3262,8 +3251,8 @@ export function TakeoffView(props: {
       {clearAsk && cur && clearAsk.pk === pk && (
         <ClearScaleDialog n={clearAsk.n} label={scaleLabel ?? ''} onCancel={() => setClearAsk(null)} onClear={() => { setClearAsk(null); clearScale(); }} />
       )}
-      <RoomCheck model={model} me={me.username} project={session.meta.id} onRoom={(id) => { setRight('items'); pickRows(new Set([id])); }} />
-      {defAt !== null && <DefaultsDlg model={model} at={defAt} readOnly={readOnly} onAt={setDefAt} onCommit={commit} onClose={() => setDefAt(null)} />}
+      <RoomCheck key={session.meta.id} model={model} me={me.username} project={session.meta.id} onRoom={(id) => { setRight('items'); pickRows(new Set([id])); }} />
+      {defAt !== null && <DefaultsDlg model={model} at={defAt} readOnly={readOnly} may={(id) => (model.shapesByItem.get(id) ?? []).every((s) => mayEdit(model, s, me.username, mayEditOthers))} onAt={setDefAt} onCommit={commit} onClose={() => setDefAt(null)} />}
       {dialog?.k === 'scale' && cur && ((r) => (
         <ScaleDialog
           a={dialog.a}
@@ -3402,7 +3391,8 @@ export function TakeoffView(props: {
       {dialog?.k === 'doors' && (
         <DoorScheduleDialog model={model} readOnly={readOnly} noLink={noLink} onCommit={save} onLink={(id) => setDialog({ k: 'linkdoor', id })} onClose={() => setDialog(null)} toast={toast} onTab={openSched} />
       )}
-      {dialog?.k === 'beams' && <BeamTypesDialog key={dialog.cat ?? 'beam'} model={model} readOnly={readOnly} onCommit={save} onClose={() => setDialog(null)} toast={toast} cat={dialog.cat ?? 'beam'} onTab={openSched} />}
+      {dialog?.k === 'beams' && <BeamTypesDialog key={dialog.cat ?? 'beam'} model={model} readOnly={readOnly} onCommit={save} onClose={() => setDialog(null)} toast={toast} cat={dialog.cat ?? 'beam'} onTab={openSched}
+        onAutoTag={cur && ready && dialog.cat !== 'stair' && (dialog.cat === 'col' || dialog.cat === 'swall' || dialog.cat === 'ftg' || shownShapes.some((s) => markable(s, dialog.cat ?? 'beam'))) ? () => { void (dialog.cat === 'col' || dialog.cat === 'swall' || dialog.cat === 'ftg' ? colMarks(dialog.cat === 'swall' ? 'sw' : dialog.cat === 'ftg' ? 'ftg' : 'col') : beamMarks(dialog.cat === 'wall' ? 'wall' : dialog.cat === 'rwall' ? 'rwall' : 'beam')); } : null} />}
       {dialog?.k === 'linkdoor' && doorItem(model, dialog.id) && (
         <LinkDialog model={model} item={doorItem(model, dialog.id)!} readOnly={readOnly} onClose={() => setDialog({ k: 'doors' })} onCommit={save} toast={toast} />
       )}
