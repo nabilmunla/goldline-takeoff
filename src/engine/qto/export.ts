@@ -3,6 +3,8 @@ import { writeXlsx, nStyle, type XCell, type XSheet, type XStyle } from '../xlsx
 import { measureForUnit } from './units';
 import { addView, billLabel } from './additional';
 import { ADD_SHEET } from '../boqfill';
+import { floorPieces, type FloorPieces } from './floorpieces';
+import { floorOfAtom, lineWaste } from './boqwaste';
 import { subframeOf, subframeTotal } from './subframe';
 import { summarize, atomLinkText, fileLabel } from './finishes';
 import { itemQty, KIND_LABEL, itemKindLabel, wallTypeOf, tagOwn, tagBase, hasTagOwn, isConcWall, concWallH, MEASURE_LABEL, MEASURE_UNIT, MEASURE_BASE, mirrorPath, type QtoModel, headingPath, flattenMirror, beamTypeOf, openingSize, isLineKind, LINTEL_DEFAULT, sheetTitle, countsAs, type ItemQty, type Measure, type TItem } from './model';
@@ -57,6 +59,11 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
   // (v0.24 an area with a height: columns of its own at the end, only in a job that has one - the file is as it was else)
   const walls = items.some((it) => it.ah);
   const wallCols = (it: TItem, q: ItemQty): XCell[] => (!walls ? [] : [it.ah ?? null, q.warea !== undefined ? { v: r3(q.warea), s: nA } : null, it.ah ? (countsAs(it) === 'warea' ? 'Wall area' : 'Plan area') : null]);
+  // (v0.26 the wastage of floors counted in tiles / slabs: a column at the end, only when there is one)
+  const tiles = new Map<string, FloorPieces>(), untold = new Map<string, FloorPieces>();
+  for (const it of m.items) { const f = !it.priv && !m.fin.roomById.get(it.rm ?? '')?.it.priv ? floorPieces(m, it.id) : null; if (f) (f.state === 'ok' ? tiles : untold).set(it.id, f); }
+  const pc = (w: number | undefined): XCell => (w === undefined ? null : { v: Math.round(w * 1000) / 1000, s: 'pct' });
+  const wh: XCell[] = tiles.size ? [{ v: 'Tile wastage %', s: 'h' }] : [], ww = tiles.size ? [12] : [];
   const wallHead: XCell[] = walls ? [{ v: 'Height of an area (m)', s: 'h' }, { v: 'Wall area (m²)', s: 'h' }, { v: 'Counts as', s: 'h' }] : [];
   // 1. by take-off
   const s1: XCell[][] = [...title('Take-offs'), [
@@ -65,7 +72,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
     { v: 'Openings deducted (m²)', s: 'h' }, { v: 'Height (m)', s: 'h' }, { v: 'Thickness (m)', s: 'h' }, { v: 'Multiplier', s: 'h' }, { v: 'Waste %', s: 'h' },
     { v: 'Linked to', s: 'h' }, { v: 'Not scaled', s: 'h' }, { v: 'Not counted', s: 'h' },
     { v: 'Doors (nr)', s: 'h' }, { v: 'Other openings (nr)', s: 'h' }, { v: 'Lintels (nr)', s: 'h' }, { v: 'Lintels (m)', s: 'h' }, { v: 'Lintels (m³)', s: 'h' },
-    { v: 'Formwork (m²)', s: 'h' }, { v: 'Steel (kg)', s: 'h' }, { v: 'Without a type (m / columns)', s: 'h' }, ...wallHead,
+    { v: 'Formwork (m²)', s: 'h' }, { v: 'Steel (kg)', s: 'h' }, { v: 'Without a type (m / columns)', s: 'h' }, ...wallHead, ...wh,
   ]];
   const offPage = new Map<string, number>();
   for (const list of m.offPageShapes.values()) for (const s of list) offPage.set(s.ti, (offPage.get(s.ti) ?? 0) + 1);
@@ -80,7 +87,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
       it.kind === 'wall' ? r3(q.doors) : null, it.kind === 'wall' ? r3(q.opens) : null,
       it.kind === 'wall' ? r3(q.lcnt) : null, it.kind === 'wall' ? { v: r3(q.llen), s: nL } : null, it.kind === 'wall' ? { v: r3(q.lvol), s: nV } : null,
       it.kind === 'beam' || it.sk ? { v: r3(q.form), s: nA } : null, it.kind === 'beam' || it.sk ? { v: r3(q.kg), s: 'n2' } : null, (it.kind === 'beam' || it.sk === 'shear' || it.sk === 'rw') && q.untyped ? { v: r3(q.untyped), s: nL } : it.sk === 'col' && q.untyped ? q.untyped + ' column(s) without a type' : null,
-      ...wallCols(it, q),
+      ...wallCols(it, q), ...(tiles.size ? [pc(it.kind === 'room' ? undefined : tiles.get(it.id)?.waste)] : []),
     ]);
   }
 
@@ -105,7 +112,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
   }
 
   const sheets: XSheet[] = [
-    { name: 'Take-offs', rows: s1, header: 4, widths: [22, 34, 9, 8, 11, 12, 12, 12, 13, 14, 10, 12, 10, 9, 60, 24, 30, 10, 12, 11, 11, 12, 13, 11, 16, ...(walls ? [12, 13, 11] : [])] },
+    { name: 'Take-offs', rows: s1, header: 4, widths: [22, 34, 9, 8, 11, 12, 12, 12, 13, 14, 10, 12, 10, 9, 60, 24, 30, 10, 12, 11, 11, 12, 13, 11, 16, ...(walls ? [12, 13, 11] : []), ...ww] },
     { name: 'By sheet', rows: s2, header: 4, widths: [44, 22, 34, 8, 11, 12, 12, ...(walls ? [12, 13, 11] : [])] },
   ];
 
@@ -204,7 +211,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
   if (m.boqById.size) {
     const s3: XCell[][] = [...title('BOQ lines with take-off quantities'), [
       { v: 'Section', s: 'h' }, { v: 'Ref', s: 'h' }, { v: 'Description', s: 'h' }, { v: 'Unit', s: 'h' }, { v: 'BOQ qty', s: 'h' }, { v: 'Take-off qty', s: 'h' },
-      { v: 'Difference', s: 'h' }, { v: 'Difference %', s: 'h' }, { v: 'From', s: 'h' },
+      { v: 'Difference', s: 'h' }, { v: 'Difference %', s: 'h' }, { v: 'From', s: 'h' }, ...wh,
     ]];
     // in the BOQ's own order (as on the screen), not the order the lines reached this PC
     for (const b of flattenMirror(m)) {
@@ -215,10 +222,10 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
       s3.push([
         mirrorPath(m, b.id), b.ref, b.desc, b.unit, b.qty !== null ? { v: b.qty, s: 'n2' } : null, { v: r3(t.total), s: nU(b.unit, t.total) },
         diff !== null ? { v: r3(diff), s: nU(b.unit, diff) } : null, diff !== null && b.qty ? { v: r2(diff / b.qty * 10000) / 10000, s: 'pct' } : null,
-        t.parts.map((p) => `${p.item.name} (${MEASURE_LABEL[p.link.q]}${p.link.f !== 1 ? ' ×' + p.link.f : ''}: ${shown(p.v, p.link.q)} ${MEASURE_UNIT[p.link.q]})`).join('; '),
+        t.parts.map((p) => `${p.item.name} (${MEASURE_LABEL[p.link.q]}${p.link.f !== 1 ? ' ×' + p.link.f : ''}: ${shown(p.v, p.link.q)} ${MEASURE_UNIT[p.link.q]})`).join('; '), ...(tiles.size ? [pc(lineWaste(m).get(b.id))] : []),
       ]);
     }
-    sheets.push({ name: 'BOQ', rows: s3, header: 4, widths: [40, 9, 60, 7, 12, 13, 12, 12, 70] });
+    sheets.push({ name: 'BOQ', rows: s3, header: 4, widths: [40, 9, 60, 7, 12, 13, 12, 12, 70, ...ww] });
   }
   const lineText = (id: string) => { const b = m.boqById.get(id); return b ? (b.ref ? b.ref + ' ' : '') + b.desc : '(line removed)'; };
   // an additional item is no temporary line: the words of the filled copy (boqfill ADD_SHEET), as the estimate has the line now
@@ -245,7 +252,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
   if (m.fin && (m.fin.atoms.length || m.fin.uncoded.length)) {
     const fRows: XCell[][] = [...title('Finishes - one row per room × finish (Times included)'), [
       { v: 'Heading', s: 'h' }, { v: 'Room', s: 'h' }, { v: 'Description', s: 'h' }, { v: 'Finish type', s: 'h' }, { v: 'Finish', s: 'h' }, { v: 'Code', s: 'h' },
-      { v: 'Quantity', s: 'h' }, { v: 'Unit', s: 'h' }, { v: 'Times', s: 'h' }, { v: 'BOQ link', s: 'h' }, { v: 'Note', s: 'h' },
+      { v: 'Quantity', s: 'h' }, { v: 'Unit', s: 'h' }, { v: 'Times', s: 'h' }, { v: 'BOQ link', s: 'h' }, { v: 'Note', s: 'h' }, ...wh,
     ]];
     const nQ = (unit: string, x: number): XStyle => (unit === 'm' ? nL : unit === 'm³' ? nV : unit === 'nr' ? nC(x) : unit === 'kg' ? 'n2' : nA);
     const byId = new Map([...m.fin.atoms, ...m.fin.uncoded].map((a) => [a.id, a]));
@@ -254,14 +261,14 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
       { v: r3(a.qty), s: nQ(a.unit, a.qty) }, a.unit, times !== null && times !== 1 ? times : null,
       a.code ? atomLinkText(m, a) || 'not linked' : 'no code (not in the summary)',
       [a.flags.includes('over') ? 'deductions larger than the finish: 0' : '', a.flags.includes('twoLinks') ? 'under two links: counted in the older' : '',
-        a.role === 'link' && (m.fin.qty.get(a.room)?.timesDiffer ?? []).includes(a.src[1] ?? '') ? 'Times differs from the room’s (×' + (m.fin.roomById.get(a.room)?.times ?? 1) + ')' : ''].filter(Boolean).join('; ') || null,
+        a.role === 'link' && (m.fin.qty.get(a.room)?.timesDiffer ?? []).includes(a.src[1] ?? '') ? 'Times differs from the room’s (×' + (m.fin.roomById.get(a.room)?.times ?? 1) + ')' : ''].filter(Boolean).join('; ') || null, ...(tiles.size ? [pc(tiles.get(floorOfAtom(m, a.id) ?? '')?.waste)] : []),
     ]);
     for (const r of m.fin.rooms) {
       if (r.it.priv) continue;
       for (const f of m.fin.qty.get(r.id)?.finishes ?? []) { const a = byId.get(r.id + '/' + f.key); if (a) row(a, f.role === 'link' ? null : r.times); }
     }
     for (const it of items) { const a = byId.get(it.id); if (a && a.role === 'takeoff') row(a, null); }
-    sheets.push({ name: 'Finishes', rows: fRows, header: 4, widths: [30, 26, 24, 14, 34, 12, 13, 7, 8, 50, 34] });
+    sheets.push({ name: 'Finishes', rows: fRows, header: 4, widths: [30, 26, 24, 14, 34, 12, 13, 7, 8, 50, 34, ...ww] });
     const cRows: XCell[][] = [...title('Finishes - total per code'), [
       { v: 'Code', s: 'h' }, { v: 'Unit', s: 'h' }, { v: 'Total', s: 'h' }, { v: 'Linked', s: 'h' }, { v: 'Not linked', s: 'h' }, { v: 'Rooms', s: 'h' }, { v: 'Linked to', s: 'h' }, { v: 'Note', s: 'h' },
     ]];
@@ -277,6 +284,27 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
         [two.has(r.code) ? 'this code is used in more than one unit' : '', r.twoLinks ? 'part of it is under two links (counted in the older)' : ''].filter(Boolean).join('; ') || null]);
     }
     sheets.push({ name: 'Finishes by code', rows: cRows, header: 4, widths: [14, 7, 13, 13, 13, 8, 80, 40] });
+  }
+  // 5. tiles and slabs (v0.26): one row per floor that counts them, then per code and size
+  if (tiles.size || untold.size) {
+    const why = { ok: '', size: 'no size typed', joint: 'no joint typed', outline: 'not drawn', scale: 'a sheet without a scale', many: 'too many pieces along the edges' };
+    const pRows: XCell[][] = [...title('Tiles and slabs - beside the m², which they do not change'), ['Heading', 'Room / take-off', 'Description', 'Finish', 'Code', 'Size (mm)', 'Joint (mm)', 'Floor (m²)', 'Full', 'Cut', 'Offcuts', 'Pieces each', 'Times', 'Pieces', 'To buy (m²)', 'Wastage %', 'Strips of 6 mm or less, or short by 6 mm or less', 'Note'].map((v) => ({ v, s: 'h' as const }))];
+    const sum = new Map<string, { code: string; size: string; n: number; buy: number; laid: number }>();
+    for (const it of m.items) {
+      const f = tiles.get(it.id) ?? untold.get(it.id);
+      if (!f) continue;
+      const room = it.kind === 'room' ? m.fin.roomById.get(it.id) : it.rk === 'add' ? m.fin.roomById.get(it.rm ?? '') : undefined, t = it.tl!, size = t.size ? `${t.size.w}x${t.size.h}` : '', code = it.kind === 'room' ? room?.fc ?? '' : it.fcode ?? '';
+      const head: XCell[] = [headingPath(m, room?.par ?? it.par), room?.name ?? it.name, room?.desc || null, it.kind === 'room' ? 'Floor finish' : it.name, code || null, size || null, t.j];
+      // (ticked and not counted: said, and in no total)
+      if (f.state !== 'ok') { pRows.push([...head, null, null, null, null, null, null, null, null, null, null, 'NOT COUNTED: ' + why[f.state]]); continue; }
+      pRows.push([...head, { v: r3(f.area), s: nA }, f.full, f.cut, t.opt ? 'optimized' : 'not optimized', f.pieces, f.times !== 1 ? f.times : null, f.pieces * f.times, { v: r3(f.buy * f.times), s: nA }, pc(f.waste), f.thin + f.short || null, f.differs !== null ? `the finish is ${r3(f.differs)} m²: something is left in it or deducted that is not on this drawing` : null]);
+      const k = code + '|' + size, s = sum.get(k) ?? { code, size, n: 0, buy: 0, laid: 0 };
+      s.n += f.pieces * f.times; s.buy += f.buy * f.times; s.laid += f.laid * f.times; sum.set(k, s);
+    }
+    pRows.push([], [{ v: 'Total per code and size', s: 'h' }]);
+    if (untold.size) pRows.push([`${untold.size} floor${untold.size > 1 ? 's are' : ' is'} not counted and not in these totals (see Note)`]);
+    for (const s of [...sum.values()].sort((a, b) => a.code.localeCompare(b.code) || a.size.localeCompare(b.size))) pRows.push([null, null, null, null, s.code || 'no code', s.size, null, null, null, null, null, null, null, s.n, { v: r3(s.buy), s: nA }, pc(s.laid > 0 ? (s.buy - s.laid) / s.laid : 0)]);
+    sheets.push({ name: 'Tiles and slabs', rows: pRows, header: 4, widths: [26, 26, 24, 24, 12, 12, 9, 12, 8, 8, 14, 11, 8, 10, 12, 11, 24, 50] });
   }
   return writeXlsx(sheets);
 }

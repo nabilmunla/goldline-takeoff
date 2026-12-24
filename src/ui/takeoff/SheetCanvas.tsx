@@ -33,6 +33,10 @@ import type { Note, Region, Shape, TItem } from '../../engine/qto/model';
 import { rectMove, rectRing } from '../../engine/qto/rectedit';
 import { alignMat, antPhase, applyMat, bitmapLost, circleOf, fsz, hatch, hatches, hexA, invMat, label, LENGTH_KEY, paintStat, parseTypedLength, parseTypedSize, rectOf, segDistTo, SIZE_KEY, sizeLabel, slideOnEdge, smallLabel, turnVec, typedCorner, typedLabel, withNode, type Mat6 } from './canvasDraw';
 import { drawGhostHover, drawGhosts, ghostCorner, ghostNames, ghostUnder, type GhostView } from './canvasGhosts';
+import { drawPieces, piecesShown } from './canvasPieces';
+import { layAlongEdge, layAtCorner, layMoved, type OutlinePieces } from '../../engine/qto/floorpieces';
+import type { Lay } from '../../engine/qto/pieces';
+import { laying } from './laying';
 import { drawCoverage, drawSpot, filterView, spotUnder, type CanvasFilter, type CoverSpot } from './canvasCoverage';
 import { dot, drawName, insidePoint, LINE_STEP, nameKeeper, type NameAt, type NameIn } from './canvasLabels';
 import { ARC_WAITS, hintFor, MoreKeys, NO_SCALE } from './canvasHints';
@@ -252,7 +256,11 @@ export interface SheetCanvasProps {
   /** v0.25.0 the same for an opening: the size each click puts */
   openChip?: { tag: string; onChange: (client: [number, number]) => void } | null;
   /** what is being done (a room step): said on the bar under the drawing, with Done / Cancel */
-  stepBar?: { text: string; onDone: () => void; onCancel: () => void } | null;
+  /** v0.26 an outline's tiles / slabs (null: none) */
+  pieces?: (s: Shape) => OutlinePieces | null;
+  /** v0.26 they are being placed: these outlines', put elsewhere for a look (at), kept (onLay) */
+  laying?: { shapes: Set<string>; at: (s: Shape, lay: Lay) => OutlinePieces | null; onLay: (shape: string, lay: Lay) => void } | null;
+  stepBar?: { text: ReactNode; onDone: () => void; onCancel: () => void } | null;
   /** v0.16.4 a door / an opening dragged along its edge (by its mark or its tag): its new centre */
   onOpeningMove?: (id: string, p: Pt) => void;
   // ---- v0.24 (docs/r024/S-PROPS.md)
@@ -290,6 +298,8 @@ type Drag =
   // (sq: a corner of a rectangle, the others follow - unless Alt is held: free; alt: held when it was grabbed - a click deletes the node)
   | { k: 'vertex'; id: string; ring: number; idx: number; p: Pt; insert: boolean; sx: number; sy: number; moved: boolean; sq?: boolean; free?: boolean; alt?: boolean }
   | { k: 'bend'; id: string; seg: number; p: Pt; sx: number; sy: number; moved: boolean }
+  // (v0.26 a floor's tiles under the hand: at = where they are now)
+  | { k: 'pieces'; id: string; a: Pt; from: OutlinePieces; at: OutlinePieces | null; lay: Lay | null; moved: boolean }
   | { k: 'opening'; id: string; p: Pt; at: Pt | null; sx: number; sy: number; moved: boolean }
   // (ask: a box asked for by boxAsk)
   | { k: 'region'; a: Pt; b: Pt; ask?: boolean }
@@ -832,7 +842,9 @@ export function SheetCanvas(p: SheetCanvasProps) {
       const lwk = it.sw ?? F.lw;
       const labMode = it.lab || F.labels;
       // (v0.16 a room's additional floor / ceiling areas and its manual ceiling: hatched, over the room's fill)
-      const fillMode = flt?.areaOf.has(s.ti) ? 'none' : it.fill || (it.rk === 'add' || it.rk === 'ceil' ? 'hatch' : 'solid');
+      const lay = !!pr.laying?.shapes.has(s.id), tiles = s.k === 'poly' && it.tl?.on && !(dr0 && 'id' in dr0 && dr0.id === s.id && dr0.k !== 'pieces') ? (laid.current?.id === s.id ? laid.current.o : pr.pieces?.(s) ?? null) : null;
+      // (v0.26 a hatched floor with its tiles shown: the plain light fill, two patterns over each other are unreadable)
+      const fillMode = flt?.areaOf.has(s.ti) ? 'none' : it.fill || ((it.rk === 'add' || it.rk === 'ceil') && !(tiles && piecesShown(tiles, v.s)) ? 'hatch' : 'solid');
       const ga = (hiSet && !hiSet.has(s.ti) && !sel ? Math.max(0.12, 1 - F.dim) : 1) * (pr.viewOnly?.has(s.id) ? 0.5 : 1);
       const hov = hoverShape.current === s.id && !sel;
       const stale = pr.stale.has(s.id);
@@ -965,6 +977,12 @@ export function SheetCanvas(p: SheetCanvasProps) {
           // no fill: still a light one while selected / under the pointer, to see what it covers
           ctx.fillStyle = hexA(it.color, fillMode === 'none' ? 0.12 : fa0);
           ctx.fill('evenodd');
+        }
+        if (tiles && (fillMode !== 'none' || sel || lay)) {
+          ctx.save();
+          ctx.transform(...pageMat()); ctx.translate(off[0], off[1]);
+          drawPieces(ctx, tiles, v.s, it.color, sel || lay);
+          ctx.restore();
         }
         ctx.lineJoin = 'round';
         if (hov) { ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 3 + 1.5 * lwk; ctx.stroke(); }
@@ -1869,6 +1887,28 @@ export function SheetCanvas(p: SheetCanvasProps) {
   };
   /** picking edges (room steps): the edge under the pointer */
   const hoverEdge = useRef<{ shape: string; seg: number } | null>(null);
+  /** v0.26 the tiles just put somewhere, drawn there until the take-off as saved comes back */
+  const laid = useRef<{ id: string; o: OutlinePieces } | null>(null);
+  const layT = useRef<{ raf: number; timer: number; ms: number }>({ raf: 0, timer: 0, ms: 0 });
+  /** the floor whose tiles a press here moves: the one inside whose outline, or by whose edge, it is */
+  const layingAt = (raw: Pt): Shape | null => {
+    const l = props.current.laying, mine = l ? props.current.shapes.filter((s) => l.shapes.has(s.id) && canPick(s)) : [], r = 10 / view.current.s;
+    return mine.find((s) => pointInPoly(raw, s.flat)) ?? mine.find((s) => s.flat.some((a, i) => segDistTo(raw, a, s.flat[(i + 1) % s.flat.length]) < r)) ?? null;
+  };
+  const laySoon = (s: Shape, d: Extract<Drag, { k: 'pieces' }>) => {
+    const t = layT.current;
+    const show = () => {
+      t.raf = 0;
+      const l = props.current.laying;
+      if (!l || !d.lay || drag.current !== d) return;
+      const t0 = performance.now(), o = l.at(s, d.lay);
+      t.ms = performance.now() - t0;
+      if (o) { d.at = o; laid.current = { id: s.id, o }; laying.live(s.id, d.lay); redraw(); }
+    };
+    clearTimeout(t.timer);
+    if (t.ms > 8) t.timer = window.setTimeout(show, 60); else if (!t.raf) t.raf = requestAnimationFrame(show);
+  };
+  useEffect(() => { if (!p.laying && drag.current?.k === 'pieces') drag.current = null; if (drag.current?.k !== 'pieces') { laid.current = null; laying.live('', null); redraw(); } }, [p.shapes, p.laying]);
   const edgeUnder = (raw: Pt) => {
     const ep = props.current.edgePick;
     if (!ep) return null;
@@ -2645,6 +2685,14 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if (ask === 'box') { drag.current = { k: 'region', a: raw, b: raw, ask: true }; cv.current!.setPointerCapture(e.pointerId); return; }
     if (ask || gf) { if (gf) pr.onGhost?.(gf); else message('Click inside a dashed room · Esc to stop'); return; }
     if (placing.current && !pr.readOnly) { placeOpening(raw, [e.clientX, e.clientY]); return; }
+    // v0.26 placing tiles: nothing else is picked or moved meanwhile
+    if (pr.laying) {
+      const s = layingAt(raw), from = s && pr.pieces?.(s);
+      if (!s || !from) { message('Press on the floor whose pieces are to move · Enter when done'); return; }
+      drag.current = { k: 'pieces', id: s.id, a: raw, from, at: null, lay: null, moved: false };
+      cv.current!.setPointerCapture(e.pointerId);
+      return;
+    }
     // v0.16 picking a room's edges: a click toggles the edge under it
     if (pr.edgePick && pr.onEdgePick && !pr.readOnly && !pts.current.length) {
       const h = edgeUnder(raw);
@@ -2888,6 +2936,17 @@ export function SheetCanvas(p: SheetCanvasProps) {
       redraw();
       return;
     }
+    if (d?.k === 'pieces') {
+      if (!d.moved && dist(d.a, raw) * view.current.s < SLIP) return;
+      d.moved = true;
+      const s = pr.shapes.find((x) => x.id === d.id);
+      if (!s || !pr.laying) return;
+      d.lay = layMoved(d.from.input, d.from.input.lay!, [raw[0] - d.a[0], raw[1] - d.a[1]], e.altKey ? 0 : 8 / view.current.s);
+      // (once a frame; a floor that takes longer to count is counted when the hand rests: laySoon)
+      laySoon(s, d);
+      return;
+    }
+    if (pr.laying && !d) { const s = layingAt(raw), want = s ? 'move' : 'default'; if (cursor !== want) setCursor(want); return; }
     // a node / an edge dot only moves once the pointer has (a click on it changes nothing)
     if ((d?.k === 'bend' || d?.k === 'vertex') && !d.moved && Math.hypot(cx - d.sx, cy - d.sy) > 3) d.moved = true;
     if (d?.k === 'bend') { d.p = raw; hover.current = null; redraw(); return; }
@@ -2957,6 +3016,26 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if (!d) return;
     if (d.k === 'image') {
       if (d.moved) pr.onImageBox?.(d.id, d.box);
+      redraw();
+      return;
+    }
+    if (d.k === 'pieces') {
+      const s = pr.shapes.find((x) => x.id === d.id), q = d.from.input;
+      if (!s || !pr.laying) return;
+      let lay = d.moved ? d.lay : null;
+      if (!d.moved) {
+        // a click: on a corner (a column's too), on an edge
+        const r = 10 / view.current.s, rings = [s.flat, ...q.minus.map((h) => h.flatMap((x, i): Pt[] => (i % 2 ? [] : [[x, h[i + 1]]])))];
+        let c: Pt | null = null, best = r;
+        for (const ring of [s.pts, ...rings.slice(1)]) for (const p of ring) if (dist(p, d.a) < best) { best = dist(p, d.a); c = p; }
+        if (c) lay = layAtCorner(q, c, q.lay!.deg);
+        else {
+          best = r;
+          for (const ring of rings) ring.forEach((a, i) => { const b = ring[(i + 1) % ring.length], e2 = segDistTo(d.a, a, b); if (e2 < best) { best = e2; lay = layAlongEdge(q, a, b, d.a, q.lay); } });
+          if (!lay) message('Drag them, or click a corner or an edge · Enter when done');
+        }
+      }
+      if (lay) { laid.current = { id: s.id, o: pr.laying.at(s, lay) ?? d.from }; laying.live(s.id, lay); pr.laying.onLay(s.id, lay); }
       redraw();
       return;
     }
@@ -3077,7 +3156,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
 
   const onDouble = (e: React.MouseEvent) => {
     const pr = props.current;
-    if (pr.passive) return;
+    if (pr.passive || pr.laying) return;
     const t = pr.tool;
     if (t === 'select') {
       // v0.16 nodes: double-click a node = delete it; on a line / wall / beam / an area's edge = a new node
@@ -3193,7 +3272,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     // v0.25.0 Ctrl+A: all the shapes shown here (it marked all the words of the window)
     if (ctrl && !e.shiftKey && !e.altKey && (k === 'a' || k === 'A')) {
       consume();
-      if (busy || asking() || placing.current || pr.edgePick) return;
+      if (busy || asking() || placing.current || pr.edgePick || pr.laying) return;
       if (pr.tool !== 'select') { message('Ctrl+A selects all the shapes with the Select tool (V)'); return; }
       const ids = pr.shapes.filter(pickable).map((s) => s.id);
       if (ids.length) pr.onSelect(ids, false);
@@ -3201,7 +3280,11 @@ export function SheetCanvas(p: SheetCanvasProps) {
     }
     if (ctrl) return;
     // v0.16 picking a room's edges: Enter or Esc = done
-    if (pr.edgePick && !busy && (k === 'Enter' || k === 'Escape')) {
+    // (v0.26 Esc in the middle of a drag: back where they were, and still placing)
+    if (drag.current?.k === 'pieces' && (k === 'Escape' || k === 'Enter')) { consume(); if (k === 'Escape') { drag.current = null; clearTimeout(layT.current.timer); laid.current = null; laying.live('', null); redraw(); } return; }
+    // (v0.26 placing tiles: nothing of the take-off is deleted or nudged meanwhile)
+    if (pr.laying && (k === 'Delete' || k === 'Backspace' || k.startsWith('Arrow'))) { consume(); return; }
+    if ((pr.edgePick || pr.laying) && !busy && (k === 'Enter' || k === 'Escape')) {
       consume();
       if (menuRef.current) { setMenu(null); return; }
       pr.stepBar?.onDone();

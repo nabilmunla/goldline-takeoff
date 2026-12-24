@@ -1,4 +1,11 @@
 {
+  "0.26.0": [
+    "New, off until you tick it: \"Count tiles / slabs\" under a room's Floor finish, on an additional floor that is drawn, and on a plain Area. Type the size and the joint (0 = none, for stone) and it counts the pieces, full and cut, and the wastage. The m² never changes.",
+    "Place: from the first corner, with a joint or a piece in the middle, or \"Move or align on the drawing\": drag the pieces, click a corner, or click an edge. Any angle.",
+    "Offcuts: \"Not optimized\" takes a new piece for every cut, \"Optimized\" uses an offcut again where it fits, inside one outline.",
+    "Strips of 6 mm or less, and pieces short by 6 mm or less, are counted and flagged: the layout or the drawing may be wrong.",
+    "The BOQ stays in m². A Wastage column stands beside the lines whose floors count pieces: in the take-off's BOQ, its filled copy and the Excel, which also has a sheet \"Tiles and slabs\"."
+  ],
   "0.25.3": [
     "Some quantities can go up a little: where two doors or openings lie over each other, the part they share now comes off once. It came off twice. The take-off's properties and the room panel say where openings overlap. Update all PCs the same day.",
     "Project settings and a heading's defaults: when take-offs already there have another height, a line under the box offers to change them. One click, and Ctrl+Z brings them back. Nothing changes until you click.",

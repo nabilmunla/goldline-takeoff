@@ -53,6 +53,10 @@ import { findTags, tagKey, type Found, type TagMode, type Word } from '../../eng
 import { useWordGo, wordSearchRunning } from './WordSearch';
 import { countsAs, ITEM_COLORS, overAlignId } from '../../engine/qto/model';
 import { useCopyArea } from './CopyArea';
+import { outlinePieces, takesPieces } from '../../engine/qto/floorpieces';
+import { layText, type Lay } from '../../engine/qto/pieces';
+import { LayingText } from './Pieces';
+import { laying, useLayingItem } from './laying';
 import { DrawingsPanel, ItemsPanel, BoqPanel, NotesPanel } from './Panels';
 import { onRevealInBoq } from './boqnav';
 import type { EstEdit } from './BoqTab';
@@ -861,7 +865,8 @@ export function TakeoffView(props: {
   const doorsHidden = useMemo(() => openingsHidden(model, pageShapes, flt.f), [pageShapes, flt.f, model]);
   const canvasFilter = useCanvasFilter(model, flt.f, hiddenItems);
   // 0.24.0 "Copy from the drawing": Annotate ▾, then a box on the sheet
-  const copy = useCopyArea({ engine, dkey: ready?.key ?? null, pg: fpg, page, rot: rotOf(pk), at: pk, tool, shapes: shownShapes, items: model.itemById, name: curDrawing ? [curDrawing.sheet, sheetTitle(curDrawing)].filter(Boolean).join(' - ') : '', toast });
+  const piecesRef = useRef<(s: Shape) => ReturnType<typeof outlinePieces>>(() => null);
+  const copy = useCopyArea({ engine, dkey: ready?.key ?? null, pg: fpg, page, rot: rotOf(pk), at: pk, tool, shapes: shownShapes, items: model.itemById, pieces: (s) => piecesRef.current(s), name: curDrawing ? [curDrawing.sheet, sheetTitle(curDrawing)].filter(Boolean).join(' - ') : '', toast });
   /** v0.16 (e) shown, but this person may not change them: drawn lighter, can be selected and looked at */
   const viewOnly = useMemo(() => new Set(eyeShapes.filter((x) => !mayEdit(model, x, me.username, mayEditOthers)).map((x) => x.id)), [eyeShapes, model, me.username, mayEditOthers]);
   const viewOnlyRef = useRef(viewOnly);
@@ -1311,6 +1316,42 @@ export function TakeoffView(props: {
     const m = stepRef.current;
     if (m && m.part && (m.k === 'addLine' || m.k === 'addArea' || m.k === 'ceil' || m.k === 'pickLine' || m.k === 'misc') && !model.itemById.has(m.part)) endStep({ restore: true });
   }, [model]);
+  // v0.26 tiles / slabs: each outline's, worked out once for the take-off as it is
+  const piecesOf = useMemo(() => {
+    const got = new Map<string, ReturnType<typeof outlinePieces>>();
+    return (s: Shape) => { let o = got.get(s.id); if (o === undefined) { const it = model.itemById.get(s.ti); got.set(s.id, (o = it?.tl?.on && takesPieces(model, it) ? outlinePieces(model, it, s) : null)); } return o; };
+  }, [model]);
+  piecesRef.current = piecesOf;
+  // (placing them: asked for by the panel; another tool, sheet or step ends it, as does the tick taken off)
+  const layTi = useLayingItem(), layWas = useRef(new Map<string, string | null>());
+  const layShapes = useMemo(() => (layTi && cur ? model.shapes.filter((s) => s.ti === layTi && s.k === 'poly' && s.dwg === cur.dwg && s.pg === cur.pg && mayEdit(model, s, me.username, mayEditOthers)) : []), [layTi, model, cur?.dwg, cur?.pg, mayEditOthers]);
+  useEffect(() => () => laying.stop(), []);
+  useEffect(() => {
+    if (!layTi) return;
+    if (readOnly || session.readOnly) { laying.stop(); return; }
+    if (stepRef.current) endStep();
+    if (tool !== 'select') setTool('select');
+    const all = modelRef.current.shapes.filter((s) => s.ti === layTi && s.k === 'poly');
+    const mine = all.filter(canEditShape);
+    layWas.current = new Map(mine.map((s) => [s.id, s.tlp ? layText(s.tlp) : null]));
+    if (!mine.length) { if (all.length) toast(lockedMsg(all)); laying.stop(); return; }
+    if (!layShapes.length) openSheet(mine[0].dwg, mine[0].pg);
+  }, [layTi]);
+  // (another take-off picked in the list: these are done)
+  useEffect(() => { if (layTi && selRows.size && !selRows.has(layTi)) laying.stop(); }, [selRows]);
+  useEffect(() => { if (layTi && (tool !== 'select' || !!step || !model.itemById.get(layTi)?.tl?.on)) laying.stop(); }, [tool, step, model]);
+  const layPk = useRef(pk);
+  useEffect(() => { if (layTi && layPk.current !== pk && !layShapes.length) laying.stop(); layPk.current = pk; }, [pk]);
+  const layCtl = useMemo(() => ({
+    shapes: new Set(layShapes.map((s) => s.id)),
+    at: (s: Shape, lay: Lay) => { const it = model.itemById.get(s.ti); return it ? outlinePieces(model, it, s, lay) : null; },
+    onLay: (shape: string, lay: Lay) => { commit([[shape, 'tlp', layText(lay)]], 'Placed the tiles'); },
+  }), [layShapes, model]);
+  const endLaying = (cancel: boolean) => {
+    // (back to where they were when it started, whatever was undone meanwhile)
+    if (cancel) { const back = modelRef.current.shapes.flatMap((s): Op[] => { const was = layWas.current.get(s.id); return was !== undefined && was !== (s.tlp ? layText(s.tlp) : null) ? [[s.id, 'tlp', was]] : []; }); if (back.length) commit(back, 'Tiles back where they were'); }
+    laying.stop();
+  };
   /** what a step is doing, on the bar under the drawing */
   const stepText = (m: RoomMode): string => {
     const room = model.itemById.get(m.room)?.name ?? 'the room';
@@ -2669,7 +2710,9 @@ export function TakeoffView(props: {
               edgePick={offView ? null : stepEdges}
               onEdgePick={onDrawing((shape: string, seg: number) => { if (stepEdges) { if (stepEdges.flag === 'line') pickLine(shape, seg); else toggleEdge(shape, seg, stepEdges.flag); } })}
               rail={offView ? null : rail}
-              stepBar={step ? { text: stepText(step), onDone: () => endStep({ restore: true }), onCancel: () => endStep({ restore: true, cancel: true }) } : null}
+              pieces={piecesOf}
+              laying={layTi && layShapes.length && !offView ? layCtl : null}
+              stepBar={layTi && layShapes.length ? { text: <LayingText model={model} />, onDone: () => endLaying(false), onCancel: () => endLaying(true) } : step ? { text: stepText(step), onDone: () => endStep({ restore: true }), onCancel: () => endStep({ restore: true, cancel: true }) } : null}
               openings={offView ? [] : pageOpenings}
               segHi={segHi}
               segTag={segTag}

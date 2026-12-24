@@ -37,6 +37,8 @@ import { MultiProps } from './MultiProps';
 import { WordSearch } from './WordSearch';
 import { countedWhere, isOpening } from './counted';
 import { numbered } from '../../engine/qto/finishes';
+import { PiecesBlock } from './Pieces';
+import { takesPieces } from '../../engine/qto/floorpieces';
 import { AreaCounts, AreaFields, UseWallArea, lostHeight, measureName } from './AreaHeight';
 import type { Hidden } from '../../engine/qto/listops';
 import { OpeningNote } from './OpeningNote';
@@ -735,6 +737,7 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
           </div>
           {conc && it.waste > 0 && <p className="hint" data-wastehint>The waste goes on the formwork and the steel too.</p>}
           {it.kind === 'area' && !it.sk && <AreaCounts model={model} it={it} ro={ro} onCommit={p.onCommit} />}
+          {it.kind === 'area' && takesPieces(model, it) && <PiecesBlock model={model} it={it} ro={ro} onCommit={p.onCommit} />}
           {it.ah && <UseWallArea model={model} items={[it]} ro={roLink || ro} onCommit={p.onCommit} />}
 
           {(it.kind === 'wall' || canDeduct) && <h5 className="qd-gh" data-grp="ded">Deductions</h5>}

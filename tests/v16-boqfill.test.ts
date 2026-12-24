@@ -12,7 +12,7 @@ import { analyseFile, planToOps } from '../src/engine/boqimport';
 import { buildModel } from '../src/engine/boq';
 import { Store } from '../src/engine/store';
 import type { Op } from '../src/engine/types';
-import { targetsFromBoq, targetsFromMirror, fillWorkbook, filledName, QS_HEAD, DIFF_HEAD, ADD_SHEET } from '../src/engine/boqfill';
+import { targetsFromBoq, targetsFromMirror, fillWorkbook, filledName, QS_HEAD, DIFF_HEAD, ADD_SHEET, WASTE_HEAD } from '../src/engine/boqfill';
 import { mirrorOps } from '../src/engine/qto/bridge';
 import { buildQtoModel } from '../src/engine/qto/model';
 
@@ -153,4 +153,16 @@ test('filled copy: the two new columns get a readable width, the client’s own 
   const out = widenCols(own, ['G', 'H'], 16);
   assert.match(out, /<col min="1" max="2" width="30" customWidth="1"\/><col min="7" max="7" width="16" customWidth="1"\/><col min="8" max="8" width="5" customWidth="1"\/>/, 'sorted; their H width kept');
   assert.equal(widenCols(out, ['G', 'H'], 16), out, 'twice: no change');
+});
+
+test('v0.26 tiles: a wastage column between the total and the difference, only when a line has one', () => {
+  const { bytes, model } = project(), t = targetsFromBoq(model)[0], plain = readXlsx(fillWorkbook(bytes, t).bytes).sheet('Bill 2 - Concrete');
+  t.lines.find((l) => l.ref === '2.4')!.waste = 0.1411; t.adds[0].waste = 0.07;
+  const r = fillWorkbook(bytes, t), wb = readXlsx(r.bytes), s = wb.sheet('Bill 2 - Concrete');
+  assert.deepEqual([7, 8, 9].map((c) => s.rows.get(3)?.[c]?.v), [QS_HEAD, WASTE_HEAD, DIFF_HEAD]);
+  assert.deepEqual([7, 8, 9].map((c) => s.rows.get(8)?.[c]?.v), [605.5, 14.1, -4.5]);
+  assert.deepEqual([s.rows.get(8)?.[7]?.v, s.rows.get(8)?.[9]?.v], [plain.rows.get(8)?.[7]?.v, plain.rows.get(8)?.[8]?.v], 'total and difference as without it');
+  assert.equal(s.rows.get(5)?.[8]?.v, undefined);
+  const add = wb.sheet(ADD_SHEET); assert.ok(Object.values(add.rows.get(3)!).some((c) => c?.v === WASTE_HEAD)); assert.ok(Object.values(add.rows.get(4)!).some((c) => c?.v === 7));
+  assert.throws(() => fillWorkbook(r.bytes, t), /filled copy/i, 'still known as a filled copy');
 });

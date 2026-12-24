@@ -7,6 +7,7 @@ import type { Op } from '../types';
 import { toFlat, hasArcs, splitArc, dist, type Pt } from './geometry';
 import { ITEM_COLORS, nearestSeg, doorTagKey, SK_KIND, tagOwn, withTagOwn, type SegOwn, type StructKind, type Kind, type QtoModel, type Shape, type ShapeKind, type Measure, type Opening, type TItem } from './model';
 import type { Template } from './templates';
+import { layText, pieceSetOps } from './pieces';
 import { endOf, headingForGroup } from './headings';
 import { deleteRoomOps, duplicateRoomOps } from './roomops';
 import { commonest, mergeMarks, type MarkReader, type MarkSizes, type SizeIn } from './schedmarks';
@@ -132,9 +133,11 @@ const shift = (pts: Pt[], dx: number, dy: number): Pt[] => pts.map(([x, y]) => [
  * leave cut-outs behind where the outline was before a move. Whole, the later edit wins
  * cleanly.
  */
-function geomOps(s: Pick<Shape, 'id' | 'k' | 'pts' | 'b' | 'holes'> & { sg?: (string | null)[] }, g: { pts?: Pt[]; b?: number[]; holes?: Pt[][]; sg?: (string | null)[] }): Op[] {
+function geomOps(s: Pick<Shape, 'id' | 'k' | 'pts' | 'b' | 'holes' | 'tlp'> & { sg?: (string | null)[] }, g: { pts?: Pt[]; b?: number[]; holes?: Pt[][]; sg?: (string | null)[]; /** all of it goes elsewhere */ moved?: boolean }): Op[] {
   const pts = g.pts ?? s.pts;
   const ops: Op[] = [[s.id, 'p', J(toFlat(pts))]];
+  // (v0.26 its tiles are placed from its first corner: they stay where they lie when only that corner goes elsewhere)
+  if (s.tlp && g.pts && !g.moved && pts.length && (pts[0][0] !== s.pts[0][0] || pts[0][1] !== s.pts[0][1])) ops.push([s.id, 'tlp', layText({ ...s.tlp, dx: s.tlp.dx + s.pts[0][0] - pts[0][0], dy: s.tlp.dy + s.pts[0][1] - pts[0][1] })]);
   if (s.k === 'pt') return ops;
   ops.push(bulOp(s.id, s.k, g.b ?? bulgesOf({ k: s.k, pts, b: s.b }), pts.length));
   // (the tags too, whenever there are any: they belong to the segments)
@@ -154,7 +157,7 @@ export const geomTagsOps = (s: Shape, sg: (string | null)[]): Op[] => geomOps(s,
 export function moveShapesOps(shapes: Shape[], dx: number, dy: number, openings?: Map<string, Opening[]>): Op[] {
   const ops: Op[] = [];
   for (const s of shapes) {
-    ops.push(...geomOps(s, { pts: shift(s.pts, dx, dy), holes: s.holes.map((h) => shift(h, dx, dy)) }));
+    ops.push(...geomOps(s, { moved: true, pts: shift(s.pts, dx, dy), holes: s.holes.map((h) => shift(h, dx, dy)) }));
     // (v0.25 a column placed from its mark and dragged on its own: put in its place by hand)
     if (s.mk && shapes.length === 1) ops.push([s.id, 'mk', false]);
     for (const o of openings?.get(s.id) ?? []) ops.push([o.id, 'x', r2(o.x + dx)], [o.id, 'y', r2(o.y + dy)]);
@@ -181,6 +184,7 @@ export function copyShapesOps(shapes: Shape[], to: { dwg: string; pg: number; rv
     if (s.sp) r.ops.push([r.id, 'sp', s.sp]);
     // (v0.18.3 a door counter's point keeps its door: the copy counts the doors it shows - BUG-002)
     if (s.door) r.ops.push([r.id, 'door', s.door]);
+    if (s.tlp) r.ops.push([r.id, 'tlp', layText(s.tlp)]);
     if (s.xo) r.ops.push([r.id, 'xo', made?.get(s.xo) ?? s.xo]);
     made?.set(s.id, r.id);
     ops.push(...r.ops);
@@ -706,6 +710,7 @@ export function duplicateItemOps(m: QtoModel, ti: string, owner: string, opts: {
   if (it.mesh) ops.push([id, 'mesh', true]);
   if (it.fdx) ops.push([id, 'fdx', true]);
   if (it.dfw) ops.push([id, 'dfw', true]);
+  ops.push(...pieceSetOps(id, it.tl));
   for (const f of ['cst', 'tr', 'ri', 'wvh', 'blt', 'blx'] as const) { const v = it[f]; if (v !== null && v !== undefined) ops.push([id, f, v]); }
   for (const f of ['wb', 'wsd', 'bln', 'pe'] as const) if (it[f]) ops.push([id, f, true]);
   if (it.wfc === 2) ops.push([id, 'wfc', 2]);

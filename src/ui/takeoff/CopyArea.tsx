@@ -7,6 +7,8 @@ import { createPortal } from 'react-dom';
 import { gt } from '../api';
 import { notWritten } from './exported';
 import type { TItem, Shape } from '../../engine/qto/model';
+import type { OutlinePieces } from '../../engine/qto/floorpieces';
+import { drawPieces } from './canvasPieces';
 import type { Box } from '../../engine/qto/geometry';
 import { writeXlsx } from '../../engine/xlsxwrite';
 import { wordsIn, turnWords, turnRules, textRunsUp, ruleLengths, rulesFromPixels, makeTable, tableSheet, toTsv, toHtml, rowList, type PageTable } from '../../engine/qto/pagetable';
@@ -33,6 +35,8 @@ export interface CopyFrom {
   /** the take-off's shapes shown on it, for the picture "with the take-off" */
   shapes: Shape[];
   items: ReadonlyMap<string, TItem>;
+  /** v0.26 an outline's tiles / slabs */
+  pieces?: (s: Shape) => OutlinePieces | null;
   /** the sheet's name, for the names of files */
   name: string;
   toast: (t: ReactNode) => void;
@@ -72,7 +76,7 @@ async function drawBox(engine: PdfEngine, dkey: string, pg: number, box: Box, s:
 }
 
 /** the take-off's shapes over the picture, plainly: what is measured where */
-function drawShapes(cv: HTMLCanvasElement, box: Box, s: number, shapes: Shape[], items: ReadonlyMap<string, TItem>) {
+function drawShapes(cv: HTMLCanvasElement, box: Box, s: number, shapes: Shape[], items: ReadonlyMap<string, TItem>, pieces?: (s: Shape) => OutlinePieces | null) {
   const ctx = cv.getContext('2d')!;
   ctx.save();
   ctx.setTransform(s, 0, 0, s, -Math.floor(box.x0 * s), -Math.floor(box.y0 * s));
@@ -90,7 +94,7 @@ function drawShapes(cv: HTMLCanvasElement, box: Box, s: number, shapes: Shape[],
       ring.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       if (sh.k === 'poly') ctx.closePath();
     }
-    if (sh.k === 'poly') { ctx.globalAlpha = 0.25; ctx.fill('evenodd'); ctx.globalAlpha = 1; }
+    if (sh.k === 'poly') { ctx.globalAlpha = 0.25; ctx.fill('evenodd'); ctx.globalAlpha = 1; const o = pieces?.(sh); if (o) drawPieces(ctx, o, s, color, false); }
     ctx.lineWidth = sh.k === 'poly' ? 1 : 2;
     ctx.stroke();
   }
@@ -209,7 +213,7 @@ function Bar({ f, box, onAgain, onClose }: { f: CopyFrom; box: Box; onAgain: () 
 
   const picture = async (scale: number) => {
     const cv = await drawBox(f.engine!, f.dkey!, f.pg, box, scale);
-    if (marks) drawShapes(cv, box, scale, f.shapes, f.items);
+    if (marks) drawShapes(cv, box, scale, f.shapes, f.items, f.pieces);
     return turned(cv, f.rot);
   };
   useEffect(() => {

@@ -12,6 +12,8 @@
 import { FilledCopyDialog } from '../FilledCopy';
 import { allWins } from '../popout';
 import { targetsFromMirror } from '../../engine/boqfill';
+import { lineWaste } from '../../engine/qto/boqwaste';
+import { wasteText } from '../../engine/qto/floorpieces';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { menuOpened } from './ListBits';
 import type { Op } from '../../engine/types';
@@ -320,8 +322,8 @@ export function BoqTab(p: BoqTabProps) {
   const addElsewhere = show !== 'add' && addMatch ? model.dummies.filter((d) => { const st = dummyState(model, d, boqHere); if (st !== 'add' && st !== 'open' && st !== 'relinked') return false; const v = addView(model, d); return addMatch(v.ref + ' ' + v.desc + ' ' + v.loc + ' ' + v.by + ' ' + billLabel(model, v.bill)); }).length : 0;
 
   return (
-    <div className="qto-boq v16" style={{ '--bq-boq': figs.boq + 'px', '--bq-to': figs.to + 'px' } as CSSProperties}>
-      {fill && <FilledCopyDialog targets={targetsFromMirror(model.boqById.values(), model.boqImports, lineTotals(model), splitTargets(model))} from="takeoff" others={otherUnits(model)} nameOf={p.filterCtl.nameOf} onClose={() => setFill(false)} />}
+    <div className={'qto-boq v16' + (lineWaste(model).size ? ' wst26' : '')} style={{ '--bq-boq': figs.boq + 'px', '--bq-to': figs.to + 'px' } as CSSProperties}>
+      {fill && <FilledCopyDialog targets={targetsFromMirror(model.boqById.values(), model.boqImports, lineTotals(model), splitTargets(model), lineWaste(model))} from="takeoff" others={otherUnits(model)} nameOf={p.filterCtl.nameOf} onClose={() => setFill(false)} />}
       {p.linkBox}
       {!has && (
         <div className="qto-boqnote">
@@ -366,7 +368,7 @@ export function BoqTab(p: BoqTabProps) {
           ) : (
             <>
               <FilterSign people ctl={p.filterCtl} model={model} where="boq" />
-              <div className="bq-head"><span>Ref</span><span>Description</span><span className="r">BOQ</span><span className="r">Take-off</span></div>
+              <div className="bq-head"><span>Ref</span><span>Description</span><span className="r">BOQ</span><span className="r">Take-off</span>{lineWaste(model).size > 0 && <span className="r" title="Of the tiles / slabs on the floors linked here: thrown away ÷ laid. It is in no quantity">Wastage</span>}</div>
               <div className="bq-listwrap">
               {crumb && scroll.top >= ROW && <div className="bq-crumb" title={crumb}>{crumb}</div>}
               <div className="bq-list" ref={listRef} onScroll={(e) => onScroll(e.currentTarget)}>
@@ -478,6 +480,7 @@ function TreeLine({ r, y, tall, part, who, model, q, on, onToggle, onSel, onLink
             {t !== null ? <Fig v={uq(part ? part.shown : t, b.unit)} unit={b.unit} /> : ''}
             {t !== null && part && <span className="of24">of {uq(part.all, b.unit)}</span>}
           </span>
+          {lineWaste(model).has(b.id) && <span className="r num wp26" data-boqwaste>{wasteText(lineWaste(model).get(b.id)!)}</span>}
         </>
       )}
     </div>

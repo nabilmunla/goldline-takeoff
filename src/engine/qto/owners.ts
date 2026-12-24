@@ -11,6 +11,7 @@
 import type { Op } from '../types';
 import { itemQty, mainMeasure, measureOf, type Measure, type QtoModel, type Shape, type TItem } from './model';
 import { ROOM_SETTING_FIELDS } from './rooms';
+import { PIECE_FIELDS } from './pieces';
 import { codeKey, covers, type FinFilter } from './finishes';
 
 export const CO = 'co:';
@@ -77,7 +78,7 @@ export function peopleWithShapes(m: Pick<QtoModel, 'itemById' | 'shapes'>): { us
 /** the fields that are a shape's measurement: changing one changes the shape */
 // (v0.18.3 an element's own figures, its own type, a stair landing, a counted door are its measurement too:
 //  someone else changing them is refused or made joint owner like any change - BUG-006)
-const CONTENT = new Set(['p', 'b', 'holes', 'sg', 'k', 'del', 'ti', 'm', 'xw', 'xd', 'xt', 'xh', 'xr', 'xn', 'sp', 'mt', 'door',
+const CONTENT = new Set(['p', 'b', 'holes', 'sg', 'k', 'del', 'ti', 'm', 'tlp', 'xw', 'xd', 'xt', 'xh', 'xr', 'xn', 'sp', 'mt', 'door',
   // (v0.24 the outline a ceiling on another sheet is for: the room it is compared with)
   'xo',
   // (v0.25 a column at its centre or not: the beams at it go by that)
@@ -98,10 +99,10 @@ const shapeIndex = (m: Pick<QtoModel, 'shapes'>) => {
  */
 /** a room's measurement (v0.16): its settings and Times; an additional finish's / ceiling area's; a take-off's link to it */
 // (v0.16.3 its name, description and heading too: what a Finishes Summary link picks rooms by)
-const ROOM_FIELDS = new Set<string>([...ROOM_SETTING_FIELDS, 'x', 'name', 'desc', 'par', 'cnn', 'cnv']);
+const ROOM_FIELDS = new Set<string>([...ROOM_SETTING_FIELDS, ...PIECE_FIELDS, 'x', 'name', 'desc', 'par', 'cnn', 'cnv']);
 /** a sheet's scale (and its viewports'): every shape on it changes (v0.16.3) */
 const PAGE_SCALE = new Set(['sc', 'scy', 'scy0']);
-const PART_FIELDS = new Set(['h', 'bl', 'rded', 'full', 'fcode', 'rcat', 'rm', 'rk', 'del', 'ak', 'lv', 'fa', 'fac', 'bh', 'bp', 'wa']);
+const PART_FIELDS = new Set<string>([...PIECE_FIELDS, 'h', 'bl', 'rded', 'full', 'fcode', 'rcat', 'rm', 'rk', 'del', 'ak', 'lv', 'fa', 'fac', 'bh', 'bp', 'wa']);
 const LINK_FIELDS = new Set(['rded', 'rh', 'rcat', 'rm', 'rk']);
 
 /**

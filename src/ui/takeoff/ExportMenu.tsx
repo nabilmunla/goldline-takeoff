@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import type { QtoModel } from '../../engine/qto/model';
 import { lineTotals, otherUnits } from '../../engine/qto/additional';
 import { targetsFromMirror } from '../../engine/boqfill';
+import { lineWaste } from '../../engine/qto/boqwaste';
 import { splitTargets } from '../../engine/qto/peoplesplit';
 import { FilledCopyDialog } from '../FilledCopy';
 import { Popover } from './Popover';
@@ -36,7 +37,7 @@ export function ExportMenu({ model, sharing, onQuantities, onCombined, words, na
         {line('boq', 'Consultant’s BOQ, filled (Excel)…', boq ? 'A new copy of the consultant’s own Excel BOQ with what this take-off measured (their file is never changed)' : none, () => setFill(true), !boq)}
         {sharing > 1 && line('all', '…all take-offs on this BOQ', boq ? `The same, with the ${sharing} take-offs on this BOQ added up` : none, onCombined, !boq)}
       </Popover>
-      {fill && <FilledCopyDialog targets={targetsFromMirror(model.boqById.values(), model.boqImports, lineTotals(model), splitTargets(model))} from="takeoff" others={otherUnits(model)} nameOf={nameOf} onClose={() => setFill(false)} />}
+      {fill && <FilledCopyDialog targets={targetsFromMirror(model.boqById.values(), model.boqImports, lineTotals(model), splitTargets(model), lineWaste(model))} from="takeoff" others={otherUnits(model)} nameOf={nameOf} onClose={() => setFill(false)} />}
     </>
   );
 }

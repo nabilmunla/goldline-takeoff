@@ -117,9 +117,9 @@ export interface ImportSheet { name: string; headerRow?: number; cols?: Partial<
 export interface ImportFile { name: string; sheets: ImportSheet[] }
 
 /** one BOQ line that came from the file */
-export interface FillLine { si: number; row: number; ref: string; desc: string; q0: number | null; qs: number | null; id?: string; /** qs per person (0.24.0; '' = not known): adds up to qs */ who?: Split; unit?: string }
+export interface FillLine { /** v0.26 its tiles' wastage (0.141), take-off projects only */ waste?: number; si: number; row: number; ref: string; desc: string; q0: number | null; qs: number | null; id?: string; /** qs per person (0.24.0; '' = not known): adds up to qs */ who?: Split; unit?: string }
 /** a line the consultant's file doesn't have (an additional item from a QS, a line added in the app) */
-export interface FillAdd { kind: 'qs' | 'app'; bill: string; loc: string; ref: string; desc: string; unit: string; qs: number | null; by: string; id?: string; who?: Split }
+export interface FillAdd { waste?: number; kind: 'qs' | 'app'; bill: string; loc: string; ref: string; desc: string; unit: string; qs: number | null; by: string; id?: string; who?: Split }
 /** one file of one import, with everything to write into its copy */
 export interface FillTarget { key: string; file: ImportFile; lines: FillLine[]; adds: FillAdd[] }
 
@@ -138,6 +138,9 @@ export interface FillResult {
 
 export const QS_HEAD = 'Total Measured Qty';
 export const DIFF_HEAD = 'Difference (QS - BOQ)';
+/** v0.26 beside the total, only when a line of the file has tiles / slabs counted; for information, in no sum */
+export const WASTE_HEAD = 'Tile wastage %';
+const pct1 = (w: number) => Math.round(w * 1000) / 10;
 export const ADD_SHEET = 'Added lines';
 
 /** importId:file:sheet:row (sheet / row may be missing on headings) */
@@ -232,6 +235,8 @@ export function targetsFromMirror(
   imports: Map<string, string>,
   totals: Map<string, number>,
   people?: ReadonlyMap<string, Split>,
+  /** v0.26 boqwaste.ts lineWaste */
+  waste?: ReadonlyMap<string, number>,
 ): FillTarget[] {
   const rows: Row[] = [];
   for (const r of mirror) {
@@ -239,7 +244,9 @@ export function targetsFromMirror(
     // the consultant's quantity at import (a copy made by an older app has none: the BOQ quantity stands in)
     rows.push({ id: r.id, par: r.par, kind: r.bt, src: r.src, ref: r.ref, desc: r.desc, unit: r.unit, q0: r.q0 !== undefined ? r.q0 : r.qty, qs: t === undefined ? null : t, qa: r.qa, loc: r.loc, by: r.qby, gone: false });
   }
-  return targetsOf(rows, parseImports(imports), people);
+  const list = targetsOf(rows, parseImports(imports), people);
+  if (waste?.size) for (const t of list) for (const l of [...t.lines, ...t.adds]) { const w = l.id !== undefined && l.qs !== null ? waste.get(l.id) : undefined; if (w !== undefined) l.waste = w; }
+  return list;
 }
 
 /** a line's shares as they are written, to 3 decimals (a quantity with nobody's name on it: "not known") */
@@ -410,7 +417,7 @@ export function fillWorkbook(bytes: Uint8Array, t: FillTarget, nameOf?: (usernam
   const res: FillResult = { bytes, filled: 0, blank: 0, skipped: [], added: 0, addSheet: null };
   for (const s of wb.sheetNames) if (s.name.startsWith(ADD_SHEET) || t.file.sheets.some((x) => x.name === s.name)) if (isFilledCopy(wb.sheet(s.name).rows as RowCells)) throw new Error(EARLIER);
   const styles = numStyles(files['xl/styles.xml'] ? strFromU8(files['xl/styles.xml']) : '');
-  const people = peopleOf(t, nameOf), heads = [...people.map((p) => p.head), totalHead];
+  const people = peopleOf(t, nameOf), wasted = [...t.lines, ...t.adds].some((l) => l.waste !== undefined), heads = [...people.map((p) => p.head), totalHead, ...(wasted ? [WASTE_HEAD] : [])];
   const bySheet = new Map<number, FillLine[]>();
   for (const l of t.lines) { const at = bySheet.get(l.si); if (at) at.push(l); else bySheet.set(l.si, [l]); }
   const read: { lines: FillLine[]; held: Set<FillLine> }[] = [];
@@ -431,8 +438,8 @@ export function fillWorkbook(bytes: Uint8Array, t: FillTarget, nameOf?: (usernam
     const { cols, useNow, held, headerRow } = columnsNow(lines, ws.rows as RowCells, sp, wb);
     read.push({ lines, held });
     const qc2 = cols.qty!;
-    const qcol = colName(qc2), c1 = lastCol(xml) + 1, ct = c1 + people.length, Q = colName(ct), D = colName(ct + 1);
-    if (ct + 2 > 16384) throw new Error(`The sheet “${sp.name}” is used up to Excel's last column: there is no room for the quantities. Delete the empty columns at its end and save it.`);
+    const qcol = colName(qc2), c1 = lastCol(xml) + 1, ct = c1 + people.length, Q = colName(ct), W = colName(ct + 1), nd = ct + (wasted ? 2 : 1), D = colName(nd);
+    if (nd + 1 > 16384) throw new Error(`The sheet “${sp.name}” is used up to Excel's last column: there is no room for the quantities. Delete the empty columns at its end and save it.`);
     const styleOf = stylesOf(xml, qc2);
     const out = new Map<number, CellOut>();
     for (const l of lines) {
@@ -446,7 +453,7 @@ export function fillWorkbook(bytes: Uint8Array, t: FillTarget, nameOf?: (usernam
       const w = peopleCells(l.row, c1, people, l, s);
       // (0.21 Deep ritual) their quantity typed as text ("2,298"): the difference as a figure - a formula on a
       // text cell depends on Excel's regional settings
-      out.set(l.row, { row: l.row, cells: w.cells + (typeof qv === 'number' || qv == null || qv === '' ? `<c r="${D}${l.row}"${s}><f>${Q}${l.row}-${qcol}${l.row}</f><v>${num(w.total - bq)}</v></c>` : numCell(D + l.row, w.total - bq, s)) });
+      out.set(l.row, { row: l.row, cells: w.cells + (l.waste !== undefined ? numCell(W + l.row, pct1(l.waste), sAttr(theirs === null ? theirs : styles.two(theirs))) : '') + (typeof qv === 'number' || qv == null || qv === '' ? `<c r="${D}${l.row}"${s}><f>${Q}${l.row}-${qcol}${l.row}</f><v>${num(w.total - bq)}</v></c>` : numCell(D + l.row, w.total - bq, s)) });
       res.filled++;
     }
     // our headings, always: a copy without them would not be known as one when it is picked again (0.24.0). No heading row
@@ -457,7 +464,7 @@ export function fillWorkbook(bytes: Uint8Array, t: FillTarget, nameOf?: (usernam
       const s = sAttr(styleOf(hr));
       out.set(hr, { row: hr, make: true, cells: [...heads, DIFF_HEAD].map((h, i) => strCell(colName(c1 + i) + hr, h, s)).join('') });
     } else {
-      const w = out.get(first), text = strCell(colName(ct + 2) + first, `Columns ${colName(c1)} to ${D}: ${[...heads, DIFF_HEAD].join(', ')}`);
+      const w = out.get(first), text = strCell(colName(nd + 1) + first, `Columns ${colName(c1)} to ${D}: ${[...heads, DIFF_HEAD].join(', ')}`);
       out.set(first, { row: first, make: true, cells: (w?.cells ?? '') + text });
     }
     const p = patchRows(xml, out);
@@ -478,7 +485,7 @@ export function fillWorkbook(bytes: Uint8Array, t: FillTarget, nameOf?: (usernam
     title: 'Lines the consultant\'s BOQ does not have (from Goldline Takeoff)',
     head: ['Kind', 'Bill', 'Location', 'Item', 'Description', 'Unit', ...heads, 'Added by'],
     widths: [20, 28, 28, 10, 60, 8, ...heads.map(() => 14), 20],
-    rows: t.adds.map((a) => [a.kind === 'qs' ? 'Additional - QS' : 'Added in Goldline Takeoff', a.bill, a.loc, a.ref, a.desc, a.unit, (r: number) => peopleCells(r, 7, people, a, '').cells, ...people.map(() => null), a.by]),
+    rows: t.adds.map((a) => [a.kind === 'qs' ? 'Additional - QS' : 'Added in Goldline Takeoff', a.bill, a.loc, a.ref, a.desc, a.unit, (r: number) => peopleCells(r, 7, people, a, '').cells, ...people.map(() => null), ...(wasted ? [a.waste !== undefined ? pct1(a.waste) : null] : []), a.by]),
   }));
   // the same order as the consultant's zip (the new sheet last); the parts compress as usual
   const z: Zippable = {};

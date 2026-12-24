@@ -2823,3 +2823,12 @@ input.tp-dn { height: 28px; }
 /* v0.25 the question under a take-off's type: what was drawn before it */
 .typeask { margin-top: 6px; padding: 7px 9px; font-size: 12.5px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-2, var(--surface)); }
 .typeask .acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+/* v0.26 tiles and slabs under a floor finish (Pieces.tsx) */
+.pcs { display: flex; flex-direction: column; gap: 6px; padding-top: 2px; min-width: 0; }
+.pcs .pcs-f { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 8px; align-items: end; }
+.pcs .field { min-width: 0; } .pcs .field .input { min-width: 0; width: 100%; } .pcs .pcs-w { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; } .pcs .pcs-w label { margin: 0 !important; flex: none; }
+.pcs .sfx .input { padding-right: 34px; } .pcs [data-psize]::-webkit-calendar-picker-indicator { margin-right: -4px; }
+.pcs .pcs-r { font-size: 12.5px; font-variant-numeric: tabular-nums; } .pcs .pcs-r > div { display: flex; justify-content: space-between; gap: 8px; min-height: 18px; }
+.pcs .hint { margin: 0; line-height: 1.35; } .pcs .hint.bad { color: #b45309; }
+.qto-boq.wst26 .bq-head, .qto-boq.wst26 .bq-row { grid-template-columns: 34px minmax(0, 1fr) var(--bq-boq) var(--bq-to) 48px; }
+.bq-row .wp26 { color: var(--text-2); }

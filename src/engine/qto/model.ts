@@ -72,6 +72,7 @@ import polygonClipping, { type Polygon as PcPolygon } from 'polygon-clipping';
 const pcIntersection = polygonClipping.intersection, pcUnion = polygonClipping.union;
 import { arcPoints, bbox, centroid, flatten, pathArea, pathLengthY, polyArea, polyLengthY, pointInPoly, polyInside, polysOverlap, segLengthY, toPts, yRatio, type Box, type Pt } from './geometry';
 import { ownParts } from './openspots';
+import { readLay, readPieceSet, type Lay, type PieceSet } from './pieces';
 import { unitFactor } from './units';
 import { buildFinishes, needsFormatFinishes, type FinModel } from './finishes';
 import { pageSheetId } from './revisions';
@@ -245,6 +246,8 @@ export interface TItem {
   up?: boolean;
   /** v0.25 beams: they stop at the faces of the columns counted on their sheet (beamends.ts) */
   bcf?: boolean;
+  /** v0.26 a floor laid in tiles / slabs (pieces.ts): counted beside its m², which it never changes */
+  tl?: PieceSet;
   /** v0.25 a core wall: the formwork around the doors and openings on it (its thickness × their sides and top) */
   dfw?: boolean;
   /** v0.24 a plain area take-off: its height (m) - perimeter × height is its wall area (a shaft's walls drawn on the plan).
@@ -408,6 +411,8 @@ export interface Shape {
   /** v0.24 a room's part (ceiling, bulkhead, shadow gap) drawn on another sheet than the room: the id of the outline
    *  shape it was drawn for (crosssheet.ts). Not there on ceilings drawn before 0.24: they count as they did. */
   xo?: string;
+  /** v0.26 where its tiles / slabs start (pieces.ts); none: in its first corner, along the sheet */
+  tlp?: Lay;
 }
 /** has this shape figures of its own (v0.18) */
 export const shapeOverridden = (s: Pick<Shape, 'xw' | 'xd' | 'xt' | 'xh' | 'xr' | 'xn'>) => s.xw !== undefined || s.xd !== undefined || s.xt !== undefined || s.xh !== undefined || s.xr !== undefined || s.xn !== undefined;
@@ -1059,6 +1064,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
           mesh: kind === 'area' && (g('sk') === 'slab' || g('sk') === 'sog') && g('mesh') === true, fdx: kind === 'area' && g('sk') === 'slab' && g('fdx') === true, tr: pos(g('tr')), ri: pos(g('ri')), cst: num(g('cst')) !== null && num(g('cst'))! >= 0 ? num(g('cst')) : null,
           sr: num(g('sr')) !== null && num(g('sr'))! >= 0 ? num(g('sr')) : null, up: kind === 'beam' && g('up') === true,
           bcf: kind === 'beam' && g('bcf') === true, dfw: kind === 'wall' && g('sk') === 'shear' && g('dfw') === true,
+          tl: kind === 'room' || kind === 'area' ? readPieceSet(g) : undefined,
         };
         if (!it.rm) it.rk = '';
         // (v0.24 a height: plain areas only)
@@ -1282,7 +1288,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
       mk: geo.k === 'pt' && m.itemById.get(ti)!.sk === 'col' ? g('mk') !== false : undefined,
       xw: pos(g('xw')) ?? undefined, xd: pos(g('xd')) ?? undefined, xt: pos(g('xt')) ?? undefined, xh: pos(g('xh')) ?? undefined,
       xr: num(g('xr')) !== null && num(g('xr'))! >= 0 ? num(g('xr'))! : undefined, xn: pos(g('xn')) ?? undefined, sp: g('sp') === 'l' ? 'l' : undefined,
-      xo: str(g('xo')) || undefined,
+      xo: str(g('xo')) || undefined, tlp: readLay(g('tlp')) ?? undefined,
       // (the page of an earlier revision it was measured on, counted from its sheet's page - as the split does)
       opg: num(g('opg')) === null ? undefined : num(g('opg'))! - (moved ? Math.max(0, Math.floor(num(g('pg')) ?? 0)) - moved[1] : 0),
       sg: geo.sg,

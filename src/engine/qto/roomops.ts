@@ -6,6 +6,7 @@ import { randomId } from '../ids';
 import type { Op } from '../types';
 import { nearestSeg, type Opening, type QtoModel, type Shape, type TItem } from './model';
 import { withRoomDefaults } from './defaults';
+import { pieceSetOps } from './pieces';
 import { copyShapesOps, newItemOps, geomTagsOps, tagsOf, nextColor, openingOps, shapeOps } from './ops';
 import { outlinesOfRoom, repeatsWithRoom } from './elsewhere';
 import { ROOM_SETTING_FIELDS, CODE_FIELDS, LEN_FIELDS, FIN_CATS, EDGE_OPEN, EDGE_GAP, edgeFlags, withEdgeFlag, type FinCat, type RoomPart, type Room, type RoomSettings } from './rooms';
@@ -551,6 +552,7 @@ export function duplicateRoomOps(m: QtoModel, roomId: string, owner: string, opt
   if (room.desc) ops.push([id, 'desc', room.desc]);
   if (room.times !== 1) ops.push([id, 'x', room.times]);
   if (room.it.priv) ops.push([id, 'priv', true]);
+  ops.push(...pieceSetOps(id, room.it.tl));
   const set: Partial<RoomSettings> = {};
   for (const f of ROOM_SETTING_FIELDS) (set as Record<string, unknown>)[f] = room[f];
   ops.push(...settingOps(m, id, set).filter((x) => x[2] !== null));
@@ -566,6 +568,7 @@ export function duplicateRoomOps(m: QtoModel, roomId: string, owner: string, opt
     if (p.rk === 'link') continue;
     const np = partOps(m, owner, { ...room, id }, p.rk, p.cat, p.it.name, { code: p.code, h: p.h, bl: p.bl, deduct: p.ded, full: p.full, ak: p.ak, lv: p.lv, fa: p.fa, fac: p.fac, bh: p.bh, bp: p.bp ? newIds.get(p.bp) ?? p.bp : '', wa: p.wa, wr: p.wr, mu: p.mu, mq: p.mq, mf: p.mf });
     newIds.set(p.id, np.id);
+    ops.push(...pieceSetOps(np.id, p.it.tl));
     ops.push(...np.ops.map((o) => (o[1] === 'color' ? [o[0], 'color', p.it.color] as Op : o)));
     if (opts.shapes) for (const s of m.shapesByItem.get(p.id) ?? []) ops.push(...copyShapesOps([s], { dwg: s.dwg, pg: s.pg, rv: s.rv }, s.by, 0, 0, np.id, undefined, made).ops);
   }

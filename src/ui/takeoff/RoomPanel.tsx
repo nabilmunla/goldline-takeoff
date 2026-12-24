@@ -27,6 +27,8 @@ import { ofText, shownLines } from './listview';
 import type { FilterCtl } from './FilterBar';
 import { PopMenu } from './Sheets16';
 import { RoomDoorsLine } from './RoomDoors';
+import { PiecesBlock } from './Pieces';
+import { takesPieces } from '../../engine/qto/floorpieces';
 import { roomLines, roomWarnings, elsewhereOf, placeState, type OnSheet, roomIsBlank, openEdgeCount, openEdgesOf, linkChoices, roomLabel, roomSelection, floorArea, DEFAULT_ROOM_NAME, type FinLine } from './roomui';
 
 const f2 = (x: number) => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2);
@@ -500,6 +502,7 @@ export function RoomProps(p: RoomPropsP) {
             <div className="rf-f">
               <div className="field"><label>Code</label><CodeBox model={model} name="fc" value={room.fc} title="Floor finish code, as in the finishes schedule: its m² = the room's area (cut-outs off)" onSave={(c) => set({ fc: c }, 'Floor finish code')} /></div>
             </div>
+            <PiecesBlock model={model} it={room.it} ro={ro} onCommit={p.onCommit} />
             {subList('floor')}
             {addBtn('floor')}
           </div>
@@ -815,6 +818,7 @@ export function PartProps({ model, part, ro, rm, onCommit, onPick, onDelete, onG
             </div>
           )}
           <div className="field l"><label>Code</label><CodeBox model={model} name="partcode" kind={part.cat} value={part.code} onSave={(c) => set({ code: c }, 'Finish code')} /></div>
+          {takesPieces(model, part.it) && <PiecesBlock model={model} it={part.it} ro={ro} onCommit={onCommit} />}
           {part.cat === 'wall' && part.wa && <div className="faint rf-hint">Its m² as drawn — openings in it are yours to cut out (a hole: H while drawing). {part.wr ? 'It stands for the plan edges picked: the wall finish is not taken along them.' : 'Deducted: all of it comes off the wall finish.'}</div>}
           {part.cat === 'wall' && part.wa && (
             <div className="rf-opt" data-elev>
