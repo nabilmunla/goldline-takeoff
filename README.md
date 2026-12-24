@@ -30,13 +30,25 @@ gaps can be drawn on another sheet, such as the reflected ceiling plan, and stil
 
 ![Rooms and finishes](assets/readme/rooms.png)
 
-### 3. Revision overlay
+### 3. Blockwork and structure
+
+Draw blockwork walls with their height and thickness: length, area and volume, with doors and openings taken off.
+
+Measure beams, columns, slabs, drop panels, stairs, shear walls, core walls, retaining walls, footings and rafts. Beams,
+columns, walls, footings and stairs take their sizes from your schedules, typed or imported from Excel; slabs, drop
+panels and rafts take the thickness you type. The app works out concrete and formwork, and steel from the ratio (kg/m³)
+you give. Columns, shear walls and footings can be counted from their marks on the drawing.
+
+**Finalize** adds it all up: finishes, blockwork, doors and structure, each in its own table, ready to link to the BOQ or
+to export to Excel.
+
+### 4. Revision overlay
 
 When a new issue of a drawing arrives, it takes the old one's place and the take-offs stay on the sheet.
 Shapes measured on the earlier revision are flagged "to check". Compare lays the earlier revision over the
 new one, so you see what moved.
 
-### 4. BOQ
+### 5. BOQ
 
 Import the client's BOQ (Excel, .xlsx; one file or several). Link your take-offs to its items. The BOQ
 quantity and the measured quantity stand side by side.
@@ -50,35 +62,35 @@ Items that are not in the BOQ go on an **Added lines** sheet.
 
 ![A filled copy: the client's sheet with the columns added](assets/readme/filled.png)
 
-### 5. Live teamwork
+### 6. Live teamwork
 
 Several people can work on one project at the same time, even on the same sheet of the same PDF. Each
 person's changes reach the others within seconds.
 
-### 6. Shared drawings
+### 7. Shared drawings
 
 The project links to the PDFs where they already are on the server. The originals are never changed, moved
 or copied into the project: everyone works from one set of drawings.
 
-### 7. Heavy drawings
+### 8. Heavy drawings
 
 A drawing is read from the server once per PC; after that it opens from that PC's own working copy until
 the file on the server changes. It is never loaded whole into memory: only the pages on screen are read, so
 a bound set of 350 MB costs a few MB of memory. A sheet made of millions of separate little line pieces
 (4 million or more) has its line work simplified on that working copy, drawn the same, so it opens at all.
 
-### 8. Doors
+### 9. Doors
 
 Import the door schedule from Excel, or type it. Count the doors on the drawings: the app gives the number, the
 openings to take off the walls, the lintels and the metres of subframe (none for metal doors, and it can be switched
 off for any door).
 
-### 9. Show only what you want to check
+### 10. Show only what you want to check
 
 Show only floors, false ceilings, bulkheads, shadow gaps, one take-off or one person's work. Rooms that lack what you
 picked are hatched. The lists, the BOQ tab and the Finalize tables follow the same choice, and say so.
 
-### 10. Search and copy from drawings
+### 11. Search and copy from drawings
 
 Find a word, such as a door mark, on all sheets of the take-off. Box a part of a sheet and copy it as a picture, or a
 table on it as an Excel table. The search and the table read the text in the PDF: a scanned
