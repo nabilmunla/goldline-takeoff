@@ -77,6 +77,7 @@ import { deleteNodesOps, deleteQuestion, duplicateHeadingOps, hiddenItemsOf, loa
 import { DeleteDialog } from './ListBits';
 import { MultiLinkDialog } from './MultiProps';
 import { DefaultsDlg } from './DefaultsDlg';
+import { RoomCheck } from './RoomCheck';
 import { withDefaults } from '../../engine/qto/defaults';
 import { catOfSk, typeSize } from './Panels15';
 import { SheetQtyTable, segBox } from './SheetQty';
@@ -3261,6 +3262,7 @@ export function TakeoffView(props: {
       {clearAsk && cur && clearAsk.pk === pk && (
         <ClearScaleDialog n={clearAsk.n} label={scaleLabel ?? ''} onCancel={() => setClearAsk(null)} onClear={() => { setClearAsk(null); clearScale(); }} />
       )}
+      <RoomCheck model={model} me={me.username} project={session.meta.id} onRoom={(id) => { setRight('items'); pickRows(new Set([id])); }} />
       {defAt !== null && <DefaultsDlg model={model} at={defAt} readOnly={readOnly} onAt={setDefAt} onCommit={commit} onClose={() => setDefAt(null)} />}
       {dialog?.k === 'scale' && cur && ((r) => (
         <ScaleDialog

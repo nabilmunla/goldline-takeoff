@@ -209,7 +209,7 @@ export interface RoomQty {
   ceil: { covered: number; A: number; equal: boolean; noted: string };
   /** v0.25 what is cut out of its floor: how many, and the length of their faces (× shape repeats, before Times), counted
    *  in the walls or not (cfw). A side on the room's own edge is no face */
-  cuts: { n: number; len: number };
+  cuts: { n: number; len: number; big: number; bigLen: number };
   /** v0.18 a room with a Room height: its walls by the ceiling over them (lowest finish first); else empty */
   zones: WallZone[];
   /** 'over' (deductions larger than a finish), 'unscaled', 'mixed' (across a viewport edge), 'badHoles' (cut-outs
@@ -719,12 +719,13 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
     gs.push(g);
   }
   // v0.25 the faces of what is cut out: walls of the room when it is ticked so, an outline each (with no floor of their own)
-  const cuts = { n: 0, len: 0 };
+  // (v0.25.1 `big`: more than 8 m round, so a core, a ramp or a shaft rather than a column: said apart in "Rooms to check")
+  const cuts = { n: 0, len: 0, big: 0, bigLen: 0 };
   for (const g of [...gs]) {
     if (!g.s.holes.length) continue;
     const { faces, on } = facesOf(m, g);
     cuts.n += faces.length;
-    for (const f of faces) cuts.len += f.P * f.rep;
+    for (const f of faces) { cuts.len += f.P * f.rep; if (f.P > 8) { cuts.big++; cuts.bigLen += f.P * f.rep; } }
     if (!room.cfw) continue;
     gs.push(...faces);
     if (on.length) { g.W = ivSub(g.W, on); g.P = ivLen(g.W); }

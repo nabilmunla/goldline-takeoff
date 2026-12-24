@@ -17,3 +17,9 @@
 .rm-detail .rm-draw { display: flex; flex-wrap: wrap; gap: 6px; }
 .rm-detail .rm-faces { font-size: 12px; align-items: flex-start; }
 .finsum > .imp-foot { margin-top: auto; }
+.roomcheck { position: fixed; left: 12px; bottom: 40px; z-index: 44; width: 330px; padding: 10px 12px; background: var(--paper); color: var(--text); border: 1px solid #d97706; border-radius: 10px; box-shadow: 0 6px 24px rgba(0, 0, 0, .22); font-size: 12.5px; }
+.roomcheck.small { width: auto; padding: 6px 12px; font-weight: 650; cursor: pointer; }
+.roomcheck .rc-head { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; }
+.roomcheck .rc-body { max-height: 45vh; overflow: auto; }
+.roomcheck p { margin: 8px 0 4px; }
+.roomcheck ul { margin: 0 0 8px; padding-left: 16px; }

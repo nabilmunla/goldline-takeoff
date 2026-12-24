@@ -1,4 +1,10 @@
 {
+  "0.25.1": [
+    "Rooms to check: when you open a project, a card names the rooms you made that need a look. Click a name to go to the room, make the card small, or dismiss it. It changes nothing by itself.",
+    "It lists rooms whose cut-outs have faces not counted in the walls, and rooms made on 24 December, before this version, whose walls go up to the soffit.",
+    "Removing the item you had picked in a room no longer closes the room's panel.",
+    "Coming from 0.24: update all PCs the same day. Once a project uses something new from 0.25, 0.24 opens it View only."
+  ],
   "0.25.0": [
     "Your projects keep their figures. Update all PCs the same day: once a project uses something new, 0.24 opens it View only.",
     "Check in current projects: picking a type for the next beam or concrete wall also changed earlier ones without a type of their own; beams and columns with an empty Slab box count the slab's thickness too.",

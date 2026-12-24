@@ -331,7 +331,7 @@ export function RoomProps(p: RoomPropsP) {
           <span className={'fc' + (f?.code ? '' : ' none')}>{f?.code || 'no code'}</span>
           <span className="fq num">{f ? unitQ(f.qty, f.unit) + ' ' + f.unit : '—'}</span>
           {f?.note && <span className="ib bad" title={f.note}><TIcon k="warn" size={12} /></span>}
-          {!ro && <button className="x" data-rmline title="Remove it (and what is drawn of it) · Ctrl+Z brings it back" onClick={(e) => { e.stopPropagation(); p.onCommit(removeFinishOps(model, x.id), x.ak === 'bh' ? 'Removed bulkhead' : 'Removed upturn'); }}>×</button>}
+          {!ro && <button className="x" data-rmline title="Remove it (and what is drawn of it) · Ctrl+Z brings it back" onClick={(e) => { e.stopPropagation(); removeOwn(x.id, x.ak === 'bh' ? 'Removed bulkhead' : 'Removed upturn'); }}>×</button>}
         </div>
         <div className="rf-subx" onClick={(e) => e.stopPropagation()}>
           {x.ak === 'bh' ? (
@@ -365,6 +365,8 @@ export function RoomProps(p: RoomPropsP) {
       </div>
     );
   };
+  /** the one removed may be the one picked (just added): the room is picked again, else its panel closes */
+  const removeOwn = (part: string, label: string) => { if (p.onCommit(removeFinishOps(model, part), label)) p.onPick(new Set([id])); };
   const addLinePart = (ak: 'bh' | 'up') => {
     const r = ak === 'bh' ? addBulkheadOps(model, p.me, id) : addUpturnOps(model, p.me, id);
     if (!r) return;
@@ -407,7 +409,7 @@ export function RoomProps(p: RoomPropsP) {
           <span className="grow" />
           {!ro && <button className="btn sm" data-miscdraw onClick={() => rm.start({ k: 'misc', room: id, part: x.id })} title={x.mu === 'nr' ? 'Click each one on the drawing' : x.mu === 'm' ? 'Draw its length on the drawing' : 'Draw its area on the drawing'}>{n ? 'Measure more' : 'Measure'}</button>}
           {!ro && <button className="btn icon ghost sm" data-miscdup title="Duplicate this item" onClick={() => { const r = dupMiscOps(model, p.me, x.id); if (r) p.onCommit(r.ops, 'Duplicated item'); }}><TIcon k="copy" size={13} /></button>}
-          {!ro && <button className="btn icon ghost sm" data-miscdel title="Remove it (and what is drawn of it) · Ctrl+Z brings it back" onClick={() => p.onCommit(removeFinishOps(model, x.id), 'Removed item')}><TIcon k="trash" size={13} /></button>}
+          {!ro && <button className="btn icon ghost sm" data-miscdel title="Remove it (and what is drawn of it) · Ctrl+Z brings it back" onClick={() => removeOwn(x.id, 'Removed item')}><TIcon k="trash" size={13} /></button>}
         </div>
         {f?.note && <div className="mr-note"><TIcon k="warn" size={12} /> {f.note}</div>}
       </div>
