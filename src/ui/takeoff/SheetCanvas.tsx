@@ -2882,7 +2882,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
       return;
     }
     live();
-    redraw();
+    // (the shape being drawn is on the top layer: the take-offs under it stay as painted. The first point clears a finished ruler)
+    if (pts.current.length > 1) redrawTop(); else redraw();
   };
 
   const onMove = (e: React.PointerEvent) => {
@@ -3495,7 +3496,9 @@ export function SheetCanvas(p: SheetCanvasProps) {
     }
     zoomTo(p.focus.box);
   }, [p.focus?.token]);
-  useEffect(() => { redraw(); }, [p.shapes, p.items, p.selected, p.active, p.preview, p.others, p.regions, p.notes, p.stale, p.openings, p.segHi, p.hiItems, p.proposals, p.viewOnly, p.ghosts, p.ghostPick]);
+  useEffect(() => { redraw(); }, [p.shapes, p.items, p.selected, p.active, p.preview, p.regions, p.notes, p.stale, p.openings, p.segHi, p.hiItems, p.proposals, p.viewOnly, p.ghosts, p.ghostPick]);
+  // (other people's pointers are on the top layer: the take-offs were painted again each second one of them moved, on any sheet)
+  useEffect(() => { redrawTop(); }, [p.others]);
   useEffect(() => { if (p.tool === 'count') live(); }, [p.shapes]);
   useEffect(() => { hoverGhost.current = null; redrawTop(); }, [p.ghosts]);
   useEffect(() => { hoverSpot.current = null; redraw(); }, [p.filter]);

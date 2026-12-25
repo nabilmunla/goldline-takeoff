@@ -8,7 +8,7 @@ import { buildQtoModel, type QtoModel } from '../src/engine/qto/model';
 import { scaleFromRatio } from '../src/engine/qto/geometry';
 import { roomWorking } from '../src/engine/qto/rooms';
 import { addHoleOps } from '../src/engine/qto/ops';
-import { duplicateRoomOps, fromTemplate, newestRoom, setRoomOps } from '../src/engine/qto/roomops';
+import { cutOutOps, duplicateRoomOps, fromTemplate, newestRoom, setRoomOps } from '../src/engine/qto/roomops';
 import { besideText, openingsBeside, sillsToAsk, takeOverOps } from '../src/engine/qto/roomdoors';
 import { needsFormat25 } from '../src/engine/qto/v25';
 import { doorSummary, doorSummaryRows } from '../src/engine/qto/doorsum';
@@ -172,4 +172,17 @@ test('L4: a room with nothing set takes the codes and heights of the room made l
   const r = m.fin.roomById.get('ti:n')!;
   assert.deepEqual([r.name, r.rmh, r.wc, r.kc, r.fc, r.hs, r.cfw], ['Room 2', 3, 'PT-01', 'SK-01', 'FT-01', 0.1, false]);
   near(q(m, 'skirting', 'ti:n'), 14);
+});
+
+test('v0.27.2 a column cut out of a room: its sides are walls; a void: not; a room with cut-outs before keeps its figures', () => {
+  // 5 x 4 x 3, a column of 0.60: 54.00 m² of wall, 61.20 with it (hand)
+  const M = 72 / 0.0254 / 100, J = (a: number[]) => JSON.stringify(a.map((v) => v * M)), sq = (x: number, y: number, s = 0.6) => ([[x, y], [x + s, y], [x + s, y + s], [x, y + s]] as [number, number][]).map(([a, b]) => [a * M, b * M] as [number, number]);
+  const s = new Store(); let n = 0; const add = (o: Op[]) => s.apply({ s: String(++n).padStart(10, '0') + '~t', w: 't', u: 'n', a: 'n', t: 0, o }), m = () => buildQtoModel(s, null);
+  add([['pg:dwg:d.0', 'sc', 0.0254 / 72 * 100], ['ti:r', 'kind', 'room'], ['ti:r', 'name', 'R'], ['ti:r', 'rmh', 3], ['ti:r', 'cs', true], ['ti:r', 'wc', 'W'], ['ti:r', 'fc', 'F'], ['sh:r', 'ti', 'ti:r'], ['sh:r', 'dwg', 'dwg:d'], ['sh:r', 'pg', 0], ['sh:r', 'k', 'poly'], ['sh:r', 'p', J([0, 0, 5, 0, 5, 4, 0, 4])]]);
+  const q = (k: string) => Math.round(m().fin.qty.get('ti:r')!.byKey.get(k)!.qty * 100) / 100, cut = (x: number, y: number, col: boolean) => { const mm = m(), r = cutOutOps(mm, mm.shapes.find((z) => z.id === 'sh:r')!, sq(x, y), col); add(r.ops); return r.others; };
+  assert.equal(q('wall'), 54);
+  assert.equal(cut(1, 1, false), 0); assert.deepEqual([q('wall'), q('floor')], [54, 19.64], 'a void: the floor only');
+  assert.equal(cut(2, 1, true), 1, 'a second one, in a room whose first is not in the walls: said'); assert.deepEqual([q('wall'), q('floor')], [54, 19.28], 'and its figures are left alone');
+  add([['sh:r', 'holes', null]]); assert.equal(cut(1, 1, true), 0); assert.deepEqual([q('wall'), q('floor')], [61.2, 19.64], 'a column: 2.40 m x 3 m more');
+  assert.equal(cut(2, 1, true), 0); assert.equal(q('wall'), 68.4, 'the next one with it');
 });

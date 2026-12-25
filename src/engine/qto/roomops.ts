@@ -7,7 +7,8 @@ import type { Op } from '../types';
 import { nearestSeg, type Opening, type QtoModel, type Shape, type TItem } from './model';
 import { withRoomDefaults } from './defaults';
 import { pieceSetOps } from './pieces';
-import { copyShapesOps, newItemOps, geomTagsOps, tagsOf, nextColor, openingOps, shapeOps } from './ops';
+import type { Pt } from './geometry';
+import { addHoleOps, copyShapesOps, newItemOps, geomTagsOps, tagsOf, nextColor, openingOps, shapeOps } from './ops';
 import { outlinesOfRoom, repeatsWithRoom } from './elsewhere';
 import { ROOM_SETTING_FIELDS, CODE_FIELDS, LEN_FIELDS, FIN_CATS, EDGE_OPEN, EDGE_GAP, edgeFlags, withEdgeFlag, type FinCat, type RoomPart, type Room, type RoomSettings } from './rooms';
 
@@ -16,6 +17,27 @@ const lenVal = (v: unknown): number | null => {
   const n = typeof v === 'number' ? v : Number(v);
   return Number.isFinite(n) && n >= 0 ? n : null;
 };
+
+/** v0.27.2 (Nabil, 25 Dec 2026) a cut-out drawn in a room: a column (its sides are walls of the room: skirting, wall finish, plaster) or a
+ *  void. Chosen on the bar before the click; a room's first cut-out sets it (`cfw`). A room that has cut-outs keeps what it is set to:
+ *  no figure of it moves by itself, and `others` says how many it already has that are not in the walls */
+export function cutOutOps(m: QtoModel, s: Shape, hole: Pt[], column: boolean): { ops: Op[]; others: number } {
+  const ops = addHoleOps(s, hole), room = m.fin.roomById.get(s.ti);
+  if (!room) return { ops, others: 0 };
+  const had = (m.shapesByItem.get(s.ti) ?? []).reduce((n, x) => n + x.holes.length, 0);
+  if (!had) return { ops: column && !room.cfw ? [...ops, [s.ti, 'cfw', true]] : !column && room.cfw ? [...ops, [s.ti, 'cfw', null]] : ops, others: 0 };
+  return { ops, others: room.cfw ? 0 : had };
+}
+
+/** outlines moved to another take-off: with a room's first cut-outs comes whether their sides are walls. `note`: what changes for them
+ *  in a room that has cut-outs of its own, set the other way */
+export function moveOutlinesOps(m: QtoModel, ids: string[], ti: string): { ops: Op[]; note: string } {
+  const ops: Op[] = ids.map((id) => [id, 'ti', ti]), to = m.fin.roomById.get(ti);
+  const src = m.shapes.find((s) => ids.includes(s.id) && s.ti !== ti && s.holes.length > 0), from = src && m.fin.roomById.get(src.ti);
+  if (!to || !from || to.cfw === from.cfw) return { ops, note: '' };
+  if (!(m.shapesByItem.get(ti) ?? []).some((s) => s.holes.length > 0)) return { ops: [...ops, [ti, 'cfw', from.cfw ? true : null]], note: '' };
+  return { ops, note: `Their cut-outs are now as the others of “${to.name}”: their sides ${to.cfw ? 'count as walls' : 'do not count as walls'}.` };
+}
 
 /** the room made last, of those that `ok` */
 export function newestRoom(m: QtoModel, ok: (r: Room) => boolean): Room | null {

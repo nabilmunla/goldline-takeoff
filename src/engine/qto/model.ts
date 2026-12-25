@@ -70,7 +70,7 @@ import type { Store } from '../store';
 import type { Cell, Value } from '../types';
 import polygonClipping, { type Polygon as PcPolygon } from 'polygon-clipping';
 const pcIntersection = polygonClipping.intersection, pcUnion = polygonClipping.union;
-import { arcPoints, bbox, centroid, flatten, pathArea, pathLengthY, polyArea, polyLengthY, pointInPoly, polyInside, polysOverlap, segLengthY, toPts, yRatio, type Box, type Pt } from './geometry';
+import { arcPoints, bbox, centroid, flatten, pathArea, pathLengthY, polyArea, polyLengthY, pointInPoly, holesOk, segLengthY, toPts, yRatio, type Box, type Pt } from './geometry';
 import { ownParts } from './openspots';
 import { readLay, readPieceSet, type Lay, type PieceSet } from './pieces';
 import { unitFactor } from './units';
@@ -817,10 +817,9 @@ export function shapeQty(s: Shape, sc: number | null, dmin: number | null, ry = 
   q.perim = pathLengthY(s.pts, s.b, true, ry) * sc;
   // a cut-out counts only inside its area and not over another one (corners dragged later can put
   // it anywhere): otherwise it is left out - and reported - rather than deducted wrongly
-  const good: Pt[][] = [];
-  for (const h of s.holes) {
-    if (!polyInside(h, s.flat) || good.some((g) => polysOverlap(h, g))) { q.badHoles++; continue; }
-    good.push(h);
+  const ok = holesOk(s.holes, s.flat);
+  for (const [i, h] of s.holes.entries()) {
+    if (!ok[i]) { q.badHoles++; continue; }
     const ha = polyArea(h) * a2;
     if (dmin !== null && ha <= dmin + 1e-9) { q.holesKept += ha; q.nHolesKept++; continue; }
     q.holesDeducted += ha;

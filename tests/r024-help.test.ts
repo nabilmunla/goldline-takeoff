@@ -142,6 +142,6 @@ test('the room help names the field as the panel shows it', () => {
   assert.ok(room.includes("t: 'Finish above ceiling'"));
   assert.ok(panel.includes("'Finish top'"), 'the override field is called Finish top when the room has false ceilings');
   assert.ok(room.includes("t: 'Finish top (override)'"));
-  assert.ok(panel.includes('It replaces the wall on the plan'));
-  assert.ok(room.includes("t: 'It replaces the wall on the plan'"));
+  assert.ok(panel.includes('behind it {part.wa && <Help k="elev" />}'), 'one dropdown (0.27.2)');
+  assert.ok(room.includes("t: 'The main wall finish behind it'"));
 });

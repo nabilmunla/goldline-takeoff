@@ -100,7 +100,7 @@ import { isOn, NO_FILTER, shapeShown } from '../../engine/qto/showfilter';
 import { rectOps } from '../../engine/qto/rectedit';
 import { useFollowRevision } from './sheetload';
 // v0.16 rooms on the drawing (group g1)
-import { duplicateRoomOps, newRoomOps, ownOpeningOps, roomOpeningOps, setOpeningSillOps, pickEdgeLineOps, repeatOps } from '../../engine/qto/roomops';
+import { cutOutOps, moveOutlinesOps, setRoomOps, duplicateRoomOps, newRoomOps, ownOpeningOps, roomOpeningOps, setOpeningSillOps, pickEdgeLineOps, repeatOps } from '../../engine/qto/roomops';
 import { alongOutline, copyWithRoomsOps, deleteShapesOps, edgeFlagFits, edgeToggleOps, hiddenWithRooms, isRoomOutline, nearestOutline, outlineFollowOps, roomDoorRefusal, roomOutlines, tagText, withAttached } from '../../engine/qto/roomdraw';
 import { edgeFlags } from '../../engine/qto/rooms';
 import { onRoomMode, roomModeDone, type RoomMode } from './roommode';
@@ -221,6 +221,10 @@ export function TakeoffView(props: {
   const [mode, setMode] = useState<ShapeMode>(saved.mode === 'rect' || saved.mode === 'circle' ? saved.mode : 'path');
   /** v0.17.1 (Feedback 3: "need box option for deducting the openings in slab") how a cut-out is drawn: a box first */
   const [holeMode, setHoleMode] = useState<ShapeMode>('rect');
+  /** v0.27.2 what is cut out of a room: a column to start with, each time the tool is taken */
+  const [holeCol, setHoleCol] = useState(true);
+  const saidCuts = useRef(new Set<string>());
+  useEffect(() => { if (tool === 'hole') setHoleCol(true); }, [tool]);
   // (the take-off being measured into is not brought back when the project is opened again: the next
   // shape of its kind went into it silently)
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -2035,9 +2039,14 @@ export function TakeoffView(props: {
     if (!polyInside(pts, s.flat)) return toast('A cut-out has to be inside the area it comes off. Not added.', { color: '#b45309' });
     if (s.holes.some((h) => polysOverlap(pts, h))) return toast('That cut-out overlaps another one — it would be deducted twice. Not added.', { color: '#b45309' });
     const why = cutLeftIn(model, s, pts);
-    const done = commit(addHoleOps(s, pts), 'Cut-out');
+    const r = cutOutOps(model, s, pts, holeCol);
+    const done = commit(r.ops, 'Cut-out');
     if (done && why) toast(why);
-    return done;
+    // (a room measured before: its figures are left alone. Said once; not in one whose cut-outs were made voids here)
+    const said = saidCuts.current.has(s.ti);
+    if (done || waits.current) saidCuts.current.add(s.ti);
+    if (done && r.others && !said) toast(<span>Cut out of the floor and ceiling only, like this room’s other {r.others} cut-out{r.others > 1 ? 's' : ''}.</span>, { action: { label: `Count the sides of all ${r.others + 1} as walls`, fn: () => commit(setRoomOps(modelRef.current, s.ti, { cfw: true }), 'Sides of cut-outs counted as walls') } });
+    return done || waits.current; // (the question for older versions: not "not cut out")
   };
   // an outline that crosses itself has a meaningless area: say so (it is kept, a corner can be moved)
   const warnCrossing = (k: string, pts: Pt[], b?: number[]) => {
@@ -2406,6 +2415,19 @@ export function TakeoffView(props: {
               <button className={holeMode === 'rect' ? 'on' : ''} onClick={() => pickMode('rect')} title="A box: two opposite corners"><TIcon k="rect" size={13} /> Rectangle <kbd>R</kbd></button>
               <button className={holeMode === 'circle' ? 'on' : ''} onClick={() => pickMode('circle')} title="Centre, then a point on it"><TIcon k="circle" size={13} /> Circle <kbd>O</kbd></button>
               <button className={holeMode === 'path' ? 'on' : ''} onClick={() => pickMode('path')} title="Any shape, node by node"><TIcon k="area" size={13} /> Polygon <kbd>P</kbd></button>
+              {(() => {
+                // (the one the cut goes into: SheetCanvas holeTarget)
+                const s = [...selected].map((id) => pageShapes.find((x) => x.id === id)).find((x) => x?.k === 'poly'), room = s && model.fin.roomById.get(s.ti);
+                if (!room) return null;
+                const n = (model.shapesByItem.get(room.id) ?? []).reduce((k, x) => k + x.holes.length, 0), col = n ? room.cfw : holeCol;
+                return (
+                  <select className="input sm walltype" data-holekind value={col ? 'col' : 'void'} title={n ? `For all ${n} cut-out${n > 1 ? 's' : ''} of this room` : 'Both come off the floor and the ceiling'}
+                    onChange={(e) => { const c = e.target.value === 'col'; if (n) commit(setRoomOps(model, room.id, { cfw: c }), c ? 'Sides of cut-outs counted as walls' : 'Sides of cut-outs not counted'); else setHoleCol(c); e.target.blur(); }}>
+                    <option value="col">Column: its sides count as wall</option>
+                    <option value="void">Void: no walls</option>
+                  </select>
+                );
+              })()}
             </span>
   ) : MODE_TOOLS.includes(tool) && !readOnly ? (
             <>
@@ -3354,7 +3376,7 @@ export function TakeoffView(props: {
           }}
         />
       )}
-      {shutAsk && <ShutOutDialog onClose={() => setShutAsk(null)} onGo={() => { const a = shutAsk; setShutAsk(null); shutOk.current = true; try { commit(a.ops, a.label); } finally { shutOk.current = false; } }} />}
+      {shutAsk && <ShutOutDialog onVoid={shutAsk.ops.some((o) => o[1] === 'holes') && shutAsk.ops.some((o) => o[1] === 'cfw') ? () => { const a = shutAsk; setShutAsk(null); commit(a.ops.filter((o) => o[1] !== 'cfw'), a.label); } : undefined} onClose={() => setShutAsk(null)} onGo={() => { const a = shutAsk; setShutAsk(null); shutOk.current = true; try { commit(a.ops, a.label); } finally { shutOk.current = false; } }} />}
       {dialog?.k === 'copy' && cur && (
         <CopyDialog
           model={model}
@@ -3394,7 +3416,9 @@ export function TakeoffView(props: {
             if (why) return toast(why, { color: '#b45309' });
             const twice = onCounted(model, model.shapes.filter((s) => dialog.ids.includes(s.id)), { ti, mark: 1 }).size;
             if (twice) return toast(`Not moved: ${twice === 1 ? 'one is' : twice + ' are'} counted in that take-off already.`, { color: '#b45309' });
-            if (!commit(dialog.ids.map((id) => [id, 'ti', ti] as Op), 'Moved to another take-off')) return;
+            const mv = moveOutlinesOps(model, dialog.ids, ti);
+            if (!commit(mv.ops, 'Moved to another take-off')) return;
+            if (mv.note) toast(mv.note);
             setDialog(null); setSelected(new Set(dialog.ids));
           }}
           onNew={(name) => {
@@ -3408,6 +3432,7 @@ export function TakeoffView(props: {
             for (const f of ['h', 'ah', 'd', 'x', 'waste', 'dmin', 'lb', 'ld', 'lw', 'st', 'sw'] as const) if (from[f] !== null && from[f] !== undefined && !(f === 'x' && from.x === 1) && !(f === 'waste' && !from.waste)) ops.push([r.id, f, from[f] as number]);
             for (const f of ['aq', 'bt', 'fill', 'lab'] as const) if (from[f]) ops.push([r.id, f, from[f]]);
             ops.push(...dialog.ids.map((id) => [id, 'ti', r.id] as Op));
+            if (model.fin.roomById.get(from.id)?.cfw && model.shapes.some((s) => dialog.ids.includes(s.id) && s.holes.length > 0)) ops.push([r.id, 'cfw', true]);
             if (!commit(ops, 'New take-off from part of another')) return;
             setDialog(null);
             setSelected(new Set(dialog.ids));

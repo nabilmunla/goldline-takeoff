@@ -160,7 +160,7 @@ export interface FinModel {
 export const codeKey = (c: string) => c.trim().replace(/\s+/g, ' ').toLowerCase();
 const CAT_LOWER: Partial<Record<FinishType, string>> = { Floor: 'floor finish', Wall: 'wall finish', Skirting: 'skirting', Ceiling: 'ceiling finish' };
 const UNIT_MEASURE: Record<string, Measure> = { 'm²': 'area', m: 'len', 'm³': 'vol', nr: 'cnt', kg: 'kg' };
-const ROOM_CODE_FIELDS = ['fc', 'wc', 'kc', 'cc', 'gc', 'pc', 'phc', 'pvc', 'plc', 'bc'] as const;
+export const ROOM_CODE_FIELDS = ['fc', 'wc', 'kc', 'cc', 'gc', 'pc', 'phc', 'pvc', 'plc', 'bc'] as const;
 
 /** natural order without the locale (the same on every PC): "PT-2" before "PT-10" */
 export function natCmp(a: string, b: string): number {

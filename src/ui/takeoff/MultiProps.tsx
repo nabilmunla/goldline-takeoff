@@ -184,8 +184,8 @@ function RoomsShared({ model, items, ro, onCommit }: { model: QtoModel; items: T
       </div>
       {cut.length > 0 && (
         <label className="check" data-roomsfaces title="Columns and shafts cut out of the floor: skirting, wall finish and plaster go round them too">
-          <input type="checkbox" disabled={ro} checked={on === cut.length} ref={(e) => { if (e) e.indeterminate = on > 0 && on < cut.length; }} onChange={(e) => set({ cfw: e.target.checked }, e.target.checked ? 'Faces of cut-outs counted as walls' : 'Faces of cut-outs not counted', cut)} />
-          <span>Count the faces of the cut-outs in the skirting and walls ({cut.length} room{cut.length > 1 ? 's' : ''})</span>
+          <input type="checkbox" disabled={ro} checked={on === cut.length} ref={(e) => { if (e) e.indeterminate = on > 0 && on < cut.length; }} onChange={(e) => set({ cfw: e.target.checked }, e.target.checked ? 'Sides of cut-outs counted as walls' : 'Sides of cut-outs not counted', cut)} />
+          <span>Count the sides of the cut-outs as walls ({cut.length} room{cut.length > 1 ? 's' : ''})</span>
         </label>
       )}
     </div>

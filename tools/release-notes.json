@@ -1,4 +1,12 @@
 {
+  "0.28.0": [
+    "Rooms: when you cut something out of a room, a dropdown says what it is. It starts at Column: its sides count as wall (skirting, wall finish and plaster go round it). The other choice is Void: no walls. Rooms measured before keep their figures.",
+    "Wall finishes: one “+ Additional wall finish”, drawn along the walls or on an elevation. One dropdown says what happens to the main finish behind it; as before, its m² come off. A finish with nothing drawn says Not drawn yet.",
+    "Linking to the BOQ: the lines you find stand under their bill and headings, with the text above them.",
+    "Find a take-off also finds finish codes, descriptions, types, tags and door numbers.",
+    "Faster while drawing on a sheet with many rooms, and when rooms have many cut-outs.",
+    "Fixed: on a PC with two Goldline copies installed, opening the other one removed the downloaded updates. This works once both copies come from a setup of this version or later; until then, uninstall the older copy."
+  ],
   "0.27.1": [
     "Nothing in the app has changed. This version is there to try the new way of updating: from 0.27.0 it comes by itself, and after a restart with the yellow button you are signed in again, in the same project, on the same sheet and zoom."
   ],

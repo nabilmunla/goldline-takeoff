@@ -23,6 +23,7 @@ import { fmtQty } from '../format';
 import { useEscClose } from '../escape';
 import { q as fq, useQtoFmt } from './numfmt';
 import { TIcon } from './ticons';
+import { BoqRows } from './BoqLines';
 import { useDismiss } from './ListBits';
 import { ElementSummary, MiscSummary, HeadsFilter, LinkBtn } from './StructSummary';
 import { DoorLinkDialog, DoorsSummary } from './Doors24';
@@ -489,7 +490,7 @@ function BoqPicker({ model, pred, label, qty, shown, unit, projectId, me, onClos
   const [newLine, setNewLine] = useState(false);
   const [nd, setNd] = useState({ ref: '', desc: label, unit: unit === 'm' ? 'm' : 'm2' });
   const boqHere = hasBoq(model);
-  const rows = useMemo(() => (model.boqById.size ? flattenMirror(model, q).filter((r) => r.bt === 'item' || q === '').slice(0, 400) : []), [model, q]);
+  const rows = useMemo(() => (model.boqById.size ? flattenMirror(model, q).filter((r) => r.bt === 'item' || !q.trim()).slice(0, 400) : []), [model, q]);
   const dms = model.dummies.filter((d) => !q.trim() || d.desc.toLowerCase().includes(q.trim().toLowerCase()));
   const adds = boqHere ? dms.filter((d) => d.add && !d.map) : [];
   const temps = boqHere ? dms.filter((d) => !d.add && !d.map) : dms;
@@ -536,17 +537,13 @@ function BoqPicker({ model, pred, label, qty, shown, unit, projectId, me, onClos
         <>
           <input className="input" autoFocus placeholder={model.boqById.size ? 'Search the BOQ (description or ref)' : 'Search temporary lines'} value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="picklist" style={{ maxHeight: 380, marginTop: 8 }}>
-            {rows.map((r) =>
-              r.bt === 'item' ? (
-                <button key={r.id} className="pick psp" data-boqline={r.ref} onClick={() => link('b:' + r.id, r.unit, (r.ref ? r.ref + ' ' : '') + '“' + (r.desc.length > 48 ? r.desc.slice(0, 46) + '…' : r.desc) + '”')} title={mirrorPath(model, r.id)}>
-                  <span className="pa">{r.ref}</span>
-                  <span className="pd" style={{ paddingLeft: r.depth * 8 }}>{r.desc}</span>
-                  <span className="pa">{r.unit}{r.qty !== null ? ` · ${fmtQty(r.qty)}` : ''}</span>
-                </button>
-              ) : (
-                <div key={r.id} className={'pickhead d' + Math.min(r.depth, 2)}>{r.ref ? r.ref + ' · ' : ''}{r.desc}</div>
-              ),
-            )}
+            <BoqRows model={model} rows={rows} searching={!!q.trim()} item={(r, under, title) => (
+              <button key={r.id} className="pick psp" data-boqline={r.ref} onClick={() => link('b:' + r.id, r.unit, (r.ref ? r.ref + ' ' : '') + '“' + (r.desc.length > 48 ? r.desc.slice(0, 46) + '…' : r.desc) + '”')} title={title}>
+                <span className="pa">{r.ref}</span>
+                <span className="pd" style={{ paddingLeft: q.trim() ? 0 : r.depth * 8 }}>{r.desc}{under}</span>
+                <span className="pa">{r.unit}{r.qty !== null ? ` · ${fmtQty(r.qty)}` : ''}</span>
+              </button>
+            )} />
             {adds.length > 0 && <div className="pickhead d0">Additional items</div>}
             {adds.map((d) => (
               <button key={d.id} className="pick psp" onClick={() => link(d.id, d.unit, '“' + d.desc + '”')} title={[billLabel(model, d.bill), d.loc].filter(Boolean).join(' · ')}>

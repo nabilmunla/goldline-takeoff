@@ -19,7 +19,7 @@
 import type { Value } from '../types';
 import type { Store } from '../store';
 import { countsAs, nearestSeg, offLength, openingSize, segLensAt, shapeQtyAt, scaleAt, type ItemQty, type QtoModel, type Shape, type TItem, type Opening } from './model';
-import { arcCircle, arcPoints, bbox, dist, pointInPoly, polyInside, polysOverlap, segDist } from './geometry';
+import { arcCircle, arcPoints, bbox, dist, holesOk, pointInPoly, polyInside, polysOverlap, segDist } from './geometry';
 import { ownParts } from './openspots';
 import type { Pt } from './geometry';
 import { nearlyWhole, placeOf, toOutline, type Place, type PlaceModel } from './crosssheet';
@@ -607,12 +607,13 @@ function coverOn(m: GeoModel, g: Outline, c: Shape): Iv[] {
 /** v0.25 the cut-outs of an outline (those that come off its area) as outlines of their own, their sides the walls. A side that
  *  lies on the outline's edge (a column in the wall) is no wall: `on` = the stretches of the outline behind them */
 function facesOf(m: GeoModel, g: Outline): { faces: Outline[]; on: Iv[] } {
-  const good: Pt[][] = [], on: Iv[] = [];
-  for (const h of g.s.holes) if (polyInside(h, g.s.flat) && !good.some((x) => polysOverlap(h, x))) good.push(h);
+  const ok = holesOk(g.s.holes, g.s.flat), good = g.s.holes.filter((_, i) => ok[i]), on: Iv[] = [];
   const faces = good.map((h, i): Outline => {
     const sg = h.map((a, j) => {
       const b = h[(j + 1) % h.length];
       if (!(dist(a, b) > 0)) return null;
+      // (its first corner is off the outline's edge, so the side is: most columns stand free)
+      if (nearestSeg(g.s, a).d * (scaleAt(m, g.s.dwg, g.s.pg, a).sc ?? 0) > ON_EDGE) return null;
       const st = stretchOn(m, g, { ...g.s, pts: [a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], b] });
       if (st.off > ON_EDGE) return null;
       on.push(...st.iv);
@@ -987,7 +988,8 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
     };
     for (const p of adds(cat)) {
       const v = own(p) * N;
-      const notDrawn = !p.full && !(m.shapesByItem.get(p.id) ?? []).length;
+      // (the lengths of an elevation are the walls picked for it, not the elevation)
+      const notDrawn = !p.full && !(m.shapesByItem.get(p.id) ?? []).some((s) => !p.wa || s.k === 'poly');
       if (notDrawn) flags.add('notDrawn');
       const dbl = twice(p);
       if (dbl) flags.add('addOverlap');

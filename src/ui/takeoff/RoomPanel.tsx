@@ -145,7 +145,7 @@ export function RoomLines({ model, flt, roomId, pad, ro, sel, onLine, onPlus, on
             {l.detail && !l.on && <span className="fd"><i /><span>{l.detail}</span></span>}
             {(l.over || l.note) && <span className="ib bad"><TIcon k="warn" size={12} /></span>}
             <span className={'fc' + (l.code ? '' : ' none')}>{l.code || '—'}</span>
-            <span className={'fq num' + (soffit && l.qty === 0 ? ' zero24' : '')}>{l.qty === null ? <span className="faint">—</span> : <>{ofText({ shown: l.shown ?? l.qty, all: l.qty }, (v) => unitQ(v, l.unit))} <small>{l.unit}</small></>}</span>
+            <span className={'fq num' + (soffit && l.qty === 0 ? ' zero24' : '')}>{l.note?.startsWith('Not drawn yet') ? <span className="warnt">Not drawn yet</span> : l.qty === null ? <span className="faint">—</span> : <>{ofText({ shown: l.shown ?? l.qty, all: l.qty }, (v) => unitQ(v, l.unit))} <small>{l.unit}</small></>}</span>
             {l.plus && !ro ? (
               <button className="fplus" data-plus={l.plus} title={`${soffit && l.plus === 'ceiling' ? 'Add a false ceiling' : 'Add an additional ' + CAT_NAME[l.plus].toLowerCase()} (its own code; drawn on the drawing)`} onClick={(e) => { e.stopPropagation(); onPlus(l.plus!); }}>+</button>
             ) : l.role === 'link' && !ro ? (
@@ -268,12 +268,12 @@ export function RoomProps(p: RoomPropsP) {
   const qtyOf = (k: string) => { const f = fin(k); return f ? `${unitQ(f.qty, f.unit)} ${f.unit}` : '—'; };
   const subs = (cat: FinCat) => parts.filter((x) => (x.rk === 'add' || x.rk === 'link') && x.cat === cat && !x.ak && !(x.rk === 'link' && x.under.startsWith('ti:'))).sort((a, b) => (a.no?.n ?? 0) - (b.no?.n ?? 0));
   const linkedUnder = (pid: string) => parts.filter((x) => x.rk === 'link' && x.under === pid);
-  const addPart = (cat: FinCat, wa = false) => {
-    const r = addFinishOps(model, p.me, id, cat, { wa });
+  const addPart = (cat: FinCat) => {
+    const r = addFinishOps(model, p.me, id, cat);
     if (!r) return;
-    p.onCommit(r.ops, wa ? 'Additional wall finish (an area)' : cat === 'ceiling' && room.cs ? 'False ceiling' : 'Additional ' + CAT_NAME[cat].toLowerCase());
+    p.onCommit(r.ops, cat === 'ceiling' && room.cs ? 'False ceiling' : 'Additional ' + CAT_NAME[cat].toLowerCase());
     p.onPick(new Set([r.id]));
-    rm.start({ k: (cat === 'wall' && !wa) || cat === 'skirting' ? 'addLine' : 'addArea', room: id, part: r.id });
+    rm.start({ k: cat === 'wall' || cat === 'skirting' ? 'addLine' : 'addArea', room: id, part: r.id });
   };
   const ceil = parts.find((x) => x.rk === 'ceil');
   const openN = openEdgeCount(model, id);
@@ -281,13 +281,14 @@ export function RoomProps(p: RoomPropsP) {
   const sub = (x: RoomPart) => {
     const f = fin(x.id);
     const isLink = x.rk === 'link';
+    const undrawn = !!f?.note?.startsWith('Not drawn yet');
     return (
       <div className={'rf-sub' + (p.focus === x.id ? ' focus' : '')} data-sub={x.id} onClick={() => p.onPick(new Set([x.id]))} title={isLink ? 'A take-off linked to this room: it keeps its own shapes, code and quantity (click: its properties)' : 'Click to change it'}>
         <i className="sw" style={{ background: x.it.color }} />
         <span className="fn">{isLink && <span className="lk"><TIcon k="link" size={11} /></span>}{partName(x)}</span>
         <span className={'fc' + (x.code ? '' : ' none')}>{x.code || 'no code'}</span>
-        <span className="fq num">{f ? unitQ(f.qty, f.unit) + ' ' + f.unit : '—'}</span>
-        {room.cs && x.cat === 'ceiling' && x.rk === 'add' ? far.has(x.id) ? <OnTag on={far.get(x.id)} onGoTo={p.onGoTo} /> : <span className="fd" title="Under the soffit: the soffit's finish stops where it is">under the soffit</span> : x.wr ? <span className="fd" title="Measured on its elevation: the wall finish is not taken along the plan edges picked for it">replaces the wall</span> : <label className="check tp" onClick={(e) => e.stopPropagation()} title="On: its quantity comes off the main finish. Off: added on top (the main finish stays as it is).">
+        {undrawn ? <span className="fd warnt" data-undrawn>Not drawn yet</span> : <span className="fq num">{f ? unitQ(f.qty, f.unit) + ' ' + f.unit : '—'}</span>}
+        {undrawn ? null : room.cs && x.cat === 'ceiling' && x.rk === 'add' ? far.has(x.id) ? <OnTag on={far.get(x.id)} onGoTo={p.onGoTo} /> : <span className="fd" title="Under the soffit: the soffit's finish stops where it is">under the soffit</span> : x.wr ? <span className="fd" title="Measured on its elevation: the wall finish is not taken along the plan edges picked for it">replaces the wall</span> : <label className="check tp" onClick={(e) => e.stopPropagation()} title="On: its quantity comes off the main finish. Off: added on top (the main finish stays as it is).">
           <input type="checkbox" disabled={ro} checked={x.ded} onChange={(e) => p.onCommit(setFinishPartOps(model, x.id, { deduct: e.target.checked }), e.target.checked ? 'Deducted from main finish' : 'Added on top of main finish')} /> deduct
         </label>}
         {isLink && !ro && <button className="linkbtn" onClick={(e) => { e.stopPropagation(); p.onCommit(unlinkFromRoomOps(model, x.id), 'Unlinked from room'); }}>Unlink</button>}
@@ -467,9 +468,9 @@ export function RoomProps(p: RoomPropsP) {
         )}
         <Picking rm={rm} room={id} />
         {q && q.cuts.n > 0 && (
-          <label className="check rm-faces" data-faces title="The faces of the columns and shafts cut out of the floor. Ticked: skirting, wall finish and plaster go round them too. Untick it for a void with no walls">
-            <input type="checkbox" data-cfw disabled={ro} checked={room.cfw} onChange={(e) => set({ cfw: e.target.checked }, e.target.checked ? 'Faces of cut-outs counted as walls' : 'Faces of cut-outs not counted')} />
-            <span>{q.cuts.n} cut-out{q.cuts.n > 1 ? 's: their' : ': its'} {unitQ(q.cuts.len, 'm')} m of faces are {room.cfw ? 'in' : 'not in'} the skirting and walls</span>
+          <label className="check rm-faces" data-faces title="Ticked: columns - skirting, wall finish and plaster go round them too. Not ticked: voids with no walls">
+            <input type="checkbox" data-cfw disabled={ro} checked={room.cfw} onChange={(e) => set({ cfw: e.target.checked }, e.target.checked ? 'Sides of cut-outs counted as walls' : 'Sides of cut-outs not counted')} />
+            <span>Count the sides of {q.cuts.n > 1 ? `the ${q.cuts.n} cut-outs` : 'the cut-out'} as walls (<b>{unitQ(q.cuts.len, 'm')} m</b> of skirting, wall finish and plaster)</span>
           </label>
         )}
         <RoomDoorsLine key={id} model={model} room={id} readOnly={ro} onCommit={p.onCommit} />
@@ -520,6 +521,7 @@ export function RoomProps(p: RoomPropsP) {
 
           <div className={blk('wall')} data-blk="wall">
             <div className="rf-h"><b>Wall finish</b><span className="num">{qtyOf('wall')}</span></div>
+            {q && q.cuts.n > 0 && <div className={'rf-hint ' + (room.cfw ? 'faint' : 'warnt')} data-wallcuts>{room.cfw ? 'With' : 'Without'} the {unitQ(q.cuts.len, 'm')} m round {q.cuts.n} cut-out{q.cuts.n > 1 ? 's' : ''}</div>}
             <div className="rf-f">
               <div className="field"><label>Code</label><CodeBox model={model} name="wc" value={room.wc} title="Wall finish code (paint, tiles): its m² = the walls from the skirting up to each ceiling + the allowance, openings off" onSave={(c) => set({ wc: c }, 'Wall finish code')} /></div>
               <Num name="hw" label={zoned ? 'Finish top' : 'Wall height'} suffix="m" value={room.hw} placeholder={hasFc ? 'by the ceilings' : 'up to soffit'} onSave={(v) => set({ hw: v }, 'Wall finish height')} help={zoned ? <Help k="hw" /> : undefined} title={zoned ? 'Empty: up to each false ceiling + the allowance (the room height where there is none). Typed: that height all round' : 'Wall finish height from the finished floor; the band above the skirting is measured'} />
@@ -539,7 +541,6 @@ export function RoomProps(p: RoomPropsP) {
             {subList('wall')}
             <div className="rf-adds">
               {addBtn('wall')}
-              {!ro && <button className="linkbtn rf-add" data-add="wa" onClick={() => addPart('wall', true)} title="Cladding or a panel of any shape, drawn as an area on its elevation (any sheet): its own m²">+ As an area (elevation)</button>}
             </div>
           </div>
 
@@ -811,26 +812,22 @@ export function PartProps({ model, part, ro, rm, onCommit, onPick, onDelete, onG
         <fieldset className="qd-fields" disabled={ro}>
           {part.cat === 'wall' && (
             <div className="field l" data-wamode={part.wa ? 'area' : 'line'}>
-              <label>Drawn</label>
+              <label>Measured</label>
               <div className="seg sm" title={drawn ? 'Remove what is drawn of it to draw it the other way' : ''}>
                 <button type="button" className={part.wa ? '' : 'on'} disabled={!!drawn && part.wa} data-wa="line" onClick={() => setWa(false)} title="A length along the room's walls × its height (doors on it come off)">Along the walls</button>
-                <button type="button" className={part.wa ? 'on' : ''} disabled={!!drawn && !part.wa} data-wa="area" onClick={() => setWa(true)} title="An area of any shape, drawn on its elevation (any sheet): wooden cladding, a feature panel">As an area</button>
+                <button type="button" className={part.wa ? 'on' : ''} disabled={!!drawn && !part.wa} data-wa="area" onClick={() => setWa(true)} title="An area of any shape, drawn on its elevation, on any sheet">On an elevation</button>
               </div>
+              <div className="faint rf-hint" data-wahint>{part.wa ? 'Where the plan does not show which finish starts where: draw this finish on the elevation. Openings in it are yours to cut out (H while drawing).' : 'Drawn on the plan along the walls, × its height: tiles to 1.20, one marble wall. Doors on it come off.'}</div>
             </div>
           )}
           <div className="field l"><label>Code</label><CodeBox model={model} name="partcode" kind={part.cat} value={part.code} onSave={(c) => { const ops = [...setFinishPartOps(model, part.id, { code: c }), ...(takesPieces(model, part.it) ? codeOps(model, part.it, c) : [])]; if (ops.length) onCommit(ops, 'Finish code'); }} /></div>
           {takesPieces(model, part.it) && <PiecesBlock model={model} it={part.it} ro={ro} onCommit={onCommit} />}
-          {part.cat === 'wall' && part.wa && <div className="faint rf-hint">Its m² as drawn — openings in it are yours to cut out (a hole: H while drawing). {part.wr ? 'It stands for the plan edges picked: the wall finish is not taken along them.' : 'Deducted: all of it comes off the wall finish.'}</div>}
-          {part.cat === 'wall' && part.wa && (
+          {part.cat === 'wall' && part.wa && part.wr && (
             <div className="rf-opt" data-elev>
-              <label className="check tp" title="The whole wall measured on its elevation, in place of length × height on the plan">
-                <input type="checkbox" data-wr checked={part.wr} onChange={(e) => { const r = wallReplaceOps(model, part.id, e.target.checked); if (!('error' in r) && r.length) onCommit(r, e.target.checked ? 'Elevation stands for its plan edges' : 'Elevation: an area off the wall finish'); }} />
-                It replaces the wall on the plan <Help k="elev" />
-              </label>
               {part.wr && (
                 <div className="rf-line">
-                  <span className={edges ? 'faint' : 'warnt'}>{edges ? `${edges} plan edge${edges > 1 ? 's' : ''} picked` : 'No plan edge picked yet: its area comes off the wall finish meanwhile'}</span>
-                  {!ro && <button className="btn sm" data-pickrepl onClick={() => rm.start({ k: 'pickLine', room: room.id, part: part.id })} title="On the plan: click the edges of the room this elevation shows">Pick the plan edges</button>}
+                  <span className={edges ? 'faint' : 'warnt'}>{edges ? `${edges} wall${edges > 1 ? 's' : ''} picked on the plan` : 'No wall picked yet: its area comes off the wall finish meanwhile'}</span>
+                  {!ro && <button className="btn sm" data-pickrepl onClick={() => rm.start({ k: 'pickLine', room: room.id, part: part.id })} title="On the plan: click the edges of the room this elevation shows">Pick the walls on the plan</button>}
                 </div>
               )}
             </div>
@@ -858,10 +855,18 @@ export function PartProps({ model, part, ro, rm, onCommit, onPick, onDelete, onG
           {!isLine && !part.wa && (
             <label className="check tp"><input type="checkbox" data-full checked={part.full} onChange={(e) => set({ full: e.target.checked }, e.target.checked ? 'Full room area' : 'Drawn area')} /> Full room area <span className="faint">{room.cs && part.cat === 'ceiling' ? '(nothing to draw; the false ceilings drawn come off it)' : '(nothing to draw)'}</span></label>
           )}
-{!(room.cs && part.cat === 'ceiling') && !part.wr && (
-          <label className="check tp" title="Off: added on top (e.g. cladding over a painted wall) - the main finish stays as it is">
-            <input type="checkbox" data-deduct checked={part.ded} onChange={(e) => set({ deduct: e.target.checked }, e.target.checked ? 'Deducted from main finish' : 'Added on top of main finish')} /> Deduct from the {CAT_NAME[part.cat].toLowerCase()}
-          </label>)}
+{!(room.cs && part.cat === 'ceiling') && (
+          <div className="field l"><label>The main {CAT_NAME[part.cat].toLowerCase()} behind it {part.wa && <Help k="elev" />}</label>
+            <select className="input txt" data-behind value={part.wr ? 'walls' : part.ded ? 'off' : 'both'} onChange={(e) => {
+              const v = e.target.value, r = part.wa ? wallReplaceOps(model, part.id, v === 'walls') : [], d = v === 'walls' ? [] : setFinishPartOps(model, part.id, { deduct: v === 'off' });
+              if ('error' in r) return;
+              const ops = [...r, ...d]; if (ops.length) onCommit(ops, v === 'walls' ? 'Elevation stands for its walls on the plan' : v === 'off' ? 'Deducted from main finish' : 'Added on top of main finish');
+            }}>
+              <option value="off">Not counted there: this {isLine ? 'length' : 'area'} comes off it{part.wr && edges ? ` (lets the ${edges} picked wall${edges > 1 ? 's' : ''} go)` : ''}</option>
+              <option value="both">Counted too: nothing comes off{part.wr && edges ? ` (lets the ${edges} picked wall${edges > 1 ? 's' : ''} go)` : ''}</option>
+              {part.wa && <option value="walls">Not counted on the whole walls I pick</option>}
+            </select>
+          </div>)}
         </fieldset>
         {!ro && (
           <div className="qd-sec danger">

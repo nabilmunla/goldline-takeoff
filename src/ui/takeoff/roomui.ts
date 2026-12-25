@@ -110,7 +110,7 @@ export function roomLines(m: QtoModel, roomId: string): FinLine[] {
         : f.key.endsWith('>above') ? 'on the soffit above'
         : room.cs && p?.rk === 'add' && p.cat === 'ceiling' ? 'under the soffit'
         : p?.rk === 'add' && p.full ? 'full area' + (f.ded ? ' · deduct ✓' : ' · on top')
-        : p?.wa ? 'an area' + (f.ded ? ' · deduct ✓' : ' · on top')
+        : p?.wa ? 'on an elevation' + (f.ded ? ' · deduct ✓' : ' · on top')
         : f.ded ? 'deduct ✓' : 'on top';
       out.push({ key: f.key, depth, label: numbered(f.name, p?.no), code: f.code, qty: f.qty, unit: f.unit, detail, role: f.role === 'main' ? 'main' : f.role, part: p ? p.id : undefined, note: f.note, over: f.over, on: p && far.get(p.id) });
       kids(c, depth + 1);

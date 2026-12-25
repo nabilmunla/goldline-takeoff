@@ -403,3 +403,17 @@ export function polysOverlap(a: Pt[], b: Pt[]): boolean {
   if (p.x1 <= q.x0 || q.x1 <= p.x0 || p.y1 <= q.y0 || q.y1 <= p.y0) return false; // apart: the usual case, no more work
   return insidePoints(a).some((v) => whereIn(v, b) === 'in') || insidePoints(b).some((v) => whereIn(v, a) === 'in');
 }
+const holesKnown = new WeakMap<Pt[][], { outer: Pt[]; ok: boolean[] }>();
+/**
+ * Which cut-outs of an outline come off it: those inside it and not over an earlier one that does. Every reader of a shape asks it, on
+ * every build of the take-off and every frame drawn; kept with the shape's own arrays, which are never changed in place (geoCache).
+ */
+export function holesOk(holes: Pt[][], outer: Pt[]): boolean[] {
+  if (!holes.length) return [];
+  const known = holesKnown.get(holes);
+  if (known?.outer === outer) return known.ok;
+  const good: Pt[][] = [];
+  const ok = holes.map((h) => polyInside(h, outer) && !good.some((g) => polysOverlap(h, g)) && !!good.push(h));
+  holesKnown.set(holes, { outer, ok });
+  return ok;
+}

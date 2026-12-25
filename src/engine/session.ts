@@ -625,6 +625,18 @@ export class ProjectSession {
    * that was refused may have changed it). A step that puts new things in the place of others, or cuts them (a split, a join), is
    * done whole or not at all: one half would stand beside the other and be counted twice.
    */
+  /** the step draws or takes back a cut-out of this room, and the room has others that stay */
+  private cutOutsStay(room: string, e: UndoEntry, ops: Op[]): boolean {
+    if (!e.changes.some((c) => c.f === 'holes' && this.store.get(c.id, 'ti') === room)) return false;
+    for (const id of this.store.ents.keys()) {
+      if (!id.startsWith('sh:') || this.store.get(id, 'ti') !== room || this.store.get(id, 'del') === true) continue;
+      // (the one this step draws or takes back is its own)
+      if (ops.some((x) => x[0] === id && x[1] === 'holes')) continue;
+      const h = this.store.get(id, 'holes');
+      if (typeof h === 'string' && h !== '[]') return true;
+    }
+    return false;
+  }
   private plan(e: UndoEntry, undo: boolean): StepPlan {
     const p: StepPlan = { ops: [], done: { changes: [], created: [] }, skipped: 0, scales: 0, who: new Set(), refused: false, replaced: false };
     const from = (c: Change) => (undo ? c.did : c.was), to = (c: Change) => (undo ? c.was : c.did);
@@ -651,6 +663,9 @@ export class ProjectSession {
         skip(who);
         continue;
       }
+      // (v0.27.2 a room's cut-outs being walls, set by the first of them: it stays while other cut-outs of the room stay - a colleague's
+      // columns fell out of the walls with one Ctrl+Z)
+      if (c.f === 'cfw' && this.cutOutsStay(c.id, e, p.ops)) continue;
       for (const x of part) if (!x.beside) p.ops.push([x.id, x.f, to(x)]);
       p.done.changes.push(...part);
     }

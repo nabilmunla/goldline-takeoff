@@ -2839,3 +2839,9 @@ input.tp-dn { height: 28px; }
 .bq-row .wp26 { color: var(--text-2); }
 .pcs select.input { font-size: 12px; padding-left: 8px; text-overflow: ellipsis; }
 .startwait { color: var(--ink-3, #7a8a88); animation: fade 0.3s 0.8s both; }
+
+/* v0.27.2 lines found in the BOQ: the bill and headings above them, the text they go on from under them */
+.pickhead.place { padding: 9px 10px 4px; font-size: 12px; font-weight: 550; color: var(--text-2); white-space: normal; border-bottom: 1px solid var(--border); z-index: 1; }
+.pickhead.place b { color: var(--text); }
+.pick.psp .pd .pn { display: block; font-size: 11.5px; line-height: 1.35; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick.psp .pd .pn b { font-weight: 600; }

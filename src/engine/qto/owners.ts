@@ -138,6 +138,8 @@ export function shapesChanged(m: Pick<QtoModel, 'shapes' | 'openings'> & Partial
       // (a room's own finishes count as the room's - below; a take-off linked to a room is its own; its heading is
       // free unless it has a finish code - a Finishes Summary link may pick it by its heading)
       if (it && it.kind !== 'room' && !(it.rm && it.rk !== 'link') && (!ITEM_FREE.has(f) || (f === 'par' && !!it.fcode))) whole.add(e);
+      // (v0.27.2 the tick for the sides of its cut-outs, set with the room's first one: no figure of its other outlines moves by it)
+      if (f === 'cfw' && !m.shapes.some((s) => s.ti === e && s.holes.length > 0) && ops.some(([e2, f2, v2]) => (f2 === 'holes' && m.shapes.some((s) => s.id === e2 && s.ti === e)) || (f2 === 'ti' && v2 === e))) continue;
       if (it?.kind === 'room') { if (ROOM_FIELDS.has(f)) rooms.add(e); continue; }
       if (f === 'rm' && typeof v === 'string') rooms.add(v); // a new finish of a room, a take-off linked to one
       if (it?.rm && (it.rk === 'link' ? LINK_FIELDS : PART_FIELDS).has(f)) rooms.add(it.rm);

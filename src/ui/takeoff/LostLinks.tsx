@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import type { Op } from '../../engine/types';
 import { mirrorPath, type QtoModel } from '../../engine/qto/model';
+import { BoqPlace } from './BoqLines';
 import { similarity } from '../../engine/qto/units';
 import { useEscClose } from '../escape';
 import type { LostLink } from '../../engine/boqwrite';
@@ -54,7 +55,7 @@ function AgainDialog({ model, link, onClose, onPick }: { model: QtoModel; link: 
           {!q && list.length > 0 && <div className="msec" style={{ padding: '6px 10px' }}>Closest matches</div>}
           {list.map(({ b }) => (
             <button key={b.id} className="pick psp" data-againline={b.id} onClick={() => onPick(againOps(model, link, b))} title={mirrorPath(model, b.id)}>
-              <span className="pa">{b.ref}</span><span className="pd">{b.desc}</span><span className="pa">{niceUnit(b.unit)}</span>
+              <span className="pa">{b.ref}</span><span className="pd">{b.desc}<BoqPlace model={model} id={b.id} /></span><span className="pa">{niceUnit(b.unit)}</span>
             </button>
           ))}
           {list.length === 0 && <div className="hint" style={{ padding: 12 }}>No similar line found. Search for it.</div>}

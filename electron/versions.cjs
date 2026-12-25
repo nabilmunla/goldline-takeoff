@@ -103,7 +103,9 @@ function choose(builtinDir, store, runtime) {
 }
 
 /**
- * The setup was run since the last start (its install.json is new): what it installed is what runs.
+ * The setup was run since the last start (its install.json is newer than the last one seen): what it installed is what runs.
+ * Newer, not only another one: a PC can have two copies installed (the older "Estimation" one beside this), which share
+ * this store. Opening the other one was taken for a setup run, and threw the downloaded versions away (0.27.1, seen on a PC).
  * A "go back" choice made before is dropped, and downloaded copies as new as the installed one or
  * newer go. So an older setup run on purpose, to go back, really goes back - and stays: it is the new
  * choice (v0.27: updates come by themselves otherwise) until Update is pressed. Returns what was done, for the log ('' = nothing).
@@ -114,6 +116,9 @@ function setupRan(store, installDir, builtinVersion) {
   const seenFile = path.join(store, 'setup-seen.json');
   const seen = readJson(seenFile);
   if (seen && seen.installed === ii.installed) return '';
+  // (a date seen that is unreadable or still to come - the clock was wrong then - says nothing)
+  const last = Date.parse(seen && seen.installed);
+  if (last <= Date.now() && !(Date.parse(ii.installed) > last)) return '';
   const done = [];
   if (pinned(store)) { pin(store, ''); done.push('choice dropped'); }
   let names = [], wentBack = false;

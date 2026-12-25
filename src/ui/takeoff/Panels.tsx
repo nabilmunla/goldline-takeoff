@@ -1,9 +1,11 @@
 // Side panels of the take-off workspace: drawings, take-offs, BOQ, notes.
 import { isMine } from '../../engine/qto/owners';
+import { foundBy } from '../../engine/qto/itemsearch';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Op, PresenceInfo } from '../../engine/types';
 import type { Box } from '../../engine/qto/geometry';
 import { alreadyLinked, KIND_LABEL, itemKindLabel, MEASURE_LABEL, MEASURE_UNIT, mainMeasure, measureOf, pageKey, flattenMirror, mirrorPath, type Kind, type QtoModel, type TItem, type MirrorRow, type Note, type Drawing, type TreeNode, measuresFor, sheetTitle } from '../../engine/qto/model';
+import { BoqPlace } from './BoqLines';
 import { DrawingRowMenu } from './Sheets16';
 import type { Template } from '../../engine/qto/templates';
 import { linkOps, dummyOps, removeDummyOps } from '../../engine/qto/ops';
@@ -509,9 +511,7 @@ export function ItemsPanel(p: {
     if (onSheet && !onPage.has(id)) return false;
     if (hiding && id !== activeId && !rowShown(model, id, flt)) return false;
     if (!f) return true;
-    if (it.name.toLowerCase().includes(f)) return true;
-    for (let x = it.par; x; x = model.headingById.get(x)?.par ?? '') if (model.headingById.get(x)?.name.toLowerCase().includes(f)) return true;
-    return false;
+    return foundBy(model, it, f);
   }, [model, f, onSheet, onPage, flt, hiding, activeId]);
   /** (said in the sign: a list with other people's left out must not look like the whole) */
   const listed = useMemo(() => (hiding ? [...model.itemTree.leafPar.keys()].filter((id) => filter(id)).length : 0), [model, hiding, filter]);
@@ -533,7 +533,7 @@ export function ItemsPanel(p: {
         />
       )}
       <div className="qto-isearch">
-        <input className="input sm" placeholder="Find a take-off" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
+        <input className="input sm" placeholder="Find a take-off" title="Finds take-offs by name, finish code, description, type or door number" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
         <button className={'btn sm ghost chip24' + (onSheet ? ' on' : '')} data-thissheet aria-pressed={onSheet} title="Only take-offs with shapes on the sheet you are looking at" onClick={() => setOnSheet((x) => !x)}>This sheet</button>
         {/* v0.17.1 (Feedback 3: "too many headings and subheadings to deal with") */}
         {model.headings.length > 0 && (
@@ -1045,7 +1045,7 @@ export function MatchDialog({ model, dummy, onClose, onPick, relink }: { model: 
           {list.map(({ b, s }) => (
             <button key={b.id} className={'pick psp' + (d.map === b.id ? ' on' : '')} onClick={() => onPick(b.id)} title={mirrorPath(model, b.id)}>
               <span className="pa">{b.ref}</span>
-              <span className="pd">{b.desc}</span>
+              <span className="pd">{b.desc}<BoqPlace model={model} id={b.id} /></span>
               <span className="pa">{b.unit}{!q && <span className="faint"> · {Math.round(s * 100)}%</span>}</span>
             </button>
           ))}

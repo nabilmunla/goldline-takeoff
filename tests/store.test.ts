@@ -75,6 +75,13 @@ test('the setup run again: its version runs, newer downloads and a go-back choic
   copy(path.join(store, '0.24.0'), '0.24.0');
   assert.equal(V.setupRan(store, inst, '0.23.0'), '', 'the same setup is not new again');
   assert.ok(fs.existsSync(path.join(store, '0.24.0')));
+  // a second copy installed on the same PC, earlier: opened, it is no setup run - in turn, any number of times
+  const other = path.join(d, 'other'); fs.mkdirSync(other); fs.writeFileSync(path.join(other, 'install.json'), JSON.stringify({ version: '0.18.3', installed: '2026-11-13T12:35:38+04:00' }));
+  for (let k = 0; k < 2; k++) for (const [at, v] of [[other, '0.22.9'], [inst, '0.23.0']] as const) assert.equal(V.setupRan(store, at, v), '');
+  assert.ok(fs.existsSync(path.join(store, '0.24.0')), 'the downloaded version is still there');
+  // an older setup run on purpose, now: it is newer as a setup
+  fs.writeFileSync(path.join(other, 'install.json'), JSON.stringify({ version: '0.18.3', installed: '2026-12-25T10:00:00+04:00' }));
+  assert.match(V.setupRan(store, other, '0.22.9'), /removed 0\.24\.0.*stays on 0\.22\.9/); assert.equal(V.pinned(store), '0.22.9');
   fs.rmSync(d, { recursive: true, force: true });
 });
 
