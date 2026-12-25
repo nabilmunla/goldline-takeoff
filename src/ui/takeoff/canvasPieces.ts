@@ -1,7 +1,7 @@
 // v0.26 the tiles / slabs of a floor on the plan: one thin line per joint and a light wash on the cut pieces, never darker than the
 // drawing under them (docs/r026/TILES-DESIGN.md 1.4). The paths are made once per layout, in sheet points; pan and zoom only draw them.
 import type { Pt } from '../../engine/qto/geometry';
-import { frameOf } from '../../engine/qto/pieces';
+import { frameOf, pieceAt, rowShift, tallRows } from '../../engine/qto/pieces';
 import type { OutlinePieces } from '../../engine/qto/floorpieces';
 
 interface Paths { floor: Path2D; off: Path2D[]; lines: Path2D; cut: Path2D; bad: Path2D; /** joint and module, sheet points */ j: number; mu: number; mv: number; short: number }
@@ -21,11 +21,18 @@ function pathsOf(o: OutlinePieces): Paths {
   const line = (a: Pt, b: Pt) => { r!.lines.moveTo(...f.back(...a)); r!.lines.lineTo(...f.back(...b)); };
   if ((u1 - u0) / f.mu + (v1 - v0) / f.mv < 20000) {
     // (the middle of each joint)
-    for (let c = Math.ceil((u0 - f.u0 + J / 2) / f.mu); f.u0 + c * f.mu - J / 2 < u1; c++) line([f.u0 + c * f.mu - J / 2, v0], [f.u0 + c * f.mu - J / 2, v1]);
-    for (let c = Math.ceil((v0 - f.v0 + J / 2) / f.mv); f.v0 + c * f.mv - J / 2 < v1; c++) line([u0, f.v0 + c * f.mv - J / 2], [u1, f.v0 + c * f.mv - J / 2]);
+    const us = (by: number, draw: (u: number) => void) => { for (let c = Math.ceil((u0 - f.u0 - by + J / 2) / f.mu); f.u0 + by + c * f.mu - J / 2 < u1; c++) draw(f.u0 + by + c * f.mu - J / 2); };
+    const vs = (by: number, draw: (v: number) => void) => { for (let c = Math.ceil((v0 - f.v0 - by + J / 2) / f.mv); f.v0 + by + c * f.mv - J / 2 < v1; c++) draw(f.v0 + by + c * f.mv - J / 2); };
+    const tall = tallRows(q), P = q.stagger, rows = tall ? (u1 - u0) / f.mu : (v1 - v0) / f.mv, long = tall ? (v1 - v0) / f.mv : (u1 - u0) / f.mu;
+    // (staggered: the joints along the rows go through, the ones across are each row's own. A mosaic hall: the ones along alone)
+    const each = !!P && rows * long < 30000;
+    if (!P || tall) us(0, (u) => line([u, v0], [u, v1]));
+    if (!P || !tall) vs(0, (v) => line([u0, v], [u1, v]));
+    if (each && tall) for (let r = Math.floor((u0 - f.u0) / f.mu); f.u0 + r * f.mu < u1; r++) vs(rowShift(P, r) * f.mv, (v) => line([f.u0 + r * f.mu - J / 2, v], [f.u0 + (r + 1) * f.mu - J / 2, v]));
+    if (each && !tall) for (let r = Math.floor((v0 - f.v0) / f.mv); f.v0 + r * f.mv < v1; r++) us(rowShift(P, r) * f.mu, (u) => line([u, f.v0 + r * f.mv - J / 2], [u, f.v0 + (r + 1) * f.mv - J / 2]));
   }
   if (o.n && o.n !== 'many') for (const c of o.n.cells) {
-    const a = f.u0 + c.i * f.mu, b = f.v0 + c.j * f.mv;
+    const [a, b] = pieceAt(q, f, c.i, c.j);
     ringPath(c.flag ? r.bad : r.cut, [[a, b], [a + f.W, b], [a + f.W, b + f.H], [a, b + f.H]].flatMap(([u, v]) => f.back(u, v)));
   }
   made.set(o, r);

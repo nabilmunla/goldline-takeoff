@@ -10,10 +10,10 @@ const circle = (x: number, y: number, r: number, n = 180): P[] => Array.from({ l
 /** metres on a sheet at 1:100 (0.001 points, as drawings are kept) */
 const K = 0.0352778;
 const flat = (r: P[], kx = K, ky = K) => r.flatMap(([x, y]) => [Math.round((x / kx) * 1000) / 1000, Math.round((y / ky) * 1000) / 1000]);
-interface O { minus?: P[][]; at?: string; deg?: number; from?: P; kx?: number; ky?: number }
+interface O { stagger?: number; minus?: P[][]; at?: string; deg?: number; from?: P; kx?: number; ky?: number }
 function input(room: P[], size: string, j: number, o: O = {}): PiecesInput {
   const { w, h } = readPieceSize(size)!, kx = o.kx ?? K, ky = o.ky ?? K, p = o.from ?? room[0];
-  return { outline: flat(room, kx, ky), minus: (o.minus ?? []).map((r) => flat(r, kx, ky)), sx: kx, sy: ky, w, h, j, lay: { dx: (p[0] - room[0][0]) / kx, dy: (p[1] - room[0][1]) / ky, at: o.at ?? '++', deg: o.deg ?? 0 } };
+  return { outline: flat(room, kx, ky), minus: (o.minus ?? []).map((r) => flat(r, kx, ky)), sx: kx, sy: ky, w, h, j, stagger: o.stagger, lay: { dx: (p[0] - room[0][0]) / kx, dy: (p[1] - room[0][1]) / ky, at: o.at ?? '++', deg: o.deg ?? 0 } };
 }
 const count = (...a: Parameters<typeof input>) => countPieces(input(...a)) as PieceCount;
 const is = (name: string, r: PieceCount, full: number, cut: number, pieces: number, opt: number | null, waste: number) => {
@@ -56,6 +56,21 @@ test('the lead’s five rooms, and halves', () => {
   is('C drawn', count(R(0, 0, 10.0001, 2.0003), '800x800', 0), 24, 15, 39, 32, 24.78);
   is('D', count([[0, 0], [6, 0], [6, 2], [4, 2], [4, 5], [2, 5], [2, 2], [0, 2]], '500x500', 0), 72, 0, 72, 72, 0);
   is('E', count(R(0, 0, 3.7, 2.5), '1200x600', 0), 12, 8, 20, 14, 55.68);
+});
+
+test('staggered, counted by hand: planks at 50 % (his picture), squares at 50 %, long tiles at a third', () => {
+  is('S1', count(R(0, 0, 4, 3), '200x600', 0, { stagger: 50 }), 90, 20, 110, 100, 10);
+  is('S2', count(R(0, 0, 6, 3), '600x600', 0, { stagger: 50 }), 48, 4, 52, 50, 4);
+  for (const st of [33, 33.3, 33.33]) is('S3 ' + st, count(R(0, 0, 3.6, 0.6), '1200x200', 0, { stagger: st }), 7, 4, 11, 9, 22.22);
+  is('0 = straight', count(R(0, 0, 5, 4), '600x600', 2, { stagger: 0 }), 48, 15, 63, 59, 14.11);
+  // lying or standing, turned, moved by two rows: the same floor
+  is('S1 lying', count(R(0, 0, 3, 4), '600x200', 0, { stagger: 50 }), 90, 20, 110, 100, 10);
+  is('S1 turned', count(turn(R(0, 0, 4, 3), 30), '200x600', 0, { stagger: 50, deg: 30 }), 90, 20, 110, 100, 10);
+  is('S1 two rows on', count(R(0, 0, 4, 3), '200x600', 0, { stagger: 50, from: [0.4, 0] }), 90, 20, 110, 100, 10);
+  // one row on: the same again here, half the rows either way
+  is('S1 one row on', count(R(0, 0, 4, 3), '200x600', 0, { stagger: 50, from: [0.2, 0] }), 90, 20, 110, 100, 10);
+  // with a joint: 5 × 602 − 2 long, 7 rows of 202 − 2: four of 5 full; three of 299, 4 full, 299
+  is('joint 2', count(R(0, 0, 3.008, 1.412), '600x200', 2, { stagger: 50 }), 32, 6, 38, 35, 8.6);
 });
 
 test('his example: 200 on one side and 300 on the other come out of one piece of 600, the rest is waste', () => {

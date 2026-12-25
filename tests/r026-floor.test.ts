@@ -71,6 +71,15 @@ test('a column cut out, and an additional floor deducted on the same sheet, are 
   assert.equal(F(kept, 'a').full, 47);
 });
 
+test('staggered: 50 % of a room, kept as a figure, copied, and the m² as before', () => {
+  const o = { ...T, tls: '200x600', tlj: 0 }, a = F(build(base(room(o))), 'r'), m = build(base(room({ ...o, tlg: 50 }))), b = F(m, 'r');
+  // 5 × 4 m: 25 upright rows of 200; 13 of 6 full + 400, 12 of 300, 6 full, 100
+  assert.deepEqual([a.full, a.cut], [150, 25]); assert.deepEqual([b.full, b.cut, b.pieces], [13 * 6 + 12 * 6, 13 + 24, 187]);
+  assert.equal(b.area.toFixed(3), a.area.toFixed(3)); assert.equal(m.fin.qty.get('ti:r')!.byKey.get('floor')!.raw.toFixed(6), '20.000000');
+  const c = duplicateRoomOps(m, 'ti:r', 'n', { shapes: true })!, s = base(room({ ...o, tlg: 50 })); add(s, c.ops); assert.equal(build(s).itemById.get(c.id)!.tl!.stagger, 50);
+  for (const bad of [0, 100, -5, 'x', null]) assert.equal(build(base(room({ ...o, tlg: bad }))).itemById.get('ti:r')!.tl!.stagger, 0);
+});
+
 test('a border round the room, drawn as an area with a cut-out: the floor inside it is counted', () => {
   // 6 × 6 with a border of 300: 5.4 × 5.4 = 9 × 9 pieces of 600
   const hole = (x: number, y: number, w: number, h: number) => JSON.stringify([R(x, y, w, h).map((v) => v * M)]);
@@ -90,6 +99,15 @@ test('dragged near a corner they stick with a full piece in it, not a joint off'
   const lay = layMoved(o, { dx: 7, dy: 5, at: '++', deg: 0 }, [-6.95, -5.04], 2), n = floorPieces(m, 'ti:r', { shape: 'sh:r', lay })!;
   assert.deepEqual([n.full, n.cut, n.short], [25, 0, 0]);
   const far = layMoved(o, { dx: 0, dy: 0, at: '++', deg: 0 }, [0.3 * M + 0.05, 0], 0); assert.equal(far.dx.toFixed(2), '6.05', 'free: where it is put');
+});
+
+test('staggered and dragged: at a wall they stick with a full piece in the row that is there', () => {
+  // 4 × 3 m, 200 × 600 at 50 %: dragged sideways by about a plank, half the rows start full at the wall either way
+  const m = build(base(item('r', 'room', { rmh: 3, ...T, tls: '200x600', tlj: 0, tlg: 50 }), poly('r', 'r', R(2, 2, 4, 3)))), o = F(m, 'r').outlines[0].input;
+  for (const d of [[0.03, 0.04], [4.03, -0.05], [-3.96, 6.03], [0.02, 12.04]] as [number, number][]) {
+    const lay = layMoved(o, { dx: 0, dy: 0, at: '++', deg: 0 }, d, 2), n = floorPieces(m, 'ti:r', { shape: 'sh:r', lay })!;
+    assert.deepEqual([n.full, n.cut, n.opt, n.thin, n.short], [90, 20, 100, 0, 0], d.join());
+  }
 });
 
 test('a plain area: a small cut-out left in its m² is said', () => {
@@ -122,7 +140,7 @@ test('copies keep it: a room, a take-off, a shape on another sheet', () => {
   const x = copyShapesOps([build(s).shapesByItem.get('ti:r')![0]], { dwg: 'dwg:d1', pg: 1 }, 'n');
   add(s, [...r.ops, ...a.ops, ...x.ops]);
   const m = build(s);
-  assert.deepEqual(m.itemById.get(r.id)!.tl, m.itemById.get('ti:r')!.tl); assert.deepEqual(m.itemById.get(a.id)!.tl, { on: true, size: { w: 600, h: 600 }, j: 0, opt: false });
+  assert.deepEqual(m.itemById.get(r.id)!.tl, m.itemById.get('ti:r')!.tl); assert.deepEqual(m.itemById.get(a.id)!.tl, { on: true, size: { w: 600, h: 600 }, j: 0, opt: false, stagger: 0 });
   assert.deepEqual(m.fin.partsByRoom.get(r.id)!.map((p) => p.it.tl?.size?.w), [300]);
   assert.equal(layText(m.shapesByItem.get(r.id)![0].tlp!), lay); assert.equal(m.shapes.filter((q) => q.tlp).length, 3);
 });

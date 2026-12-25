@@ -52,7 +52,7 @@ try {
   const box = await page.locator('.sheetcanvas canvas').boundingBox(), cx = box.x + box.width / 2, cy = box.y + box.height / 2;
   await page.mouse.move(cx, cy); await page.keyboard.press('Home'); await sleep(1500);
   // TILES=600x600: every room's floor counted in pieces (v0.26)
-  if (process.env.TILES) { await page.evaluate((t) => { const g = globalThis.__qtoG2; g.commit(g.model().fin.rooms.flatMap((r) => [[r.id, 'tl', true], [r.id, 'tls', t], [r.id, 'tlj', 2]]), 'tiles'); }, process.env.TILES); await sleep(1500); }
+  if (process.env.TILES) { await page.evaluate((t) => { const g = globalThis.__qtoG2; g.commit(g.model().fin.rooms.flatMap((r) => [[r.id, 'tl', true], [r.id, 'tls', t[0]], [r.id, 'tlj', 2], ...(t[1] ? [[r.id, 'tlg', t[1]]] : [])]), 'tiles'); }, [process.env.TILES, Number(process.env.STAGGER || 0)]); await sleep(1500); }
   const run = async (f) => { await page.evaluate(() => globalThis.__qtoPaint.reset()); await f(); await sleep(60); return page.evaluate(() => { const p = globalThis.__qtoPaint; return { frames: p.frames, frame: +(p.frameMs / Math.max(1, p.frames)).toFixed(2), max: +p.frameMax.toFixed(1), scenes: p.scenes, scene: +(p.sceneMs / Math.max(1, p.scenes)).toFixed(2) }; }); };
   const pan = async () => { await page.mouse.move(cx, cy); await page.mouse.down({ button: 'middle' }); for (let i = 0; i < 60; i++) { await page.mouse.move(cx + 100 * Math.sin(i / 8), cy + 60 * Math.cos(i / 8)); await sleep(12); } await page.mouse.up({ button: 'middle' }); };
   const out = { what };

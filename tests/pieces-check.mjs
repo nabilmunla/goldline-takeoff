@@ -247,6 +247,13 @@ export function whileTheyFit(boxes, W, H) {
   return n;
 }
 
+/** Part of a module that row r is shifted by (2.2a): whole numbers, so that thirds and halves are exact. */
+export function rowShift(stagger, r) {
+  if (!stagger) return 0;
+  const [n, of] = stagger === 33 ? [1, 3] : stagger === 66 || stagger === 67 ? [2, 3] : [stagger, 100];
+  return (((r * n) % of) + of) % of / of;
+}
+
 // ---------- the check ----------
 export function check(input, forPoints = false) {
   const g = frame(input);
@@ -257,34 +264,38 @@ export function check(input, forPoints = false) {
   const pu = first(g.at[0], W), pv = first(g.at[1], H), MU = W + J, MV = H + J;
   const cells = new Map();
   let joints = 0;
-  const cell = (i, j) => {
+  // two directions: across the rows (outer), along the row (inner). Straight, or upright pieces: a row is a
+  // strip one piece wide in u. Staggered and not upright: a row is a strip one piece high in v.
+  const alongU = { nx: 1, ny: 0, k: 0, from: pu, size: W, step: MU }, alongV = { nx: 0, ny: 1, k: 1, from: pv, size: H, step: MV };
+  const lying = !!input.stagger && !(input.h > input.w);
+  const [outer, inner] = lying ? [alongV, alongU] : [alongU, alongV];
+  const between = (p, d, lo, hi) => { const q = cut(p, d.nx, d.ny, lo, -1, 0); return q && cut(q, -d.nx, -d.ny, -hi, -1, 0); };
+  const places = (p, d, from) => {
+    let lo = Infinity, hi = -Infinity;
+    for (const q of p) { lo = Math.min(lo, q[d.k]); hi = Math.max(hi, q[d.k]); }
+    return [Math.floor((lo - from) / d.step) - 1, Math.floor((hi - from) / d.step) + 1];
+  };
+  const cell = (i, j, u, v) => {
     const key = i + ',' + j;
     let c = cells.get(key);
-    if (!c) cells.set(key, (c = { i, j, u: pu + i * MU, v: pv + j * MV, under: 0, core: 0, frags: [] }));
+    if (!c) cells.set(key, (c = { i, j, u, v, under: 0, core: 0, frags: [] }));
     return c;
   };
   bits.forEach((p, b) => {
-    let u0 = Infinity, u1 = -Infinity;
-    for (const q of p) { u0 = Math.min(u0, q[0]); u1 = Math.max(u1, q[0]); }
-    for (let i = Math.floor((u0 - pu) / MU) - 1; i <= Math.floor((u1 - pu) / MU) + 1; i++) {
-      const u = pu + i * MU;
-      if (J > 0) {
-        const s = cut(p, 1, 0, u + W, -1, 0), t = s && cut(s, -1, 0, -(u + MU), -1, 0);
-        if (t) joints += areaOf(t);
-      }
-      const l = cut(p, 1, 0, u, -1, 0), col = l && cut(l, -1, 0, -(u + W), -1, 0);
-      if (!col) continue;
-      let v0 = Infinity, v1 = -Infinity;
-      for (const q of col) { v0 = Math.min(v0, q[1]); v1 = Math.max(v1, q[1]); }
-      for (let j = Math.floor((v0 - pv) / MV) - 1; j <= Math.floor((v1 - pv) / MV) + 1; j++) {
-        const v = pv + j * MV;
-        if (J > 0) {
-          const s = cut(col, 0, 1, v + H, -1, 0), t = s && cut(s, 0, -1, -(v + MV), -1, 0);
-          if (t) joints += areaOf(t);
-        }
-        const k = cut(col, 0, 1, v, -1, 0), whole = k && cut(k, 0, -1, -(v + H), -1, 0);
+    const [r0, r1] = places(p, outer, outer.from);
+    for (let r = r0; r <= r1; r++) {
+      const x = outer.from + r * outer.step, from = inner.from + rowShift(input.stagger, r) * inner.step;
+      if (J > 0) { const t = between(p, outer, x + outer.size, x + outer.step); if (t) joints += areaOf(t); }
+      const strip = between(p, outer, x, x + outer.size);
+      if (!strip) continue;
+      const [n0, n1] = places(strip, inner, from);
+      for (let n = n0; n <= n1; n++) {
+        const y = from + n * inner.step;
+        if (J > 0) { const t = between(strip, inner, y + inner.size, y + inner.step); if (t) joints += areaOf(t); }
+        const whole = between(strip, inner, y, y + inner.size);
         if (!whole) continue;
-        const c = cell(i, j);
+        const [i, j, u, v] = lying ? [n, r, y, x] : [r, n, x, y];
+        const c = cell(i, j, u, v);
         c.under += areaOf(whole);
         const core = rect(whole, u + T, v + T, u + W - T, v + H - T);
         if (!core) continue;
@@ -393,7 +404,9 @@ function secondLook(g, c) {
 export function byPoints(input, i, j, n = 400) {
   const g = frame(input), W = input.w / 1000, H = input.h / 1000, J = input.j / 1000;
   const first = (at, size) => ({ '+': 0, '-': -size, c: -size / 2, j: J / 2 })[at];
-  const u = first(g.at[0], W) + i * (W + J) + T, v = first(g.at[1], H) + j * (H + J) + T, w = W - 2 * T, h = H - 2 * T;
+  // staggered: along v when upright (row = i), else along u (row = j)
+  const du = H > W ? 0 : rowShift(input.stagger, j) * (W + J), dv = H > W ? rowShift(input.stagger, i) * (H + J) : 0;
+  const u = first(g.at[0], W) + i * (W + J) + du + T, v = first(g.at[1], H) + j * (H + J) + dv + T, w = W - 2 * T, h = H - 2 * T;
   const m = new Uint8Array(n * n);
   let hit = 0, u0 = n, u1 = -1, v0 = n, v1 = -1;
   for (let q = 0; q < n; q++) for (let p = 0; p < n; p++) {
@@ -452,6 +465,13 @@ export const HAND = [
   row('16  7.00x5.00, slab 1200x2400', job(box4(0, 0, 7000, 5000), 1200, 2400, 0), 10, 8, 8, 18, 13, 48.11),
   row('17  0.90x0.90, 100, joint 3', job(box4(0, 0, 900, 900), 100, 100, 3), 64, 17, 17, 81, 81, 5.55),
   row('18  his example 2.90x0.60', job(box4(0, 0, 2900, 600), 600, 600, 0, { lay: { dx: 200, dy: 0, at: '++', deg: 0 } }), 4, 2, 2, 6, 5, 24.14),
+  // staggered (2.2a), by hand:
+  // S1: 20 upright rows; ten even ones 5 full; ten odd ones 300 + 4 full + 300. Two halves make a piece: 90 + 10
+  row('S1  4.00x3.00, 200x600, 50 %', job(box4(0, 0, 4000, 3000), 200, 600, 0, { stagger: 50 }), 90, 20, 20, 110, 100, 10),
+  // S2: rows 0, 2, 4 of 10 full; rows 1, 3 of 300 + 9 full + 300
+  row('S2  6.00x3.00, 600x600, 50 %', job(box4(0, 0, 6000, 3000), 600, 600, 0, { stagger: 50 }), 48, 4, 4, 52, 50, 4),
+  // S3: 3 full; 400 + 2 full + 800; 800 + 2 full + 400: each 400 comes out of the rest of an 800
+  row('S3  3.60x0.60, 1200x200, 33 %', job(box4(0, 0, 3600, 600), 1200, 200, 0, { stagger: 33 }), 7, 4, 4, 11, 9, 22.22),
 ];
 
 // ---------- random rooms ----------
@@ -468,7 +488,15 @@ export const SIZES = [[100, 100], [150, 150], [200, 200], [300, 300], [300, 600]
 const JOINTS = [0, 0, 0.1, 1.5, 2, 3, 5, 10];
 const SCALES = [20, 25, 50, 75, 100, 125, 150, 200, 250, 300, 500];
 
+/** A seed's straight room, about every second one staggered (its own dice, so the room itself stays as it was). */
 export function randomRoom(seed) {
+  const input = straightRoom(seed), R = rng(seed + 31e6);
+  if (R() < 0.5) return input;
+  const p = [50, 50, 33, 25, 67, 10, 0][Math.floor(R() * 7)] || 1 + Math.floor(R() * 99);
+  return { ...input, stagger: p };
+}
+
+function straightRoom(seed) {
   const R = rng(seed), pick = (l) => l[Math.floor(R() * l.length)], between = (a, b) => a + (b - a) * R();
   const [w, h] = pick(SIZES), j = pick(JOINTS);
   const most = w * h <= 40000 ? 22 : 14;

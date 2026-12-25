@@ -22,6 +22,8 @@ export interface PiecesInput {
   /** the piece and the joint, mm */
   w: number; h: number; j: number;
   lay?: Lay;
+  /** v0.26.1 staggered: each row this many percent of a piece further than the one before, along its long side; 33 (33.3, 33.33) = a third */
+  stagger?: number;
 }
 /** a cut piece: its place in the grid (for the drawing) and what is wrong with it, if anything */
 export interface CutCell { i: number; j: number; flag: '' | 'thin' | 'short' }
@@ -62,6 +64,20 @@ export function frameOf(q: Pick<PiecesInput, 'outline' | 'sx' | 'sy' | 'w' | 'h'
     back: (u, v) => [ox + (u * c - v * s) / q.sx, oy + (u * s + v * c) / q.sy],
     u0: first(lay.at[0], W), v0: first(lay.at[1], H), mu: W + J, mv: H + J, W, H,
   };
+}
+
+/** how far row `r` of a staggered floor is shifted, in pieces (0 to 1) */
+export function rowShift(stagger: number | undefined, r: number): number {
+  if (!stagger) return 0;
+  const x = r * (stagger >= 33 && stagger < 34 ? 1 / 3 : stagger >= 66 && stagger <= 67 ? 2 / 3 : stagger / 100), s = x - Math.floor(x + 1e-9);
+  return s < 1e-9 ? 0 : s;
+}
+/** the rows of a staggered floor stand upright: its pieces are longer up-down */
+export const tallRows = (q: Pick<PiecesInput, 'w' | 'h'>): boolean => q.h > q.w;
+/** the first corner of a piece by its place in the grid, along the piece's sides */
+export function pieceAt(q: PiecesInput, f: ReturnType<typeof frameOf>, i: number, j: number): Pt {
+  const tall = tallRows(q), s = rowShift(q.stagger, tall ? i : j);
+  return [f.u0 + (i + (tall ? 0 : s)) * f.mu, f.v0 + (j + (tall ? s : 0)) * f.mv];
 }
 
 /** a side of a ring, left end first; k: which ring (0 = the outline); g: its slope (0 for an upright one, which bounds no strip) */
@@ -153,8 +169,11 @@ const insideRing = (x: number, y: number, r: Pt[]): boolean => {
 /** the pieces of one outline; null: nothing to count, 'many': more along the edges than are worked out one by one */
 export function countPieces(q: PiecesInput): PieceCount | 'many' | null {
   if (!(q.w > 0) || !(q.h > 0) || !(q.j >= 0) || !(q.sx > 0) || !(q.sy > 0) || q.outline.length < 6) return null;
-  const f = frameOf(q), { u0, v0, mu, mv, W, H } = f, t = MARGIN, crumb = t * t, core = (W - 2 * t) * (H - 2 * t);
-  const rings: Pt[][] = [q.outline, ...q.minus.filter((r) => r.length >= 6)].map((r) => { const o: Pt[] = []; for (let i = 0; i + 1 < r.length; i += 2) o.push(f.to(r[i], r[i + 1])); return o; });
+  // (staggered pieces longer up-down: worked out lying down, u and v changed over)
+  const f = frameOf(q), over = !!q.stagger && tallRows(q), t = MARGIN;
+  const [u0, v0, mu, mv, W, H] = over ? [f.v0, f.u0, f.mv, f.mu, f.H, f.W] : [f.u0, f.v0, f.mu, f.mv, f.W, f.H], [w, h] = over ? [q.h, q.w] : [q.w, q.h];
+  const shift = (r: number) => rowShift(q.stagger, r) * mu, crumb = t * t, core = (W - 2 * t) * (H - 2 * t);
+  const rings: Pt[][] = [q.outline, ...q.minus.filter((r) => r.length >= 6)].map((r) => { const o: Pt[] = []; for (let i = 0; i + 1 < r.length; i += 2) { const p = f.to(r[i], r[i + 1]); o.push(over ? [p[1], p[0]] : p); } return o; });
 
   // the sides by column of pieces, and in each row the columns a side runs through (joints included: a wall inside a joint
   // touches no piece, and still ends the run of full ones beside it)
@@ -165,14 +184,13 @@ export function countPieces(q: PiecesInput): PieceCount | 'many' | null {
     if (a[0] > b[0]) [a, b] = [b, a];
     const e: Edge = { a, b, k, lo: Math.min(a[1], b[1]), hi: Math.max(a[1], b[1]), g: b[0] > a[0] ? (b[1] - a[1]) / (b[0] - a[0]) : 0 };
     if (!k) { umin = Math.min(umin, a[0]); umax = Math.max(umax, b[0]); vmin = Math.min(vmin, e.lo); vmax = Math.max(vmax, e.hi); }
-    for (let c = Math.floor((a[0] - u0) / mu - 1e-6); c <= Math.floor((b[0] - u0) / mu + 1e-6); c++) {
-      const l = cols.get(c); if (l) l.push(e); else cols.set(c, [e]);
-      const up = b[0] <= a[0], x0 = Math.max(a[0], u0 + c * mu - 1e-6), x1 = Math.min(b[0], u0 + (c + 1) * mu + 1e-6);
-      const y0 = up ? e.lo : at(e, x0), y1 = up ? e.hi : at(e, x1);
-      for (let r = Math.floor((Math.min(y0, y1) - v0) / mv - 1e-6); r <= Math.floor((Math.max(y0, y1) - v0) / mv + 1e-6); r++) {
-        let s = rows.get(r); if (!s) rows.set(r, (s = new Set()));
-        if (!s.has(c)) { s.add(c); if (++marks > MAX_EDGE) return 'many'; }
-      }
+    for (let c = Math.floor((a[0] - u0) / mu - 1e-6); c <= Math.floor((b[0] - u0) / mu + 1e-6); c++) { const l = cols.get(c); if (l) l.push(e); else cols.set(c, [e]); }
+    // (its height above u the other way round, kept within the side: a nearly level one has no such slope)
+    const inv = e.hi > e.lo ? (b[0] - a[0]) / (b[1] - a[1]) : 0, uAt = (v: number) => Math.max(a[0], Math.min(b[0], a[0] + inv * (Math.max(e.lo, Math.min(e.hi, v)) - a[1])));
+    for (let r = Math.floor((e.lo - v0) / mv - 1e-6); r <= Math.floor((e.hi - v0) / mv + 1e-6); r++) {
+      const level = e.hi <= e.lo, x0 = level ? a[0] : uAt(v0 + r * mv - 1e-6), x1 = level ? b[0] : uAt(v0 + (r + 1) * mv + 1e-6), at0 = u0 + shift(r);
+      let s = rows.get(r); if (!s) rows.set(r, (s = new Set()));
+      for (let c = Math.floor((Math.min(x0, x1) - at0) / mu - 1e-6); c <= Math.floor((Math.max(x0, x1) - at0) / mu + 1e-6); c++) if (!s.has(c)) { s.add(c); if (++marks > MAX_EDGE) return 'many'; }
     }
   }
 
@@ -180,9 +198,9 @@ export function countPieces(q: PiecesInput): PieceCount | 'many' | null {
   for (const [c, es] of cols) res.area += inBox(es, rings.length, u0 + c * mu, u0 + (c + 1) * mu, vmin - 1, vmax + 1, null);
   const needs: [number, number][] = [];
   for (const r of [...rows.keys()].sort((a, b) => a - b)) {
-    const b0 = v0 + r * mv, cs = [...rows.get(r)!].sort((a, b) => a - b);
+    const b0 = v0 + r * mv, by = shift(r), cs = [...rows.get(r)!].sort((a, b) => a - b);
     for (let n = 0; n < cs.length; n++) {
-      const c = cs[n], a0 = u0 + c * mu, es = cols.get(c) ?? [];
+      const c = cs[n], a0 = u0 + by + c * mu, one = cols.get(c) ?? [], es = by ? [...new Set([...one, ...(cols.get(c + 1) ?? [])])] : one;
       const all: Part[] = [], inCore = inBox(es, rings.length, a0 + t, a0 + W - t, b0 + t, b0 + H - t, all);
       if (inCore >= core - crumb) { res.full++; res.laid += inBox(es, rings.length, a0, a0 + W, b0, b0 + H, null); }
       else if (inCore > crumb && all.some(real)) {
@@ -200,14 +218,14 @@ export function countPieces(q: PiecesInput): PieceCount | 'many' | null {
         // (short: a straight strip is missing. Along a curve a box a few mm short says nothing)
         const upTo = THIN + 1e-5, flag = a <= upTo || b <= upTo ? 'thin' : laid >= 0.98 * a * b && ((a >= W - upTo && a < W - t - TINY) || (b >= H - upTo && b < H - t - TINY)) ? 'short' : '';
         if (flag) res[flag]++;
-        res.cells.push({ i: c, j: r, flag });
+        res.cells.push({ i: over ? r : c, j: over ? c : r, flag });
         // (whole mm; the drawing's rounding must not make 301 of a half of 300)
         const mm = (x: number, whole: number) => Math.min(whole, Math.ceil(x * 1000 - 0.4 - 1e-6));
-        needs.push([mm(a, q.w), mm(b, q.h)]);
+        needs.push(over ? [mm(b, h), mm(a, w)] : [mm(a, w), mm(b, h)]);
       }
       // the run up to the next side: all inside, or all outside
       if (n + 1 < cs.length && cs[n + 1] > c + 1) {
-        const x = u0 + (c + 1) * mu + W / 2, y = b0 + H / 2, run = cs[n + 1] - c - 1;
+        const x = u0 + by + (c + 1) * mu + W / 2, y = b0 + H / 2, run = cs[n + 1] - c - 1;
         if (insideRing(x, y, rings[0]) && !rings.some((g, k) => k > 0 && insideRing(x, y, g))) { res.full += run; res.laid += run * W * H; }
       }
     }
@@ -265,15 +283,15 @@ export function readLay(v: unknown): Lay | null {
 export const layText = (l: Lay): string => JSON.stringify([Math.round(l.dx * 1000) / 1000, Math.round(l.dy * 1000) / 1000, l.at, Math.round(((l.deg % 360) + 360) % 360 * 1e6) / 1e6]);
 
 /** a floor's setting (`tl`, `tls`, `tlj`, `tlr` of its take-off) */
-export interface PieceSet { on: boolean; size: { w: number; h: number } | null; /** null = not typed; 0 = no joint */ j: number | null; /** offcuts used again */ opt: boolean }
-export const PIECE_FIELDS = ['tl', 'tls', 'tlj', 'tlr'] as const;
+export interface PieceSet { on: boolean; size: { w: number; h: number } | null; /** null = not typed; 0 = no joint */ j: number | null; /** offcuts used again */ opt: boolean; /** percent of a piece each row is further than the one before; 0 = straight */ stagger: number }
+export const PIECE_FIELDS = ['tl', 'tls', 'tlj', 'tlr', 'tlg'] as const;
 export function readPieceSet(g: (f: string) => unknown): PieceSet | undefined {
-  const size = typeof g('tls') === 'string' ? readPieceSize(g('tls') as string) : null, j = g('tlj');
-  const set: PieceSet = { on: g('tl') === true, size, j: typeof j === 'number' && j >= 0 && j <= 50 ? j : null, opt: g('tlr') === 'fit' };
-  return set.on || set.size || set.j !== null || set.opt ? set : undefined;
+  const size = typeof g('tls') === 'string' ? readPieceSize(g('tls') as string) : null, j = g('tlj'), st = g('tlg');
+  const set: PieceSet = { on: g('tl') === true, size, j: typeof j === 'number' && j >= 0 && j <= 50 ? j : null, opt: g('tlr') === 'fit', stagger: typeof st === 'number' && st > 0 && st < 100 ? st : 0 };
+  return set.on || set.size || set.j !== null || set.opt || set.stagger ? set : undefined;
 }
 /** the same setting on another take-off (a copy) */
 export function pieceSetOps(id: string, s: PieceSet | undefined): [string, string, string | number | boolean][] {
   if (!s) return [];
-  return [...(s.on ? [[id, 'tl', true]] : []), ...(s.size ? [[id, 'tls', pieceSizeText(s.size)]] : []), ...(s.j !== null ? [[id, 'tlj', s.j]] : []), ...(s.opt ? [[id, 'tlr', 'fit']] : [])] as [string, string, string | number | boolean][];
+  return [...(s.on ? [[id, 'tl', true]] : []), ...(s.size ? [[id, 'tls', pieceSizeText(s.size)]] : []), ...(s.j !== null ? [[id, 'tlj', s.j]] : []), ...(s.opt ? [[id, 'tlr', 'fit']] : []), ...(s.stagger ? [[id, 'tlg', s.stagger]] : [])] as [string, string, string | number | boolean][];
 }

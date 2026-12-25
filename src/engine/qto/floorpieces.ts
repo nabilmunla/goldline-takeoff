@@ -3,7 +3,7 @@
 // column), not while the model is built; kept per outline until something of it changes.
 import { centroid, pointInPoly, polyInside, polysOverlap, type Pt } from './geometry';
 import { scaleAt, type QtoModel, type Shape, type TItem } from './model';
-import { LAY0, countPieces, frameOf, ringWithHoles, type Lay, type PieceCount, type PiecesInput } from './pieces';
+import { LAY0, countPieces, frameOf, ringWithHoles, rowShift, tallRows, type Lay, type PieceCount, type PiecesInput } from './pieces';
 
 type M = Pick<QtoModel, 'pages' | 'regions' | 'itemById' | 'shapesByItem' | 'fin' | 'qty'>;
 
@@ -56,8 +56,8 @@ export function outlinePieces(m: M, it: TItem, s: Shape, lay?: Lay): OutlinePiec
   const at = scaleAt(m, s.dwg, s.pg, centroid(s.flat));
   if (!at.sc) return null;
   const minus = notFloor(m, it, s), l = lay ?? s.tlp ?? { ...LAY0, at: towards(s.flat[0], 0, s.flat, minus) };
-  const input: PiecesInput = { outline: flat(s.flat), minus: minus.map(flat), sx: at.sc, sy: at.sc * at.ry, w: set.size.w, h: set.size.h, j: set.j, lay: l };
-  const key = JSON.stringify([input.minus, input.sx, input.sy, input.w, input.h, input.j, l]), old = kept.get(s.flat);
+  const input: PiecesInput = { outline: flat(s.flat), minus: minus.map(flat), sx: at.sc, sy: at.sc * at.ry, w: set.size.w, h: set.size.h, j: set.j, stagger: set.stagger, lay: l };
+  const key = JSON.stringify([input.minus, input.sx, input.sy, input.w, input.h, input.j, input.stagger, l]), old = kept.get(s.flat);
   if (old && old.key === key && old.out.shape === s) return old.out;
   const out = { shape: s, input, n: old && old.key === key ? old.out.n : countPieces(input) };
   if (!lay) kept.set(s.flat, { key, out });
@@ -169,7 +169,9 @@ export function layMoved(q: PiecesInput, from: Lay, d: Pt, stick: number): Lay {
   // (the side of the piece that is on the floor there: it starts at a wall before the floor, ends at one behind it)
   for (const [p, way] of cornersOf(q, from.deg)) {
     const l = f.to(p[0], p[1]);
-    for (const [k, x, first, mod, size] of [[0, l[0], f.u0, f.mu, f.W], [1, l[1], f.v0, f.mv, f.H]] as const) {
+    // (staggered: where the pieces of the row at this corner start)
+    const tall = tallRows(q), row = tall ? Math.floor((l[0] - f.u0) / f.mu + (way[0] === '-' ? -0.5 : 0.5)) : Math.floor((l[1] - f.v0) / f.mv + (way[1] === '-' ? -0.5 : 0.5)), by = rowShift(q.stagger, row);
+    for (const [k, x, first, mod, size] of [[0, l[0], f.u0 + (tall ? 0 : by * f.mu), f.mu, f.W], [1, l[1], f.v0 + (tall ? by * f.mv : 0), f.mv, f.H]] as const) {
       const off = x - first - (way[k] === '-' ? size : 0), e = off - Math.round(off / mod) * mod;
       if (Math.abs(e) < Math.abs(best[k])) best[k] = e;
     }

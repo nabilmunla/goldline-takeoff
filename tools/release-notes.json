@@ -1,4 +1,8 @@
 {
+  "0.26.1": [
+    "New under \"Count tiles / slabs\": Stagger. Each row is shifted along the long side of the piece: 50 % = half a piece, 33 % = a third, 25 % = a quarter, or type any percentage from 0 to 99. Empty = straight, as before.",
+    "Update all PCs the same day: a PC on 0.26.0 counts a staggered floor as straight. The m² is the same on both."
+  ],
   "0.26.0": [
     "New, off until you tick it: \"Count tiles / slabs\" under a room's Floor finish, on an additional floor that is drawn, and on a plain Area. Type the size and the joint (0 = none, for stone) and it counts the pieces, full and cut, and the wastage. The m² never changes.",
     "Place: from the first corner, with a joint or a piece in the middle, or \"Move or align on the drawing\": drag the pieces, click a corner, or click an edge. Any angle.",
