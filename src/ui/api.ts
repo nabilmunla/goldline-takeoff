@@ -35,6 +35,10 @@ export interface UpdateSnapshot {
   err?: string;
   /** a word on the offer (it did not work on this PC before) */
   note?: string;
+  /** this PC went back to this version (or an older setup was run): it stays until Update is pressed */
+  held?: boolean;
+  /** being fetched by itself, in the background */
+  quiet?: boolean;
   /** the card should open by itself (a background check never pushes one the person put off) */
   show?: boolean;
   /** when GitHub was last asked (ms) */
@@ -178,7 +182,11 @@ export interface GtBridge {
     cancel(): Promise<UpdateSnapshot>;
     later(): Promise<boolean>;
     /** close the normal way (the open project sends its last changes) and start the new version */
-    restart(): Promise<boolean>;
+    /** `back`: where to be again after it (resume.ts) */
+    restart(back?: unknown): Promise<boolean>;
+    takeResume?(): Promise<unknown>;
+    /** a check by itself, waited for (at the start) */
+    first?(): Promise<UpdateSnapshot>;
     /** the release page in the browser (a version that needs the setup) */
     openPage(): Promise<boolean>;
     onState(cb: (s: UpdateSnapshot) => void): () => void;

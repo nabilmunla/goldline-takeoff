@@ -105,8 +105,8 @@ function choose(builtinDir, store, runtime) {
 /**
  * The setup was run since the last start (its install.json is new): what it installed is what runs.
  * A "go back" choice made before is dropped, and downloaded copies as new as the installed one or
- * newer go (GitHub offers a newer version again - asking first). So an older setup run on purpose,
- * to go back, really goes back. Returns what was done, for the log ('' = nothing).
+ * newer go. So an older setup run on purpose, to go back, really goes back - and stays: it is the new
+ * choice (v0.27: updates come by themselves otherwise) until Update is pressed. Returns what was done, for the log ('' = nothing).
  */
 function setupRan(store, installDir, builtinVersion) {
   const ii = readJson(path.join(installDir, 'install.json'));
@@ -116,13 +116,15 @@ function setupRan(store, installDir, builtinVersion) {
   if (seen && seen.installed === ii.installed) return '';
   const done = [];
   if (pinned(store)) { pin(store, ''); done.push('choice dropped'); }
-  let names = [];
+  let names = [], wentBack = false;
   try { names = fs.readdirSync(store); } catch (_) { /* nothing downloaded */ }
   for (const n of names) {
     if (VERSION_NAME.test(n) && !newer(builtinVersion, n)) {
+      if (newer(n, builtinVersion)) wentBack = true;
       try { fs.rmSync(path.join(store, n), { recursive: true, force: true }); done.push('removed ' + n); } catch (e) { done.push('could not remove ' + n + ': ' + (e.code || e.message)); }
     }
   }
+  if (wentBack) { pin(store, builtinVersion); done.push('stays on ' + builtinVersion); }
   try { writeJson(seenFile, { installed: ii.installed, version: ii.version || builtinVersion, at: Date.now() }); } catch (_) { /* read-only: done again next time */ }
   return 'setup ' + (ii.version || builtinVersion) + ' installed' + (done.length ? ': ' + done.join(', ') : '');
 }

@@ -28,6 +28,7 @@ import type { FilterCtl } from './FilterBar';
 import { PopMenu } from './Sheets16';
 import { RoomDoorsLine } from './RoomDoors';
 import { PiecesBlock } from './Pieces';
+import { codeOps } from '../../engine/qto/tilecodes';
 import { takesPieces } from '../../engine/qto/floorpieces';
 import { roomLines, roomWarnings, elsewhereOf, placeState, type OnSheet, roomIsBlank, openEdgeCount, openEdgesOf, linkChoices, roomLabel, roomSelection, floorArea, DEFAULT_ROOM_NAME, type FinLine } from './roomui';
 
@@ -500,7 +501,7 @@ export function RoomProps(p: RoomPropsP) {
           <div className={blk('floor')} data-blk="floor">
             <div className="rf-h"><b>Floor finish</b><span className="num">{qtyOf('floor')}</span></div>
             <div className="rf-f">
-              <div className="field"><label>Code</label><CodeBox model={model} name="fc" value={room.fc} title="Floor finish code, as in the finishes schedule: its m² = the room's area (cut-outs off)" onSave={(c) => set({ fc: c }, 'Floor finish code')} /></div>
+              <div className="field"><label>Code</label><CodeBox model={model} name="fc" value={room.fc} title="Floor finish code, as in the finishes schedule: its m² = the room's area (cut-outs off)" onSave={(c) => { const ops = [...setRoomOps(model, id, { fc: c }), ...codeOps(model, room.it, c)]; if (ops.length) p.onCommit(ops, 'Floor finish code'); }} /></div>
             </div>
             <PiecesBlock model={model} it={room.it} ro={ro} onCommit={p.onCommit} />
             {subList('floor')}
@@ -817,7 +818,7 @@ export function PartProps({ model, part, ro, rm, onCommit, onPick, onDelete, onG
               </div>
             </div>
           )}
-          <div className="field l"><label>Code</label><CodeBox model={model} name="partcode" kind={part.cat} value={part.code} onSave={(c) => set({ code: c }, 'Finish code')} /></div>
+          <div className="field l"><label>Code</label><CodeBox model={model} name="partcode" kind={part.cat} value={part.code} onSave={(c) => { const ops = [...setFinishPartOps(model, part.id, { code: c }), ...(takesPieces(model, part.it) ? codeOps(model, part.it, c) : [])]; if (ops.length) onCommit(ops, 'Finish code'); }} /></div>
           {takesPieces(model, part.it) && <PiecesBlock model={model} it={part.it} ro={ro} onCommit={onCommit} />}
           {part.cat === 'wall' && part.wa && <div className="faint rf-hint">Its m² as drawn — openings in it are yours to cut out (a hole: H while drawing). {part.wr ? 'It stands for the plan edges picked: the wall finish is not taken along them.' : 'Deducted: all of it comes off the wall finish.'}</div>}
           {part.cat === 'wall' && part.wa && (
@@ -892,7 +893,7 @@ export function FinishCodeField({ model, it, ro, onCommit, onLinkRoom }: { model
   return (
     <div className="field l fincode" data-fincode>
       <label>Finish code <span className="faint">— in the Finishes Summary when set</span></label>
-      <CodeBox model={model} name="fcode" value={it.fcode ?? ''} disabled={ro} onSave={(c) => onCommit(setFinishCodeOps(model, [it.id], c), c ? 'Finish code' : 'Finish code cleared')} />
+      <CodeBox model={model} name="fcode" value={it.fcode ?? ''} disabled={ro} onSave={(c) => onCommit([...setFinishCodeOps(model, [it.id], c), ...(c && takesPieces(model, it) ? codeOps(model, it, c) : [])], c ? 'Finish code' : 'Finish code cleared')} />
       {room ? (
         <div className="rm-linked" data-inroom>
           <span>In room <b>{roomLabel(room)}</b> › {under}</span>

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import type { Op } from '../../engine/types';
 import type { QtoModel, TItem } from '../../engine/qto/model';
 import { floorPieces, layAtCorner, layInMiddle, layKind, outlinePieces, wasteText } from '../../engine/qto/floorpieces';
+import { tickOps } from '../../engine/qto/tilecodes';
 import { layText, pieceSizeText, readPieceSize } from '../../engine/qto/pieces';
 import { Help } from './RoomHelp';
 import { PopMenu } from './Sheets16';
@@ -20,7 +21,7 @@ export function PiecesBlock({ model, it, ro, onCommit }: { model: QtoModel; it: 
   const [bad, setBad] = useState(false);
   const [no, setNo] = useState('');
   const f = on ? floorPieces(model, it.id, live.ti === it.id && live.live ? live.live : undefined) : null;
-  const tick = <label className="check tp"><input type="checkbox" data-pieces checked={on} disabled={ro} onChange={(e) => onCommit([[it.id, 'tl', e.target.checked || null]], e.target.checked ? 'Count tiles / slabs' : 'Tiles / slabs not counted')} /> Count tiles / slabs {on && <Help k="pieces" />}</label>;
+  const tick = <label className="check tp"><input type="checkbox" data-pieces checked={on} disabled={ro} onChange={(e) => onCommit(e.target.checked ? tickOps(model, it) : [[it.id, 'tl', null]], e.target.checked ? 'Count tiles / slabs' : 'Tiles / slabs not counted')} /> Count tiles / slabs {on && <Help k="pieces" />}</label>;
   if (!on || !f) return <div className="pcs">{tick}</div>;
   const polys = (model.shapesByItem.get(it.id) ?? []).filter((s) => s.k === 'poly');
   const known = [...new Set([...model.items.map((x) => x.tl?.size && pieceSizeText(x.tl.size)).filter((x): x is string => !!x), ...COMMON])];
@@ -53,7 +54,7 @@ export function PiecesBlock({ model, it, ro, onCommit }: { model: QtoModel; it: 
         <div><b>{ok ? `${nr(f.pieces)} pieces${f.times !== 1 ? ` each · ${nr(f.pieces * f.times)} in all` : ''}` : '—'}</b><b data-pwaste>{ok ? `wastage ${wasteText(f.waste)}` : ''}</b></div>
         <div className="faint">{ok ? `${nr(f.full)} full + ${nr(f.cut)} cut${f.parts !== f.cut ? ` (${nr(f.parts)} parts)` : ''} · ${f.buy.toFixed(2)} m² to buy` : what}</div>
       </div>
-      {ok && f.thin > 0 && <p className="hint bad" data-pthin><b>{f.thin === 1 ? '1 thin strip along a wall is not counted' : `${nr(f.thin)} thin strips along a wall are not counted`} (20 mm or less).</b> With them: {nr(f.withStrips.pieces)} pieces, wastage {wasteText(f.withStrips.waste)}. Mostly the outline goes a little past the joint: outlined in orange on the plan.</p>}
+      {ok && f.thin > 0 && <p className="hint bad" data-pthin><b>{f.thin === 1 ? '1 thin strip along a wall is not counted' : `${nr(f.thin)} thin strips along a wall are not counted`} (under 20 mm).</b> With them: {nr(f.withStrips.pieces)} pieces, wastage {wasteText(f.withStrips.waste)}. Mostly the outline goes a little past the joint: outlined in orange on the plan.</p>}
       <div className="rf-f pcs-f">
         <div className="field">
           <label>Size</label>
@@ -84,7 +85,8 @@ export function PiecesBlock({ model, it, ro, onCommit }: { model: QtoModel; it: 
       {bad && <p className="hint bad">Not a size: 10 to 5000 mm a side, for example 600x1200.</p>}
       {W && W.w < 100 && W.h < 100 && <p className="hint">{W.w} × {W.h} mm. For {W.w} × {W.h} cm type {W.w * 10}x{W.h * 10}.</p>}
       {ok && set!.opt && <p className="hint" data-pcutnote>No breakage in it.{f.noTurn > f.opt ? ` Tiles that can’t be turned half round (click planks, veined stone, an arrow on the back): ${nr(f.noTurn)} pieces.` : ''}{f.tight > 0 ? ` ${nr(f.tight)} ${f.tight === 1 ? 'tile leaves' : 'tiles leave'} less than 3 mm between the two cuts for the saw: each is counted as one tile.` : ''}</p>}
-      {ok && f.short > 0 && <p className="hint bad" data-pshort>{nr(f.short)} {f.short === 1 ? 'piece is' : 'pieces are'} short by 6 mm or less (counted as cut): the layout or the drawing may be wrong.</p>}
+      {ok && f.narrow > 0 && <p className="hint bad" data-pnarrow>{nr(f.narrow)} {f.narrow === 1 ? 'cut piece is' : 'cut pieces are'} narrower than {Math.min(set!.size!.w, set!.size!.h) < 300 ? '150 mm or half the tile' : '150 mm'} (counted): moving the tiles may avoid {f.narrow === 1 ? 'it' : 'them'}.</p>}
+      {ok && f.short > 0 && <p className="hint bad" data-pshort>{nr(f.short)} {f.short === 1 ? 'piece is' : 'pieces are'} short by 20 mm or less (counted as cut): the layout or the drawing may be wrong.</p>}
       {ok && f.differs !== null && <p className="hint">Counted over {f.area.toFixed(2)} m², the finish is {f.differs.toFixed(2)} m²: a small cut-out left in the m², or something deducted that is not drawn on this sheet.</p>}
       {ok && it.kind === 'area' && !it.rk && it.waste > 0 && <p className="hint">The Waste of {it.waste} % is not in the pieces.</p>}
     </div>

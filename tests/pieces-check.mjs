@@ -12,7 +12,7 @@
 
 const T = 0.0005;          // margin, m
 const CRUMB = T * T;       // m²
-const FLAG = 0.00601;      // m: 6 mm with its tolerance of 0.01 mm
+const FLAG = 0.02;         // m: short by up to 20 mm, with a tolerance of 0.01 mm; a quarter of a small piece
 const EPS = 1e-10;         // m: two lines closer than this are the same line
 const TIE = 1e-9;          // m: "at the limit" counts as reached
 
@@ -473,7 +473,7 @@ export function check(input, forPoints = false) {
   });
 
   const coreArea = (W - 2 * T) * (H - 2 * T);
-  let full = 0, parts = 0, partsMin = 0, partsMax = 0, laid = 0, crumbs = 0, slivers = 0, strips = 0, thin = 0, short = 0;
+  let full = 0, parts = 0, partsMin = 0, partsMax = 0, laid = 0, crumbs = 0, slivers = 0, strips = 0, thin = 0, short = 0, narrow = 0;
   const cuts = [], boxes = [];
   for (const c of cells.values()) {
     if (c.core <= 4 * CRUMB && c.core >= CRUMB / 4) secondLook(g, c);
@@ -497,13 +497,14 @@ export function check(input, forPoints = false) {
     if (u1 >= W - T - TIE) u1 = W;
     if (v1 >= H - T - TIE) v1 = H;
     const a = u1 - u0, b = v1 - v0;
-    const isThin = a <= Math.min(0.02, W / 4) + TIE || b <= Math.min(0.02, H / 4) + TIE;
+    const isThin = a < Math.min(0.02, W / 4) - TIE || b < Math.min(0.02, H / 4) - TIE;
     // a strip along a wall is no piece at all: only the number of such places is kept (and its floor, for the sum of the areas)
     if (isThin) { thin++; strips += c.under; continue; }
     laid += c.under;
     // a straight strip missing: nearly all of the box is floor
-    const isShort = c.under >= 0.98 * a * b && ((a >= W - FLAG - TIE && a < W - T) || (b >= H - FLAG - TIE && b < H - T));
+    const isShort = c.under >= 0.98 * a * b && ((a >= W - Math.min(FLAG, W / 4) - 1e-5 && a < W - T) || (b >= H - Math.min(FLAG, H / 4) - 1e-5 && b < H - T));
     if (isShort) short++;
+    if ([[a, W], [b, H]].some(([x, whole]) => x + TIE < 0.15 && x + TIE < whole / 2)) narrow++;
     parts += big.length; partsMin += Math.min(fewer, big.length); partsMax += Math.max(more, big.length);
     boxes.push([Math.min(input.w, wholeMm(a)), Math.min(input.h, wholeMm(b))]);
     // the parts inside the core (no slivers), in mm from the cell's corner; the shape is the hull of them and
@@ -522,7 +523,7 @@ export function check(input, forPoints = false) {
   // never under 0: with the box rounded by up to 0.4 mm the pieces can come out a little short of what is laid
   const w = (n) => (laid > 0 ? Math.max(0, (n * W * H - laid) / laid) : 0);
   return {
-    area, full, cut: cutN, parts, pieces, opt, optNoTurn, laid, thin, short, waste: w(pieces), wasteOpt: w(opt),
+    area, full, cut: cutN, parts, pieces, opt, optNoTurn, laid, thin, short, narrow, waste: w(pieces), wasteOpt: w(opt),
     // for the tests and for looking into a difference
     joints, crumbs, slivers, strips, partsMin, partsMax, graph, straight, cuts, boxes, cells: cells.size,
   };
@@ -624,7 +625,7 @@ export const HAND = [
   row('3   the same, joint 2', job(box4(0, 0, 5000, 4000), 600, 600, 2), 48, 15, 15, 63, 60, 14.11),
   row('3b  the same, sheet 1:100 by 1:50', job([0, 0, 50, 0, 50, 80, 0, 80], 600, 600, 2, { sx: 0.1, sy: 0.05 }), 48, 15, 15, 63, 60, 14.11),
   row('4   6.018x3.008, joint 2', job(box4(0, 0, 6018, 3008), 600, 600, 2), 50, 0, 0, 50, 50, 0),
-  row('5   6.00x3.00, joint 2', job(box4(0, 0, 6000, 3000), 600, 600, 2), 36, 14, 14, 50, 50, 0.57),
+  row('5   6.00x3.00, joint 2', job(box4(0, 0, 6000, 3000), 600, 600, 2), 36, 14, 14, 50, 50, 0.57, 0, 14),
   row('6a  column exactly on a piece', job(box4(0, 0, 6000, 3000), 600, 600, 0, { minus: [box4(600, 600, 600, 600)] }), 49, 0, 0, 49, 49, 0),
   row('6b  column inside a piece', job(box4(0, 0, 6000, 3000), 600, 600, 0, { minus: [box4(750, 750, 300, 300)] }), 49, 1, 1, 50, 50, 0.5),
   row('6c  700 column from a corner', job(box4(0, 0, 6000, 3000), 600, 600, 0, { minus: [box4(600, 600, 700, 700)] }), 46, 3, 3, 49, 49, 0.74),

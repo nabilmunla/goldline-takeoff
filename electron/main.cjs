@@ -479,14 +479,19 @@ ipcMain.handle('app:info', async () => {
 // (every window: a drawing's own window has the title bar's pill too)
 const toWindow = (ch, v) => { for (const w of BrowserWindow.getAllWindows()) { try { if (!w.isDestroyed()) w.webContents.send(ch, v); } catch (_) { /* closing */ } } };
 const updater = require('./updater.cjs').create({ version: VERSION, readSettings, writeSettings, log, send: toWindow });
+const resume = require('./resume.cjs').create({ dir: app.getPath('userData'), safeStorage: require('electron').safeStorage, log, plain: !app.isPackaged && process.env.GT_RESUME_PLAIN === '1' });
+ipcMain.handle('resume:take', () => resume.take());
 ipcMain.handle('update:get', () => updater.snapshot());
 ipcMain.handle('update:check', () => updater.check(true));
+ipcMain.handle('update:first', () => updater.first());
 ipcMain.handle('update:download', () => updater.download());
 ipcMain.handle('update:cancel', () => updater.cancel());
 ipcMain.handle('update:later', () => { updater.later(); return true; });
 /** "Restart now": the window closes the normal way (the open project sends its last changes), then the app starts again */
-ipcMain.handle('update:restart', () => {
+ipcMain.handle('update:restart', (_e, back) => {
   if (!updater.restartForUpdate()) return false;
+  // v0.27 back where one was (resume.cjs): kept for the next start alone
+  if (back) resume.save(back); else resume.drop();
   log('update: restarting into ' + (updater.snapshot().available || 'the new version'));
   relaunchAfterClose = process.env.GT_NO_RELAUNCH !== '1';
   setTimeout(() => { if (win && !win.isDestroyed()) win.close(); }, 50);
@@ -720,7 +725,7 @@ ipcMain.on('app:close-hold', () => {
   if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 });
 // ...and the answer was "keep the app open"
-ipcMain.on('app:close-cancelled', () => { if (closeTimer) clearTimeout(closeTimer); closeTimer = null; closing = false; relaunchAfterClose = false; });
+ipcMain.on('app:close-cancelled', () => { resume.drop(); if (closeTimer) clearTimeout(closeTimer); closeTimer = null; closing = false; relaunchAfterClose = false; });
 // ...or the window goes on closing ("Close anyway", the changes left here sent): bounded again, as a close
 // that asked nothing is - a share that stalls the last writes must not leave "Closing…" up for good (BH-036)
 ipcMain.on('app:close-resume', () => {

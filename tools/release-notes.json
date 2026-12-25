@@ -1,4 +1,11 @@
 {
+  "0.27.0": [
+    "Updates no longer interrupt you in the middle of work. Goldline looks for a new version about every 15 minutes and downloads it by itself. While you work, only the yellow button at the top says so: restart when you are ready.",
+    "It updates before the sign-in when Goldline starts, and before a project opens (one click). Without internet, or if the update does not work, you can open as usual.",
+    "After a restart for an update you are signed in again, in the same project, on the same sheet and zoom. A normal start asks for the password as before.",
+    "Tiles and slabs: a finish code remembers its size, joint and stagger. The next floor ticked with that code starts with what was typed last. Newly ticked floors start as Optimized. Floors already set stay as they are.",
+    "Tiles and slabs: strips under 20 mm are not counted, and cuts narrower than 150 mm are counted with a warning. The warning for a tile that is short by a little now goes up to 20 mm."
+  ],
   "0.26.3": [
     "Tiles and slabs: a strip of 20 mm or less along a wall is no longer counted as a piece, in Not optimized and in Optimized. The note under the count says how many were left out, and what the count would be with them. Floors with such strips show fewer pieces, less wastage and fewer m² to buy than in 0.26.2. Update all PCs the same day. Where the floor really has such a strip, take the count with them.",
     "The Update button at the top is bright yellow, and so is the bar over a project that this version can only view."

@@ -7,6 +7,7 @@ import { initials } from './format';
 import { IUsers } from './icons';
 import { askProblemReport, UpdateMenuItem, UpdateMenuLine } from './Update';
 import { useEscClose } from './escape';
+import { back } from './resume';
 import { SettingsDlg, usePrivacyAvailable } from './Privacy';
 
 export function UserMenu({ auth, onSignOut, onManageUsers, onChangePassword }: { auth: Auth; onSignOut: () => void; onManageUsers: () => void; onChangePassword: () => void }) {
@@ -70,6 +71,7 @@ export function ChangePassword({ auth, onClose }: { auth: Auth; onClose: () => v
     const ok = auth.accounts.commit([[userId(me.username), 'pw', await hashSecret(p1)]], 'Password changed');
     setBusy(false);
     if (!ok) return setMsg('The password could not be changed here.');
+    back.passwordChanged(getAccount(auth.accounts.store, me.username));
     setDone(true);
   };
   return (

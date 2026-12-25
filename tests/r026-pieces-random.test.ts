@@ -7,12 +7,12 @@ import { check, checkPlan, corridorRoom, HAND, randomRoom, rng } from './pieces-
 
 type Lay = { dx: number; dy: number; at: string; deg: number };
 type Input = { outline: number[]; minus: number[][]; sx: number; sy: number; w: number; h: number; j: number; lay?: Lay; stagger?: number };
-type Result = { area: number; full: number; cut: number; parts: number; pieces: number; opt: number; optNoTurn: number; pairs: unknown[]; laid: number; thin: number; short: number; waste: number; wasteOpt: number };
+type Result = { area: number; full: number; cut: number; parts: number; pieces: number; opt: number; optNoTurn: number; pairs: unknown[]; laid: number; thin: number; short: number; narrow: number; waste: number; wasteOpt: number };
 type Checked = Result & { joints: number; crumbs: number; strips: number; partsMin: number; partsMax: number };
 
 const N = Number(process.env.PIECES_N ?? 2000), SEED = Number(process.env.PIECES_SEED ?? 1);
 const count = (i: Input) => countPieces(i as never) as unknown as Result;
-const COUNTS = ['full', 'cut', 'pieces', 'opt', 'optNoTurn', 'thin', 'short'] as const;
+const COUNTS = ['full', 'cut', 'pieces', 'opt', 'optNoTurn', 'thin', 'short', 'narrow'] as const;
 const near = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1e-3, Math.abs(b));
 
 /** What differs, in words; a number of parts may differ only where parts meet in a point (printed). */

@@ -288,6 +288,8 @@ export interface SheetCanvasProps {
 
 interface View { s: number; ox: number; oy: number }
 const views = new Map<string, View>();
+/** v0.27 the zoom and place of the sheets looked at, for coming back after an update */
+export const sheetViews = { get: (): [string, View][] => [...views].slice(-1000), put: (l: unknown) => { if (Array.isArray(l)) for (const x of l) if (Array.isArray(x) && typeof x[0] === 'string' && x[1] && [x[1].s, x[1].ox, x[1].oy].every((n) => typeof n === 'number' && Number.isFinite(n)) && x[1].s > 0) views.set(x[0], { s: x[1].s, ox: x[1].ox, oy: x[1].oy }); } };
 
 interface Detail { bmp: ImageBitmap; x0: number; y0: number; s: number }
 

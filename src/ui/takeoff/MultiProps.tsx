@@ -18,9 +18,13 @@ import { ColorButton } from './ColorPicker';
 import { TIcon } from './ticons';
 import { BoxInput, IDLE, LongSize, type Typing } from './SizeBox';
 import { CodeBox } from './CodeBox';
+import { codeOps } from '../../engine/qto/tilecodes';
+import { takesPieces } from '../../engine/qto/floorpieces';
 import { setFinishCodeOps, setRoomOps } from '../../engine/qto/roomops';
 import type { Room, RoomSettings } from '../../engine/qto/rooms';
 
+/** floors already ticked without a size take the code's tiles */
+const tilesFor = (m: QtoModel, items: TItem[], c: string | null): Op[] => (c ? items.flatMap((it) => (takesPieces(m, it) ? codeOps(m, it, c) : [])) : []);
 const MIXED = 'Multiple values';
 type When = (it: TItem) => boolean;
 const any: When = () => true;
@@ -120,7 +124,7 @@ export function MultiProps({ model, items, readOnly: ro, onCommit, onLink, onDel
             : f.t === 'code' ? (
               <div key={f.f} className="field l fincode" data-field={f.label}>
                 <label>{f.label} <span className="faint">— in the Finishes Summary when set</span></label>
-                {(() => { const s = sharedValue(items, (it) => it.fcode || null); return <CodeBox model={model} name="fcode" value={s.mixed ? '' : String(s.v ?? '')} mixed={s.mixed} disabled={ro} onSave={(c) => onCommit(setFinishCodeOps(model, items.map((it) => it.id), c), label(c ? 'Finish code' : 'Finish code cleared'))} />; })()}
+                {(() => { const s = sharedValue(items, (it) => it.fcode || null); return <CodeBox model={model} name="fcode" value={s.mixed ? '' : String(s.v ?? '')} mixed={s.mixed} disabled={ro} onSave={(c) => onCommit([...setFinishCodeOps(model, items.map((it) => it.id), c), ...tilesFor(model, items, c)], label(c ? 'Finish code' : 'Finish code cleared'))} />; })()}
               </div>
             ) : null))}
         </fieldset>
@@ -163,7 +167,7 @@ function RoomsShared({ model, items, ro, onCommit }: { model: QtoModel; items: T
   );
   const code = (k: RoomCode, label: string) => {
     const s = sharedValue(rooms, (r) => r[k] || null);
-    return <div className="field" data-field={label}><label>{label}</label><CodeBox model={model} name={k} value={s.mixed ? '' : String(s.v ?? '')} mixed={s.mixed} disabled={ro} onSave={(c) => set({ [k]: c }, label)} /></div>;
+    return <div className="field" data-field={label}><label>{label}</label><CodeBox model={model} name={k} value={s.mixed ? '' : String(s.v ?? '')} mixed={s.mixed} disabled={ro} onSave={(c) => (k === 'fc' ? onCommit([...rooms.flatMap((r) => setRoomOps(model, r.id, { fc: c })), ...tilesFor(model, items, c)], label) : set({ [k]: c }, label))} /></div>;
   };
   const cut = rooms.filter((r) => (model.fin.qty.get(r.id)?.cuts.n ?? 0) > 0), on = cut.filter((r) => r.cfw).length;
   return (

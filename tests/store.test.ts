@@ -71,7 +71,7 @@ test('the setup run again: its version runs, newer downloads and a go-back choic
   fs.writeFileSync(path.join(inst, 'install.json'), JSON.stringify({ version: '0.23.0', installed: '2026-11-18T10:00:00Z' }));
   assert.match(V.setupRan(store, inst, '0.23.0'), /installed: choice dropped, removed/);
   assert.deepEqual(fs.readdirSync(store).filter((n) => V.VERSION_NAME.test(n)).sort(), ['0.22.5']);
-  assert.equal(V.pinned(store), '');
+  assert.equal(V.pinned(store), '0.23.0', 'v0.27 a newer one was here: the older setup was run on purpose, and stays until Update is pressed');
   copy(path.join(store, '0.24.0'), '0.24.0');
   assert.equal(V.setupRan(store, inst, '0.23.0'), '', 'the same setup is not new again');
   assert.ok(fs.existsSync(path.join(store, '0.24.0')));

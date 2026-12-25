@@ -86,19 +86,23 @@ test('a cut side never lies in the room: a tile gives two cuts at most (his room
   is('two', count(R(0, 0, 0.9, 1.2), '600x1200', 0), 1, 1, 2, 2, 33.33);
 });
 
-test('strips of 20 mm or less are no pieces, and said; pieces short by 6 mm or less are cuts, and said', () => {
+test('strips under 20 mm are no pieces; cuts under 150 mm and pieces short by 20 mm or less are counted; all said', () => {
   const r = (x: number) => { const c = count(R(0, 0, x, 3), '600x600', 0); return [c.full, c.cut, c.pieces, c.thin, c.short]; };
   assert.deepEqual(r(6.004), [50, 0, 50, 5, 0]);
   assert.deepEqual(r(6.0055), [50, 0, 50, 5, 0]);
   assert.deepEqual(r(6.0195), [50, 0, 50, 5, 0]);
-  assert.deepEqual(r(6.021), [50, 5, 55, 0, 0]);
-  const small = count(R(0, 0, 0.415, 0.05), '50x50', 0); assert.deepEqual([small.cut, small.thin], [1, 0], 'of a small piece: a quarter of it');
+  assert.deepEqual([r(6.02), r(6.021)], [[50, 5, 55, 0, 0], [50, 5, 55, 0, 0]], '20 mm is a piece');
+  const nar = (x: number, size = '600x600') => { const c = count(R(0, 0, x, 3), size, 0); return [c.cut, c.narrow]; };
+  assert.deepEqual([nar(6.019), nar(6.02), nar(6.149), nar(6.15), nar(6.3)], [[0, 0], [5, 5], [5, 5], [5, 0], [5, 0]], 'from 20 up to 150 mm');
+  assert.deepEqual([nar(6.09, '200x600'), nar(6.12, '200x600')], [[5, 5], [5, 0]], 'of a small piece: under half of it');
+  assert.equal(count(R(0, 0, 6.1, 3.1), '600x600', 0).narrow, 16, 'a corner piece once');
+  const small = count(R(0, 0, 0.415, 0.05), '50x50', 0); assert.deepEqual([small.cut, small.thin], [1, 0], 'of a small piece: a quarter of it'); assert.equal(count(R(0, 0, 0.412, 0.05), '50x50', 0).thin, 1);
   // a strip on the left, on both sides, all round: the full pieces beside it are all there
   const st = (x: number, y: number, fx: number, fy: number) => { const c = count(R(0, 0, x, y), '600x600', 0, { from: [fx, fy] }); return [c.full, c.cut, c.pieces]; };
-  assert.deepEqual([st(3.01, 1.8, 0.01, 0), st(3.02, 1.8, 0.01, 0), st(3.02, 1.82, 0.01, 0.01)], [[15, 0, 15], [15, 0, 15], [15, 0, 15]]);
+  assert.deepEqual([st(3.01, 1.8, 0.01, 0), st(3.038, 1.8, 0.019, 0), st(3.02, 1.82, 0.01, 0.01)], [[15, 0, 15], [15, 0, 15], [15, 0, 15]]);
   assert.ok(count(R(0, 0, 6.01, 3), '600x600', 0).waste < 1e-4, 'not laid either: nothing is wasted');
   assert.deepEqual(r(5.996), [45, 5, 50, 0, 5]);
-  assert.deepEqual(r(5.992), [45, 5, 50, 0, 0]);
+  assert.deepEqual([r(5.992), r(5.98), r(5.979)], [[45, 5, 50, 0, 5], [45, 5, 50, 0, 5], [45, 5, 50, 0, 0]]);
   assert.deepEqual(r(6.0004), [50, 0, 50, 0, 0], 'the drawing’s own rounding is nothing');
   assert.deepEqual(r(5.9996), [50, 0, 50, 0, 0]);
 });
@@ -110,7 +114,7 @@ test('a joint of 0 is a joint like any other: no error, at any size, place and a
       const r = countPieces({ ...input(R(0, 0, 2.4, 1.8), size, j, { at, deg, minus: [R(1, 0.5, 0.4, 0.4)] }) });
       if (r === 'many') continue;
       assert.ok(r); n++;
-      for (const k of ['area', 'laid', 'full', 'cut', 'parts', 'pieces', 'opt', 'waste', 'wasteOpt', 'thin', 'short'] as const) assert.ok(Number.isFinite(r[k]) && r[k] >= 0, `${k} ${r[k]} (${size}, joint ${j}, ${at}, ${deg}°)`);
+      for (const k of ['area', 'laid', 'full', 'cut', 'parts', 'pieces', 'opt', 'waste', 'wasteOpt', 'thin', 'short', 'narrow'] as const) assert.ok(Number.isFinite(r[k]) && r[k] >= 0, `${k} ${r[k]} (${size}, joint ${j}, ${at}, ${deg}°)`);
       assert.ok(Math.abs(r.area - (2.4 * 1.8 - 0.16)) < 1e-4); assert.ok(r.laid <= r.area + 1e-9); assert.ok(r.opt <= r.pieces);
       if (j === 0) assert.ok(r.area - r.laid < 0.002 * r.area, 'no joint: all of it is laid');
     }

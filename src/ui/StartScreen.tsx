@@ -11,6 +11,7 @@ import { listFolders, folderOf, subtree, newFolderOps, renameFolderOps, moveFold
 import { MenuButton, PopMenu, type MenuEntry } from './Menu';
 import { useEscClose } from './escape';
 import { colorFor } from '../engine/ids';
+import { samePath } from '../engine/teamfolder';
 import { accessFor, accessReason, canCreateTakeoffs, getAcl, newProjectAclOps, setEveryoneOps, type Access } from '../engine/access';
 import { listAccounts, ROLE_LABEL } from '../engine/accounts';
 import { ago, initials } from './format';
@@ -75,12 +76,15 @@ function useRegister(root: string | null, format: ProjectFormat, enabled: boolea
   return { projects, error, refresh };
 }
 
-export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, userMenu, onSwitchFolder }: {
+export function StartScreen({ info, auth, tab, setTab, onOpen, comeBack, onCameBack, themeButton, userMenu, onSwitchFolder }: {
   info: AppInfo;
   auth: Auth;
   tab: HomeTab;
   setTab: (t: HomeTab) => void;
   onOpen: (p: OpenProject) => void;
+  /** v0.27 the project that was open before an update: opened again as soon as the list has it, if it may still be */
+  comeBack?: { id: string; dir: string } | null;
+  onCameBack?: () => void;
   themeButton: ReactNode;
   userMenu: ReactNode;
   onSwitchFolder: () => void;
@@ -152,6 +156,12 @@ export function StartScreen({ info, auth, tab, setTab, onOpen, themeButton, user
 
   const empty = emptyList({ read: !!reg.projects, all: visible.length, shown: rows.length, search: q, where });
   const open = (p: ProjectEntry, access: Access) => onOpen({ dir: p.dir, name: shownName(store, p.meta), id: p.meta.id, readOnly: access !== 'edit', kind: 'qto' });
+  useEffect(() => {
+    if (!comeBack || !reg.projects) return;
+    const r = visible.find((x) => x.p.meta.id === comeBack.id && samePath(x.p.dir, comeBack.dir));
+    onCameBack?.();
+    if (r && r.access !== 'none') open(r.p, r.access);
+  }, [comeBack, reg.projects]);
   const nameOf = (u: string | null) => (u ? accounts.find((a) => a.username === u)?.name ?? u : '—');
   const canNew = canCreateTakeoffs(me);
   const root = auth.roots.qto;

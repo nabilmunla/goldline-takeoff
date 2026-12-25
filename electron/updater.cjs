@@ -29,7 +29,8 @@ const envNum = (k, d) => (dev && Number(process.env[k])) || d;
 const CHECK_TIMEOUT = envNum('GT_UPDATE_TIMEOUT', 15000);
 const STALL_TIMEOUT = envNum('GT_UPDATE_STALL', 60000);
 const INSTALL_TIMEOUT = 120000;
-const EVERY = 4 * 3600 * 1000;
+// (Nabil, 25 Dec 2026: every 15 minutes, without disturbing anybody. A few minutes apart from PC to PC)
+const EVERY = envNum('GT_UPDATE_EVERY', 15 * 60 * 1000 + Math.floor(Math.random() * 120000));
 const FIRST = envNum('GT_UPDATE_FIRST', 20000);
 const PRODUCT = 'Goldline Takeoff';
 
@@ -48,15 +49,17 @@ function create({ version, readSettings, writeSettings, log, send }) {
   let st = { state: 'idle' };
   let latest = null; // { version, notes (since this copy), kind, pkg }
   let worker = null;
-  let laterFor = '';
   let timer = null;
 
+  /** went back to this version on this PC: nothing is fetched or put on by itself until Update is pressed */
+  const held = () => V.pinned(store) === version;
   function snapshot() {
     const s = readSettings();
     const prev = previous();
     return {
       ...st,
       version,
+      held: held(),
       builtin: boot.builtin !== false,
       source: source(),
       /** the page people can download a version from by hand */
@@ -200,8 +203,9 @@ function create({ version, readSettings, writeSettings, log, send }) {
       pkg: p ? { file: path.basename(String(p.file)), sha256: String(p.sha256 || '').toLowerCase(), size: Number(p.size) || 0 } : null,
     };
     const skipped = skipList().includes(latest.version);
-    const show = !!manual || (laterFor !== latest.version && !skipped);
-    const base = { available: latest.version, notes: latest.notes, kind: latest.kind, size: latest.pkg ? latest.pkg.size : 0, err: '', note: '' };
+    // (v0.27 found by itself: the button at the top says it, no card opens over the work)
+    const show = !!manual;
+    const base = { available: latest.version, notes: latest.notes, kind: latest.kind, size: latest.pkg ? latest.pkg.size : 0, err: '', note: '', quiet: false };
     if (full) {
       if (skipped && !manual) { set({ state: 'none', err: '', available: '', show: false }); return snapshot(); }
       set({ ...base, state: 'setup', show });
@@ -217,22 +221,28 @@ function create({ version, readSettings, writeSettings, log, send }) {
     // went back from it / set aside here before: not shown by itself; offered only when asked for
     if (skipped && !manual) { set({ state: 'none', err: '', available: '', show: false }); return snapshot(); }
     const aside = fs.existsSync(path.join(store, latest.version, 'bad.json'));
-    set({ ...base, state: 'available', note: skipped ? `${latest.version} did not work on this PC before. Update tries it once more.` : '', show: show || aside });
+    // v0.27 found by itself: fetched quietly, so that only the restart is left to do. Not one that failed here before
+    if (failsOf !== latest.version) { failsOf = latest.version; quietFails = 0; }
+    const byItself = !manual && !skipped && !aside && !held() && noThanks !== latest.version && quietFails < 3;
+    set({ ...base, state: 'available', quiet: byItself, note: skipped ? `${latest.version} did not work on this PC before. Update tries it once more.` : '', show });
+    if (byItself) setTimeout(() => void download(true).catch((e) => log('update download: ' + e)), 0);
     return snapshot();
   }
 
   let cancelled = false;
-  async function download() {
+  /** quiet: by itself, in the background - no card, no message when it does not work (the next check tries again, three times) */
+  let quiet = false, quietFails = 0, failsOf = '', noThanks = ''; // (noThanks: the version whose download was cancelled)
+  async function download(byItself = false) {
     // (taken at once, before anything is awaited: two presses must not start two copies into one file)
+    if (fetching && quiet && !byItself) { quiet = false; set({ quiet: false }); return snapshot(); }
     if (fetching || !latest || latest.kind !== 'app' || !latest.pkg || ['downloading', 'installing'].includes(st.state)) return snapshot();
-    fetching = true;
+    fetching = true; quiet = byItself; if (!byItself) noThanks = '';
     lookGen++; // (a check running now is answered for the card before this)
     try {
       return await fetchUpdate();
     } catch (e) {
       log('update download: ' + (e && e.stack || e));
-      set({ state: 'error', err: 'The update did not work (' + (e.code || e.message || e) + '). Nothing was changed.', show: true });
-      return snapshot();
+      return failed('The update did not work (' + (e.code || e.message || e) + '). Nothing was changed.');
     } finally { fetching = false; }
   }
   async function fetchUpdate() {
@@ -242,26 +252,24 @@ function create({ version, readSettings, writeSettings, log, send }) {
     const dl = path.join(store, 'downloads');
     const dst = path.join(dl, 'app-v' + v + '.zip');
     const part = dst + '.part';
-    try { await fsp.mkdir(dl, { recursive: true }); await fsp.rm(part, { force: true }); } catch (e) { set({ state: 'error', err: 'Could not write to ' + dl + ': ' + (e.code || e.message), show: true }); return snapshot(); }
+    try { await fsp.mkdir(dl, { recursive: true }); await fsp.rm(part, { force: true }); } catch (e) { return failed('Could not write to ' + dl + ': ' + (e.code || e.message)); }
     cancelled = false;
-    set({ state: 'downloading', pct: 0, err: '', show: true });
+    set({ state: 'downloading', pct: 0, err: '', show: !quiet, quiet });
     const r = await runWorker(['copy', src, part, String(p.size)], {
       timeout: STALL_TIMEOUT,
-      onMessage: (m) => set({ pct: p.size ? Math.min(1, m.progress / p.size) : 0 }),
+      onMessage: (m) => !quiet && set({ pct: p.size ? Math.min(1, m.progress / p.size) : 0 }),
     });
     if (!r.done) {
       await fsp.rm(part, { force: true }).catch(() => {});
-      if (cancelled) { cancelled = false; set({ state: 'available', pct: 0, err: '', show: false }); return snapshot(); }
+      if (cancelled) { cancelled = false; noThanks = v; set({ state: 'available', pct: 0, err: '', show: false }); return snapshot(); }
       log('update download failed: ' + (r.err || ''));
       const why = { timeout: 'The download stopped (no answer for a minute).', ENOENT: "The update file isn't in the release (any more).", 'bigger than announced': 'The download is not the file that was published (bigger than announced). Nothing was changed.', ENOSPC: "This PC's disk is full." }[r.err];
-      set({ state: 'error', err: why || 'Could not download the update (' + (r.err || 'unknown') + '). Nothing was changed.', show: true });
-      return snapshot();
+      return failed(why || 'Could not download the update (' + (r.err || 'unknown') + '). Nothing was changed.');
     }
     if (String(r.sha).toLowerCase() !== p.sha256 || (p.size && Number(r.bytes) !== p.size)) {
       await fsp.rm(part, { force: true }).catch(() => {});
       log('update download: checksum mismatch');
-      set({ state: 'error', err: 'The downloaded update is damaged (checksum mismatch). Nothing was changed.', show: true });
-      return snapshot();
+      return failed('The downloaded update is damaged (checksum mismatch). Nothing was changed.');
     }
     try {
       await fsp.rm(dst, { force: true }).catch(() => {});
@@ -275,8 +283,7 @@ function create({ version, readSettings, writeSettings, log, send }) {
     } catch (e) {
       await fsp.rm(part, { force: true }).catch(() => {});
       log('update download: could not put it in place: ' + (e.code || e.message));
-      set({ state: 'error', err: 'Could not put the update in place (' + (e.code || e.message) + ').', show: true });
-      return snapshot();
+      return failed('Could not put the update in place (' + (e.code || e.message) + ').');
     }
     set({ state: 'installing', pct: 1 });
     // (a copy set aside before is replaced by this fresh one; the worker checks the SHA-256 again)
@@ -284,16 +291,19 @@ function create({ version, readSettings, writeSettings, log, send }) {
     await fsp.rm(dst, { force: true }).catch(() => {});
     if (!u.ok) {
       log('update unpack failed: ' + (u.err || ''));
-      set({ state: 'error', err: 'Could not unpack the update: ' + (u.err || 'unknown') + '. Nothing was changed.', show: true });
-      return snapshot();
+      return failed('Could not unpack the update: ' + (u.err || 'unknown') + '. Nothing was changed.');
     }
     try { writeSettings({ ...readSettings(), updateNotes: { version: v, notes: latest.notes } }); } catch (_) { /* */ }
     log('update: ' + v + ' ready in ' + u.dir);
     // (Update pressed is a new choice: a "go back" made before no longer keeps the old version)
-    if (V.pinned(store)) V.pin(store, '');
-    set({ state: 'ready', err: '', note: '', show: true });
+    if (!quiet && V.pinned(store)) V.pin(store, '');
+    quietFails = 0;
+    set({ state: 'ready', err: '', note: '', show: !quiet, quiet: false });
     return snapshot();
   }
+
+  /** what a download says: nothing pops up for one nobody asked for */
+  const failed = (err) => { if (quiet) { quietFails++; log('update (by itself): ' + err); set({ state: 'available', pct: 0, err: '', show: false, quiet: false }); } else set({ state: 'error', err, show: true }); return snapshot(); };
 
   function cancel() {
     if (worker && st.state === 'downloading') cancelled = true;
@@ -301,8 +311,9 @@ function create({ version, readSettings, writeSettings, log, send }) {
     return snapshot();
   }
   function later() {
-    if (latest) laterFor = latest.version;
-    set({ show: false });
+    // (still being fetched: goes on by itself, no card at the end)
+    if (fetching) quiet = true;
+    set({ show: false, quiet: fetching });
   }
 
   /** "Restart now": the next start runs the newest copy (a "go back" choice is undone) */
@@ -343,9 +354,11 @@ function create({ version, readSettings, writeSettings, log, send }) {
     timer = setInterval(() => void check(false).catch((e) => log('update check: ' + e)), EVERY);
     try { powerMonitor.on('resume', () => setTimeout(() => void check(false).catch(() => {}), 60000)); } catch (_) { /* n/a */ }
   }
+  /** at the start, before anybody signs in: the first check, waited for (UpdateFirst.tsx) */
+  const first = () => (dev && !process.env.GT_UPDATE_FEED ? Promise.resolve(snapshot()) : check(false));
   function stop() { clearInterval(timer); cancel(); }
 
-  return { snapshot, check, download, cancel, later, restartForUpdate, goBack, useNewest, previous, afterStart, start, stop, store };
+  return { snapshot, check, first, download, cancel, later, restartForUpdate, goBack, useNewest, previous, afterStart, start, stop, store };
 }
 
 module.exports = { create, PRODUCT };

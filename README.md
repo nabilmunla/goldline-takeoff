@@ -10,7 +10,7 @@ Free for anyone to use. Windows 10 / 11, 64-bit.
 Get **Goldline-Takeoff-Setup-&lt;version&gt;.exe** from the [Releases](https://github.com/nabilmunla/goldline-takeoff/releases)
 page and run it. It installs for everyone on the PC (asks for admin rights once) or just for you.
 Windows may say "Windows protected your PC" (the setup has no paid certificate): press More info, then
-Run anyway. Once installed, Goldline Takeoff tells you when a new version is out (see Updates).
+Run anyway. Once installed, Goldline Takeoff keeps itself up to date (see Updates).
 
 ## Features
 
@@ -133,21 +133,28 @@ Administrators can also open any backup as a new project, beside the current one
 
 ## Updates
 
-About 20 seconds after it starts, and every 4 hours, Goldline Takeoff looks at this repository's latest
-release. A new version is offered on a card. Nothing is downloaded until you press **Update**.
+When it starts, and about every 15 minutes, Goldline Takeoff looks at this repository's latest release and
+downloads a new version by itself. It is put on before the sign-in, or before a project opens. While you work,
+only a yellow button at the top says so: restart when you are ready. After the restart you are signed in again,
+in the same project, on the same sheet. For this, who was signed in and what was open is kept on the PC,
+encrypted for your Windows user, for one use within five minutes. No password is in it.
+
+If you went back to an earlier version, or ran an older setup on a PC that had updated itself, the PC stays on it until you press
+**Update**.
 
 Every release is signed by its maker (Ed25519). The app checks each file against its SHA-256 hash. Anything
 unsigned or changed is refused. No helper program is ever started for an update.
 
 The app restarts onto the new version. If a new version fails to start, the app goes back to the version
-before by itself. Now and then a version needs the setup again: the card says so and opens the release page.
+before by itself. Now and then a version needs the setup again: the button at the
+top says so, and its card opens the release page.
 
 ## Privacy
 
 Your projects, drawings and BOQs stay on your PC and in your shared folder. Goldline Takeoff sends nothing
 about you or your work: no user count, no problem reports, no crash reports, no analytics. The one thing it
-does on the internet is look at this repository on GitHub for a new version, and download it when you press
-**Update**. Like any web host, GitHub sees your internet address.
+does on the internet is look at this repository on GitHub for a new version, about every 15 minutes while it is open, and download it
+without asking. Like any web host, GitHub sees your internet address each time.
 
 ## Building from source
 

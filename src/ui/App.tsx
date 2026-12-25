@@ -12,7 +12,7 @@ import { TakeoffProjectView } from './takeoff/TakeoffProjectView';
 import { previewsSaving, previewsSaved } from './takeoff/drawings';
 import { ISun, IMoon } from './icons';
 import { HelpProvider, HelpButton } from './Help';
-import { UpdateProvider, UpdateButton, ProblemReports } from './Update';
+import { UpdateProvider, UpdateButton, ProblemReports, useUpdate } from './Update';
 import { CountAsk, WebReport } from './Privacy';
 import { keepBackedUp, closeWithBackup, sendLeftovers, leftoverCount, openSessions, pendingTotal, someNotKept, setBackupRoots } from './backup';
 import { forgetIssuedCodes } from './People';
@@ -21,6 +21,9 @@ import { forgetIssuedCodes } from './People';
 interface Leftovers { count: () => Promise<number>; send: () => Promise<number>; stop: () => void }
 import { pointsInProgress, unsavedDrafts } from './closeGuards';
 import { accessFor } from '../engine/access';
+import { back, tagOf, type Back } from './resume';
+import { UpdateFirst, newerAtStart } from './UpdateFirst';
+import { sheetViews } from './takeoff/SheetCanvas';
 import type { BackupKeeper } from '../engine/backups';
 import { DATA_FORMAT, BASE_FORMAT } from '../engine/version';
 
@@ -108,7 +111,7 @@ export function App() {
         gt().closeHold?.();
         const go = await new Promise<boolean>((resolve) => setHalfAsk({ n: pts >= 2 ? pts : 0, note: notes.length > 0, resolve }));
         setHalfAsk(null);
-        if (!go) { gt().closeCancelled?.(); return; }
+        if (!go) { gt().closeCancelled?.(); window.dispatchEvent(new Event('gt:close-cancelled')); return; }
       }
       // a figure still being typed in a cell is kept (a cell saves when it loses the focus)
       const a = document.activeElement as HTMLElement | null;
@@ -131,7 +134,7 @@ export function App() {
         gt().closeHold?.();
         const go = await new Promise<boolean>((resolve) => setCloseAsk({ n: pendingTotal() + left, resolve }));
         setCloseAsk(null);
-        if (!go) { gt().closeCancelled?.(); return; }
+        if (!go) { gt().closeCancelled?.(); window.dispatchEvent(new Event('gt:close-cancelled')); return; }
       }
       // (if a question held the close: from here it is bounded again, whatever the share does)
       gt().closeResume?.();
@@ -228,7 +231,25 @@ function Shell(props: {
   // every title bar gets the shortcuts button next to the theme switch
   const themeButton = <><UpdateButton /><HelpButton /><ThemeButton resolved={theme.resolved} onToggle={toggle} /></>;
 
+  // v0.27 the start: back where one was before an update; else a newer version first; then signing in
+  const [phase, setPhase] = useState<'look' | 'update' | 'login'>('look');
+  const [newer, setNewer] = useState('');
+  const [comeBack, setComeBack] = useState<Back['project']>(null);
+  /** a project asked for while a newer version waits: updated first */
+  const [first, setFirst] = useState<OpenProject | null>(null);
+  const upd = useUpdate();
+  const openProject = useCallback((p: OpenProject | null) => {
+    setComeBack(null);
+    const s = upd.snap;
+    if (p && s?.available && !s.note && !s.held && ['ready', 'available', 'downloading', 'installing'].includes(s.state) && !skipOnce.current) setFirst(p); else setProject(p);
+  }, [upd.snap]);
+  const skipOnce = useRef(false);
+  useEffect(() => { back.at(project); }, [project]);
+
   const signOut = useCallback(async (why?: string) => {
+    back.signedOut();
+    setComeBack(null);
+    setFirst(null);
     const a = authRef.current;
     forgetIssuedCodes();
     // (the backups folders stay as they are: the last backups of what closes now go where they belong;
@@ -246,13 +267,14 @@ function Shell(props: {
     props.leftovers.current = null;
   }, []);
 
-  const signedIn = useCallback(async (account: Account, o?: { root?: string; keepTab?: boolean }) => {
+  const signedIn = useCallback(async (account: Account, o?: { root?: string; keepTab?: boolean; /** asked once the folder answered: still to be signed in? */ wanted?: () => boolean }) => {
     const fs = gt().fs;
     const root = o?.root ?? info.dataRoot!;
     // people and access change seldom: every PC looks every 3 s, not every second (a whole team signed
     // in all day would otherwise read the accounts folder hundreds of times a minute)
     const s = new ProjectSession({ fs, localFs: fs, projectDir: accountsDir(fs, root), localDir: info.localDir, user: account.name, account: account.username, host: info.host, appVersion: info.version, dataFormat: DATA_FORMAT, markFormat: BASE_FORMAT, pollMs: 3000, heartbeatMs: 6000, fullScanMs: 20000 });
     await s.open();
+    if (o?.wanted && !o.wanted()) { await s.close().catch(() => {}); return; }
     // (switching folders signs the same person in again: not if they are not there, or deactivated there)
     const meNow = getAccount(s.store, account.username);
     if (!meNow || !meNow.active) {
@@ -309,6 +331,7 @@ function Shell(props: {
     if (!o?.keepTab) setNotice(null);
     const first = build();
     gt().setSettings({ lastUsername: account.username });
+    if (first) back.signedIn(first.account, root);
     if (!o?.keepTab) setHomeTab('takeoff');
     setAuth(first);
     lookMoved();
@@ -339,6 +362,32 @@ function Shell(props: {
       stop: () => { clearTimeout(soon); clearInterval(every); },
     };
   }, [info.dataRoot, info.localDir, info.host]);
+  const signedInRef = useRef(signedIn);
+  signedInRef.current = signedIn;
+
+  useEffect(() => {
+    let on = true;
+    void (async () => {
+      const b = back.read(await gt().update?.takeResume?.().catch(() => null) ?? null), root = info.dataRoot;
+      if (b && root && samePath(b.root, root)) {
+        // (a shared folder that does not answer: the sign-in page after ten seconds, and a late answer changes nothing there)
+        let wanted = true, isBack = false;
+        await Promise.race([new Promise((r) => setTimeout(r, 10000)), (async () => {
+          const there = await loadAccountStore(gt().fs, root).catch(() => null), a = there?.exists ? getAccount(there.store, b.username) : null;
+          if (!on || !wanted || !a?.active || !a.pw || tagOf(a) !== b.tag) return;
+          sheetViews.put(b.views);
+          setComeBack(b.project);
+          await signedInRef.current(a, { wanted: () => on && wanted }).then(() => { isBack = true; }, () => undefined);
+        })()]);
+        wanted = false;
+        if (!isBack) setComeBack(null);
+      }
+      const v = b ? null : await newerAtStart().catch(() => null);
+      if (!on) return;
+      if (v) { setNewer(v); setPhase('update'); } else setPhase('login');
+    })();
+    return () => { on = false; };
+  }, []);
 
   // the team folder moved: switch over now if no project is open (else as soon as it closes). The
   // accounts here are closed first (their last changes sent), whatever only they hold is copied
@@ -409,6 +458,14 @@ function Shell(props: {
     );
   }
 
+  if (!auth && phase !== 'login') {
+    return (
+      <div className="app" data-starting>
+        {phase === 'update' ? <UpdateFirst version={newer} onOpen={() => setPhase('login')} /> : <div className="scrim clear"><p className="startwait">Starting…</p></div>}
+      </div>
+    );
+  }
+
   if (!auth) {
     return (
       <div className="app">
@@ -439,7 +496,7 @@ function Shell(props: {
           userMenu={userMenu}
         />
       ) : (
-        <StartScreen info={info} auth={auth} tab={homeTab} setTab={setHomeTab} onOpen={setProject} themeButton={themeButton} userMenu={userMenu} onSwitchFolder={() => signOut()} />
+        <StartScreen info={info} auth={auth} tab={homeTab} setTab={setHomeTab} onOpen={openProject} comeBack={comeBack} onCameBack={() => setComeBack(null)} themeButton={themeButton} userMenu={userMenu} onSwitchFolder={() => signOut()} />
       )}
       {modal === 'password' && <ChangePassword auth={auth} onClose={() => setModal(null)} />}
       {auth.accounts.newerApp && !project && (
@@ -455,6 +512,7 @@ function Shell(props: {
               <button className="linkbtn" onClick={() => { movedSeen.current = null; void movedTarget(gt().fs, auth.roots.team, auth.accounts.store).then((t) => setMoved(t)); }}>Check again</button></>}
         </div>
       )}
+      {first && <UpdateFirst version={upd.snap?.available ?? ''} to={first} onCancel={() => setFirst(null)} onOpen={() => { skipOnce.current = true; const p = first; setFirst(null); setProject(p); }} />}
       {flash && !moved && <div className="verlock movebar ok" onClick={() => setFlash(null)}>{flash}</div>}
       <ProblemReports info={info} who={auth.account.username} dir={reportDir} redact={reportDir === auth.roots.team || reportDir === auth.roots.qto} />
       <WebReport words={[auth.account.name, auth.account.username, info.lastUsername ?? '', info.dataRoot ?? '', auth.roots.team, auth.roots.qto]} />

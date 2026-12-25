@@ -14,6 +14,7 @@ import { gt, recentErrors, type AppInfo, type UpdateSnapshot } from './api';
 import { pendingTotal } from './backup';
 import { useEscClose } from './escape';
 import { scrubPaths } from '../engine/scrub';
+import { back } from './resume';
 
 interface UpdateState {
   snap: UpdateSnapshot | null;
@@ -60,7 +61,7 @@ export function UpdateProvider({ info, children }: { info: AppInfo; children: Re
       // the restart closes the app: changes still waiting for the shared folder go first
       const waiting = pendingTotal();
       if (waiting) { setHold(`${waiting} change${waiting > 1 ? 's have' : ' has'} not reached the shared folder yet. Restart once ${waiting > 1 ? 'they are' : 'it is'} sent (the status bar says “All changes saved”) — or the new version starts next time.`); return; }
-      void u.restart();
+      void u.restart(back.now() ?? undefined);
       return;
     }
     if (s.state === 'available' || s.state === 'error') void u.download();
@@ -68,7 +69,7 @@ export function UpdateProvider({ info, children }: { info: AppInfo; children: Re
   const checkNow = useCallback(() => { void gt().update?.check(); }, []);
   const cancel = useCallback(() => { void gt().update?.cancel(); }, []);
   const later = useCallback(() => { setHold(null); void gt().update?.later(); }, []);
-  const error = hold ?? (s && s.state === 'error' && s.available ? s.err || 'The update did not work.' : null);
+  const error = hold ?? (s && s.state === 'error' && s.available && s.show !== false ? s.err || 'The update did not work.' : null);
   return <Ctx.Provider value={{ snap, available, busy, error, act, own: info.version, checkNow, cancel, later }}>{children}</Ctx.Provider>;
 }
 
@@ -88,10 +89,13 @@ export function UpdateButton() {
     window.addEventListener('mousedown', h);
     return () => window.removeEventListener('mousedown', h);
   }, [open]);
-  if (!u.available || !s) return null;
+  // (fetched by itself: nothing to see until only the restart is left - and no card left open from before)
+  const hidden = !u.available || !s || (!!s.quiet && (u.busy || s.state === 'available'));
+  useEffect(() => { if (hidden) setOpen(false); }, [hidden]);
+  if (hidden || !s) return null;
   const v = u.available;
   const pct = Math.round((s.pct ?? 0) * 100);
-  const pill = s.state === 'downloading' ? `Downloading ${v}… ${pct}%` : s.state === 'installing' ? `Getting ${v} ready…` : s.state === 'ready' ? `Restart for ${v}` : s.state === 'setup' ? `${v} needs the setup` : `Update to ${v}`;
+  const pill = s.state === 'downloading' ? `Downloading ${v}… ${pct}%` : s.state === 'installing' ? `Getting ${v} ready…` : s.state === 'ready' ? `New version ${v}: restart when you’re ready` : s.state === 'setup' ? `${v} needs the setup` : `Update to ${v}`;
   const main = s.state === 'ready' ? 'Restart now' : s.state === 'setup' ? 'Open the release page' : s.state === 'error' ? 'Try again' : 'Update';
   return (
     <div className="updwrap no-drag" ref={ref}>
@@ -107,7 +111,7 @@ export function UpdateButton() {
             : s.state === 'setup' ? <div className="faint">It comes with a new runtime, so only its setup can install it. Download the setup from the release page and run it. Your work and settings stay.</div>
             : s.state === 'downloading' ? <div className="faint">Downloading{mb(s.size)}… {pct}%. Keep working.</div>
             : s.state === 'installing' ? <div className="faint">Checking and unpacking…</div>
-            : s.state === 'ready' ? <div className="faint">Restart now to use it (your last changes are sent first), or it starts the next time you open Goldline Takeoff.</div>
+            : s.state === 'ready' ? <div className="faint">Restart when you are ready: your last changes are sent first, and Goldline opens again signed in, on the same sheet. Or it starts by itself the next time you open Goldline Takeoff.</div>
             : <div className="faint">Update downloads it{mb(s.size)} while you keep working. Nothing changes until you restart.</div>}
           <div className="acts">
             {u.busy ? <button className="btn ghost sm" onClick={u.cancel}>Cancel</button>
@@ -251,7 +255,7 @@ function updateWords(s: UpdateState['snap']): { text: string; bad: boolean } {
     : s.state === 'unreachable' ? `GitHub can't be reached${at ? ', ' + at : ''}`
     : s.state === 'empty' ? 'nothing published yet'
     : s.state === 'error' ? (s.err || 'the last check failed')
-    : `${s.available} is out (the pill at the top)`;
+    : s.quiet ? `${s.available} is out: it is being downloaded` : `${s.available} is out (the yellow button at the top)`;
   return { text, bad: !!s && (s.state === 'error' || s.state === 'unreachable') };
 }
 
@@ -272,7 +276,7 @@ export function UpdateStatusLine() {
   const s = u.snap;
   const { text, bad } = updateWords(s);
   return (
-    <span className={'updstatus' + (bad ? ' bad' : '')} data-updstatus title={s?.source ? `Looks at ${s.source} when the app starts and every 4 hours` : undefined}>
+    <span className={'updstatus' + (bad ? ' bad' : '')} data-updstatus title={s?.source ? `Looks at ${s.source} when the app starts and every 15 minutes` : undefined}>
       Version {u.own} · Updates: from GitHub — {text}
       {' '}<button className="btn sm ghost" data-checknow onClick={u.checkNow}>Check now</button>
     </span>

@@ -89,10 +89,12 @@ contextBridge.exposeInMainWorld('gt', {
   update: {
     get: () => ipcRenderer.invoke('update:get'),
     check: () => ipcRenderer.invoke('update:check'),
+    first: () => ipcRenderer.invoke('update:first'),
     download: () => ipcRenderer.invoke('update:download'),
     cancel: () => ipcRenderer.invoke('update:cancel'),
     later: () => ipcRenderer.invoke('update:later'),
-    restart: () => ipcRenderer.invoke('update:restart'),
+    restart: (back) => ipcRenderer.invoke('update:restart', back),
+    takeResume: () => ipcRenderer.invoke('resume:take'),
     openPage: () => ipcRenderer.invoke('update:openPage'),
     onState: (cb) => {
       const h = (_e, s) => { try { cb(s); } catch (_) { /* the page's own error */ } };

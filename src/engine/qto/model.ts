@@ -668,6 +668,8 @@ export interface QtoModel {
   roomOpenings: Opening[];
   /** v0.25 what new take-offs start with: '' = the project, else by heading (defaults.ts) */
   defs: Map<string, Defaults>;
+  /** v0.27 when a floor's tiles were last typed (the stamp of the change): tilecodes.ts */
+  tileAt: Map<string, string>;
   /** v0.16: the additional finishes / manual ceiling areas of each room (ti ids, in id order) */
   roomParts: Map<string, string[]>;
   /** v0.16: rooms, finishes, codes, Finishes Summary atoms, portion links, breakdowns (finishes.ts) */
@@ -952,7 +954,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     shapes: [], shapesByPage: new Map(), shapesByItem: new Map(), links: [], linksByItem: new Map(),
     dummies: [], dummyById: new Map(), boqRoots: [], boqById: new Map(), boqImports: new Map(), notes: [], qty: new Map(), targets: new Map(), boqQty: new Map(), boqGone: new Set(),
     beamTypes: [], beamTypeById: new Map(), images: [], overAligns: new Map(), colTypes: [], colTypeById: new Map(), wallTypes: [], wallTypeById: new Map(), swTypes: [], swTypeById: new Map(), rwTypes: [], rwTypeById: new Map(), stairTypes: [], stairTypeById: new Map(), ftgTypes: [], ftgTypeById: new Map(), doors: [], doorById: new Map(), doorsGone: new Map(), openings: [], openingsByShape: new Map(), doorCount: new Map(),
-    defs: new Map(), roomOpenings: [], roomParts: new Map(), fin: null as unknown as FinModel,
+    defs: new Map(), tileAt: new Map(), roomOpenings: [], roomParts: new Map(), fin: null as unknown as FinModel,
   };
   const finRaw: [string, Map<string, Cell>][] = [];
   const hiddenItems = new Set<string>();
@@ -1073,6 +1075,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
         // (a room's own finishes are as private as their room - below - never on their own)
         if (it.priv && viewer && !viewer.seeAll && it.owner !== viewer.username && it.rk !== 'add' && it.rk !== 'ceil') { hiddenItems.add(id); break; }
         m.items.push(it);
+        if (it.tl?.size) m.tileAt.set(id, ['tls', 'tlj', 'tlg'].reduce((a, f) => { const s = ent.get(f)?.s ?? ''; return s > a ? s : a; }, ''));
         m.itemById.set(id, it);
         break;
       }

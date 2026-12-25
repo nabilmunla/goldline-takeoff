@@ -2838,3 +2838,4 @@ input.tp-dn { height: 28px; }
 .qto-boq.wst26 .bq-head, .qto-boq.wst26 .bq-row { grid-template-columns: 34px minmax(0, 1fr) var(--bq-boq) var(--bq-to) 48px; }
 .bq-row .wp26 { color: var(--text-2); }
 .pcs select.input { font-size: 12px; padding-left: 8px; text-overflow: ellipsis; }
+.startwait { color: var(--ink-3, #7a8a88); animation: fade 0.3s 0.8s both; }
