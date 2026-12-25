@@ -76,6 +76,10 @@ export interface FloorPieces {
   /** thrown away ÷ laid, of the one chosen */
   waste: number;
   thin: number; short: number;
+  /** optimized and no piece turned half round; pairs with less than 3 mm for the saw */
+  noTurn: number; tight: number;
+  /** without the thin strips: pieces of the way chosen, and their wastage */
+  less: { pieces: number; waste: number };
   times: number;
   /** the m² of the finish the take-off shows (before Times), when it is not the floor counted over */
   differs: number | null;
@@ -85,11 +89,12 @@ export interface FloorPieces {
 export function floorPieces(m: M, ti: string, lay?: { shape: string; lay: Lay }): FloorPieces | null {
   const it = m.itemById.get(ti);
   if (!it?.tl?.on || !takesPieces(m, it)) return null;
-  const r: FloorPieces = { state: 'ok', outlines: [], full: 0, cut: 0, parts: 0, pieces: 0, each: 0, opt: 0, area: 0, laid: 0, buy: 0, waste: 0, thin: 0, short: 0, times: timesOf(m, it), differs: null };
+  const r: FloorPieces = { state: 'ok', outlines: [], full: 0, cut: 0, parts: 0, pieces: 0, each: 0, opt: 0, area: 0, laid: 0, buy: 0, waste: 0, thin: 0, short: 0, noTurn: 0, tight: 0, less: { pieces: 0, waste: 0 }, times: timesOf(m, it), differs: null };
   if (!it.tl.size) return { ...r, state: 'size' };
   if (it.tl.j === null) return { ...r, state: 'joint' };
   const polys = (m.shapesByItem.get(ti) ?? []).filter((s) => s.k === 'poly');
   if (!polys.length) return { ...r, state: 'outline' };
+  let lessLaid = 0;
   for (const s of polys) {
     const o = outlinePieces(m, it, s, lay?.shape === s.id ? lay.lay : undefined);
     if (!o) { r.state = 'scale'; continue; }
@@ -98,12 +103,13 @@ export function floorPieces(m: M, ti: string, lay?: { shape: string; lay: Lay })
     if (!o.n) continue;
     const n = o.n, k = s.m;
     r.full += n.full * k; r.cut += n.cut * k; r.parts += n.parts * k; r.each += n.pieces * k; r.opt += n.opt * k;
-    r.area += n.area * k; r.laid += n.laid * k; r.thin += n.thin * k; r.short += n.short * k;
+    r.area += n.area * k; r.laid += n.laid * k; r.thin += n.thin * k; r.short += n.short * k; r.noTurn += n.optNoTurn * k; r.tight += n.tight * k; r.less.pieces += (it.tl.opt ? n.less.opt : n.less.pieces) * k; lessLaid += n.less.laid * k;
   }
   if (r.state !== 'ok') return r;
   r.pieces = it.tl.opt ? r.opt : r.each;
   r.buy = (r.pieces * it.tl.size.w * it.tl.size.h) / 1e6;
   r.waste = r.laid > 0 ? Math.max(0, (r.buy - r.laid) / r.laid) : 0;
+  r.less.waste = lessLaid > 0 ? Math.max(0, (r.less.pieces * it.tl.size.w * it.tl.size.h) / 1e6 / lessLaid - 1) : 0;
   const shown = finishArea(m, it);
   if (shown !== null && Math.abs(shown - r.area) > Math.max(0.01, shown * 0.001)) r.differs = shown;
   return r;

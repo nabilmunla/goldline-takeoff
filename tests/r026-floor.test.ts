@@ -36,12 +36,12 @@ test('a room of 5 × 4: 48 full + 15 cut = 63, and its m² as without them', () 
   const off = build(base(room())), on = build(base(room(T)));
   assert.equal(floorPieces(off, 'ti:r'), null);
   const f = F(on, 'r');
-  assert.deepEqual([f.state, f.full, f.cut, f.pieces, f.each, f.opt, f.differs], ['ok', 48, 15, 63, 63, 59, null]);
+  assert.deepEqual([f.state, f.full, f.cut, f.pieces, f.each, f.opt, f.differs], ['ok', 48, 15, 63, 63, 60, null]);
   assert.equal(f.waste.toFixed(4), '0.1411'); assert.equal(f.buy.toFixed(2), '22.68');
   const strip = (m: QtoModel) => JSON.stringify([[...m.qty], m.fin.qty.get('ti:r')!.finishes]);
   assert.equal(strip(on), strip(off), 'no figure of the take-off changes');
   const o = F(build(base(room({ ...T, tlr: 'fit' }))), 'r');
-  assert.deepEqual([o.pieces, o.each, o.waste < f.waste], [59, 63, true]);
+  assert.deepEqual([o.pieces, o.each, o.waste < f.waste], [60, 63, true]);
 });
 
 test('what is missing is said: the size, the joint (0 is not missing), the outline, the scale', () => {
@@ -189,6 +189,14 @@ test('Excel: a ticked floor that is not counted is listed, and said, and in no t
   const m = build(base(room(T), item('q', 'room', { rmh: 3, tl: true }), poly('q', 'q', R(9, 2, 5, 4)))), wb = readXlsx(exportQto(m, { project: 'P', by: 'n', when: new Date(0) }));
   const all = JSON.stringify([...wb.sheet('Tiles and slabs').rows]);
   assert.match(all, /NOT COUNTED: no size typed/); assert.match(all, /1 floor is not counted and not in these totals/); assert.match(all, /22\.68/);
+});
+
+test('Excel: every column under its heading, the notes too', () => {
+  const m = build(base(room({ ...T, tlj: 0 }), [['sh:r', 'p', JSON.stringify(R(2, 2, 6.01, 3).map((v) => v * M))]], item('q', 'room', { rmh: 3, tl: true }), poly('q', 'q', R(9, 9, 5, 4)))), rows = [...readXlsx(exportQto(m, { project: 'P', by: 'n', when: new Date(0) })).sheet('Tiles and slabs').rows].map(([, r]) => r as Record<number, { v?: unknown }>);
+  const head = rows.find((r) => Object.values(r).some((c) => c?.v === 'Pieces each'))!, col = (h: string) => Number(Object.keys(head).find((k) => String(head[Number(k)]?.v).startsWith(h)));
+  const at = (name: string, h: string) => rows.find((r) => Object.values(r).some((c) => c?.v === name))![col(h)]?.v;
+  assert.deepEqual([at('r', 'Pieces each'), at('r', 'Thin strips'), at('r', 'Pieces without')], [55, 5, 50]);
+  assert.match(String(at('q', 'Note')), /NOT COUNTED/);
 });
 
 test('Excel: a Wastage column and a sheet of their own, only when a floor counts pieces', () => {

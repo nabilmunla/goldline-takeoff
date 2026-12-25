@@ -219,6 +219,7 @@ function takeFrom(stock, a, b) {
   }
   return best;
 }
+/** Over 1,500 cut positions (2.3a): the quick way, boxes only, two cuts from a piece. */
 export function once(boxes, W, H) {
   const stock = [];
   let n = 0;
@@ -230,21 +231,174 @@ export function once(boxes, W, H) {
   }
   return n;
 }
-export function whileTheyFit(boxes, W, H) {
-  const stock = [];
-  let n = 0;
-  for (const [a, b] of [...boxes].sort(bigFirst)) {
-    const k = takeFrom(stock, a, b);
-    let w = W, h = H;
-    if (k >= 0) { w = stock[k].w; h = stock[k].h; stock.splice(k, 1); } else n++;
-    const right = w - a, top = h - b;
-    const upright = [[right, h], [a, top]], level = [[w, top], [right, b]];
-    const biggest = (o) => Math.max(o[0][0] * o[0][1], o[1][0] * o[1][1]);
-    for (const [ow, oh] of biggest(upright) >= biggest(level) ? upright : level) {
-      if (ow > 0 && oh > 0) stock.push({ w: ow, h: oh, live: true });
+
+// ---------- Optimized (2.3a): which two cuts come out of one tile, and the most pairs ----------
+const MOST = 1 + 1e-6; // mm two shapes may overlap
+const REACH = T * 1000 + 1e-6;
+/** Convex hull, anticlockwise. */
+function hullOf(points) {
+  // rounded to a ten-millionth of a mm first: along an upright side the last digits of x would mix up the order
+  const r = (v) => Math.round(v * 1e7) / 1e7, p = points.map((q) => [r(q[0]), r(q[1])]).sort((a, b) => a[0] - b[0] || a[1] - b[1]), half = (list) => {
+    const h = [];
+    for (const q of list) {
+      while (h.length > 1 && (h.at(-1)[0] - h.at(-2)[0]) * (q[1] - h.at(-2)[1]) - (h.at(-1)[1] - h.at(-2)[1]) * (q[0] - h.at(-2)[0]) <= 1e-9) h.pop();
+      h.push(q);
+    }
+    return h.slice(0, -1);
+  };
+  return [...half(p), ...half(p.reverse())];
+}
+const extent = (p) => p.reduce((r, q) => [Math.min(r[0], q[0]), Math.min(r[1], q[1]), Math.max(r[2], q[0]), Math.max(r[3], q[1])], [Infinity, Infinity, -Infinity, -Infinity]);
+const normals = (p) => p.map((q, k) => { const n = p[(k + 1) % p.length], l = Math.hypot(n[0] - q[0], n[1] - q[1]); return [(n[1] - q[1]) / l, (q[0] - n[0]) / l]; });
+const shadow = (p, n) => { let lo = Infinity, hi = -Infinity; for (const q of p) { const d = q[0] * n[0] + q[1] * n[1]; if (d < lo) lo = d; if (d > hi) hi = d; } return [lo, hi]; };
+
+/** The ways a cut's hull can lie in the tile: as it is or turned, and slid flush where neither side is at a joint. */
+function waysOf(hull, W, H) {
+  return [false, true].map((turned) => {
+    const p = turned ? hull.map(([x, y]) => [W - x, H - y]) : hull, [u0, v0, u1, v1] = extent(p);
+    const xs = u0 <= REACH || u1 >= W - REACH ? [0] : [0, -u0, W - u1], ys = v0 <= REACH || v1 >= H - REACH ? [0] : [0, -v0, H - v1];
+    return { turned, p, n: normals(p), slides: xs.flatMap((du) => ys.map((dv) => [du, dv])) };
+  });
+}
+/** A place for each of two cuts in one tile, or null. Turning the whole tile changes nothing, so the first is not turned. */
+export function inOneTile(P, Q, turning = true) {
+  const a = P.ways[0];
+  for (const b of turning ? Q.ways : Q.ways.slice(0, 1)) {
+    for (const n of [...a.n, ...b.n]) {
+      const [a0, a1] = shadow(a.p, n), [b0, b1] = shadow(b.p, n);
+      for (const [x, y] of a.slides) for (const [z, w] of b.slides) {
+        const s = x * n[0] + y * n[1], t = z * n[0] + w * n[1];
+        // one lies beyond the other but for 1 mm. (Not the length their shadows share: a strip under 1 mm wide would then
+        // "fit" in the middle of a whole piece.)
+        if (Math.min(a1 + s - b0 - t, b1 + t - a0 - s) <= MOST) {
+          return { a: { i: P.i, j: P.j, turned: false, du: x, dv: y }, b: { i: Q.i, j: Q.j, turned: b.turned, du: z, dv: w } };
+        }
+      }
     }
   }
-  return n;
+  return null;
+}
+/** Which cuts go together: [any way, without turning]. */
+export function graphOf(cuts, W, H) {
+  const most = W * H + 1.001 * Math.hypot(W, H), size = cuts.map((c) => areaOf(c.hull)), near = cuts.map(() => []), straight = cuts.map(() => []);
+  for (let a = 0; a < cuts.length; a++) for (let b = a + 1; b < cuts.length; b++) {
+    if (size[a] + size[b] > most) continue;
+    if (inOneTile(cuts[a], cuts[b], false)) { straight[a].push(b); straight[b].push(a); } else if (!inOneTile(cuts[a], cuts[b])) continue;
+    near[a].push(b); near[b].push(a);
+  }
+  return [near, straight];
+}
+
+const PRIME = 94906249; // the largest whose square a number still holds exactly
+/** The most pairs, without looking for them: half the rank of the graph's Tutte matrix with random numbers.
+ *  It can only come out too low, about once in a million; so a graph that is not all paired is done twice. */
+export function mostPairs(near, dice = rng(near.length + 77)) {
+  const seen = new Set();
+  let pairs = 0;
+  for (let k = 0; k < near.length; k++) {
+    if (seen.has(k)) continue;
+    const part = [k]; seen.add(k);
+    for (const x of part) for (const y of near[x]) if (!seen.has(y)) { seen.add(y); part.push(y); }
+    if (part.length < 2) continue;
+    // all paired already by taking the loneliest first: nothing left to prove
+    const taken = new Set();
+    let quick = 0;
+    for (const x of [...part].sort((p, q) => near[p].length - near[q].length)) {
+      if (taken.has(x)) continue;
+      const y = near[x].filter((z) => !taken.has(z)).sort((p, q) => near[p].length - near[q].length)[0];
+      if (y !== undefined) { taken.add(x); taken.add(y); quick++; }
+    }
+    if (quick === Math.floor(part.length / 2)) { pairs += quick; continue; }
+    const rank = () => {
+      const n = part.length, at = new Map(part.map((x, q) => [x, q])), m = part.map(() => new Float64Array(n));
+      part.forEach((x, p) => near[x].forEach((y) => { const q = at.get(y); if (q > p) { const v = 1 + Math.floor(dice() * (PRIME - 1)); m[p][q] = v; m[q][p] = PRIME - v; } }));
+      let r = 0;
+      for (let c = 0; c < n && r < n; c++) {
+        let t = r;
+        while (t < n && !m[t][c]) t++;
+        if (t === n) continue;
+        [m[t], m[r]] = [m[r], m[t]];
+        let inv = 1; // power PRIME - 2
+        for (let e = PRIME - 2, b = m[r][c]; e; e = Math.floor(e / 2)) { if (e % 2) inv = (inv * b) % PRIME; b = (b * b) % PRIME; }
+        for (let q = r + 1; q < n; q++) {
+          if (!m[q][c]) continue;
+          const w = PRIME - ((m[q][c] * inv) % PRIME), M = m[q], O = m[r];
+          for (let z = c; z < n; z++) if (O[z]) M[z] = (M[z] + ((w * O[z]) % PRIME)) % PRIME;
+        }
+        r++;
+      }
+      return r / 2;
+    };
+    let most = rank();
+    if (most < Math.floor(part.length / 2)) most = Math.max(most, rank());
+    pairs += most;
+  }
+  return pairs;
+}
+/** As proof for a few cuts: every pairing there is. Returns the pairs. */
+export function allPairings(near) {
+  const n = near.length, best = new Int8Array(1 << n), pick = new Int8Array(1 << n).fill(-1);
+  for (let set = 1; set < 1 << n; set++) {
+    const a = 31 - Math.clz32(set), rest = set & ~(1 << a);
+    best[set] = best[rest];
+    for (const b of near[a]) if (rest & (1 << b) && 1 + best[rest & ~(1 << b)] > best[set]) { best[set] = 1 + best[rest & ~(1 << b)]; pick[set] = b; }
+  }
+  const out = [];
+  for (let set = (1 << n) - 1; set;) { const a = 31 - Math.clz32(set), b = pick[set]; set &= ~(1 << a); if (b >= 0) { out.push([a, b]); set &= ~(1 << b); } }
+  return out;
+}
+
+/** What is wrong with a plan, in words; nothing = every pair is proved. Uses the real floor (its convex bits), not the
+ *  hulls. A place: turned half round about the middle of the cell first, then slid by du, dv (mm along the piece). */
+export function checkPlan(input, result, c = check(input)) {
+  const W = input.w, H = input.h, out = [], used = new Set(), at = new Map(c.cuts.map((q) => [q.i + ',' + q.j, q])), slack = 0.002;
+  for (const pair of result.pairs) {
+    const [A, B] = [pair.a, pair.b].map((p) => {
+      const key = p.i + ',' + p.j, cut = at.get(key);
+      if (!cut) { out.push(`${key} is not a cut position`); return null; }
+      if (used.has(key)) out.push(`${key} is used twice`);
+      used.add(key);
+      const put = ([x, y]) => [(p.turned ? W - x : x) + p.du, (p.turned ? H - y : y) + p.dv];
+      const bits = cut.real.map((q) => q.map(put)), [u0, v0, u1, v1] = extent(bits.flat());
+      if (u0 < -slack || v0 < -slack || u1 > W + slack || v1 > H + slack) out.push(`${key} sticks out of the tile`);
+      for (const q of cut.real.flat()) {
+        const [x, y] = put(q);
+        for (const [is, now] of [[q[0] <= REACH, p.turned ? W - x : x], [q[0] >= W - REACH, p.turned ? x : W - x], [q[1] <= REACH, p.turned ? H - y : y], [q[1] >= H - REACH, p.turned ? y : H - y]]) {
+          if (is && Math.abs(now) > REACH + slack) { out.push(`${key}: a side at a joint is not on a factory side (${now.toFixed(3)} mm off)`); return bits; }
+        }
+      }
+      return bits.filter((q) => areaOf(q) > 1e-4); // a hair of floor from the dividing lines cannot overlap by a mm
+    });
+    if (!A || !B) continue;
+    const both = [];
+    let overlap = 0;
+    for (const p of A) for (const q of B) {
+      let x = p;
+      for (let k = 0; k < q.length && x; k++) {
+        const o = q[k], n = q[(k + 1) % q.length], l = Math.hypot(n[0] - o[0], n[1] - o[1]);
+        if (l < 1e-9) continue;
+        const nx = -(n[1] - o[1]) / l, ny = (n[0] - o[0]) / l;
+        x = cut(x, nx, ny, nx * o[0] + ny * o[1], -1, 0);
+      }
+      if (x) both.push(...(p === x ? p : x));
+    }
+    if (both.length > 2) {
+      const h = hullOf(both);
+      const wide = h.length < 3 ? 0 : Math.min(...normals(h).map((n) => { const [lo, hi] = shadow(h, n); return hi - lo; }));
+      overlap = wide;
+      if (wide > 1 + slack) out.push(`${pair.a.i},${pair.a.j} and ${pair.b.i},${pair.b.j} overlap by ${wide.toFixed(2)} mm`);
+    }
+    // what is said to be spare is not more than there is between the two real floors
+    if (pair.spare !== undefined) {
+      let apart = overlap > slack ? -overlap : Infinity;
+      if (apart > 0) for (const p of A) for (const q of B) { for (const x of p) apart = Math.min(apart, toPoly(x, q)); for (const x of q) apart = Math.min(apart, toPoly(x, p)); }
+      if (!(pair.spare <= apart + slack) || pair.spare < -MOST - slack) out.push(`${pair.a.i},${pair.a.j} and ${pair.b.i},${pair.b.j}: said to have ${pair.spare} mm to spare, there are ${apart.toFixed(3)}`);
+    }
+  }
+  if (result.optNoTurn != null && (result.optNoTurn < result.opt || result.optNoTurn > result.full + result.cut)) out.push(`without turning ${result.optNoTurn}, with ${result.opt}`);
+  if (result.full + result.cut - result.pairs.length !== result.opt) out.push(`full ${result.full} + cut ${result.cut} - pairs ${result.pairs.length} is not ${result.opt}`);
+  if (result.opt * W * H < result.laid * 1e6 - 1.01 * Math.hypot(W, H) * result.pairs.length - 1) out.push(`${result.opt} pieces do not cover ${result.laid} m²`);
+  return out;
 }
 
 /** Part of a module that row r is shifted by (2.2a): whole numbers, so that thirds and halves are exact. */
@@ -327,7 +481,7 @@ export function check(input, forPoints = false) {
     // the same with every neck under 0.001 mm opened, and with parts that touch in a point joined:
     // a different number of parts is only acceptable between these two
     const more = Math.max(1, groups(c.frags, near, core, 1e-6, 1e-6).filter((x) => !sliver(x)).length);
-    const less = big.length > 1 ? joinTouching(big, 1e-6) : 1;
+    const fewer = big.length > 1 ? joinTouching(big, 1e-6) : 1;
     let [u0, v0, u1, v1] = around(big.flat());
     const wide = around(c.frags); // slivers too: what the points can see
     u0 -= c.u; u1 -= c.u; v0 -= c.v; v1 -= c.v;
@@ -336,25 +490,38 @@ export function check(input, forPoints = false) {
     if (u1 >= W - T - TIE) u1 = W;
     if (v1 >= H - T - TIE) v1 = H;
     const a = u1 - u0, b = v1 - v0;
-    const isThin = a <= FLAG + TIE || b <= FLAG + TIE;
+    const isThin = a <= Math.min(0.02, W / 4) + TIE || b <= Math.min(0.02, H / 4) + TIE;
     // a straight strip missing: nearly all of the box is floor
     const isShort = !isThin && c.under >= 0.98 * a * b && ((a >= W - FLAG - TIE && a < W - T) || (b >= H - FLAG - TIE && b < H - T));
     if (isThin) thin++; else if (isShort) short++;
-    parts += big.length; partsMin += Math.min(less, big.length); partsMax += Math.max(more, big.length);
+    parts += big.length; partsMin += Math.min(fewer, big.length); partsMax += Math.max(more, big.length);
     boxes.push([Math.min(input.w, wholeMm(a)), Math.min(input.h, wholeMm(b))]);
+    // the parts inside the core (no slivers), in mm from the cell's corner; the shape is the hull of them and
+    // of its corners within the margin of a side put on that side
+    const side = (x, all) => (x <= REACH ? 0 : x >= all - REACH ? all : x);
+    const real = big.flat().map((f) => f.poly.map((q) => [(q[0] - c.u) * 1000, (q[1] - c.v) * 1000]));
+    const inner = hullOf(real.flat()), hull = hullOf([...inner, ...inner.map((q) => [side(q[0], input.w), side(q[1], input.h)])]);
     // for the self check only: parts as a grid sees them that is blind to necks under 1.5 mm
     const loose = forPoints ? groups(c.frags, near, core, 1.5e-3, 1.5e-3).length : 0;
-    cuts.push({ i: c.i, j: c.j, loose, core: c.core * 1e6, parts: big.length, least: less, most: more, a: a * 1000, b: b * 1000, seenA: (wide[2] - wide[0]) * 1000, seenB: (wide[3] - wide[1]) * 1000, thin: isThin, short: isShort });
+    cuts.push({ i: c.i, j: c.j, loose, core: c.core * 1e6, parts: big.length, least: fewer, most: more, a: a * 1000, b: b * 1000, under: c.under, hull, real, ways: waysOf(hull, input.w, input.h), seenA: (wide[2] - wide[0]) * 1000, seenB: (wide[3] - wide[1]) * 1000, thin: isThin, short: isShort });
   }
   const cutN = cuts.length, pieces = full + cutN;
-  const n1 = once(boxes, input.w, input.h), n2 = whileTheyFit(boxes, input.w, input.h);
-  const opt = full + Math.min(n1, n2);
+  const [graph, straight] = cutN > 1500 ? [null, null] : graphOf(cuts, input.w, input.h);
+  const opt = graph ? pieces - mostPairs(graph) : full + once(boxes, input.w, input.h);
+  const optNoTurn = straight ? pieces - mostPairs(straight) : null; // over 1,500: the quick way, not compared
+  // the same without the thin strips
+  const keep = cuts.map((c, k) => (c.thin ? -1 : k)).filter((k) => k >= 0), now = new Map(keep.map((k, n) => [k, n]));
+  const less = {
+    pieces: full + keep.length,
+    opt: graph ? full + keep.length - (thin ? mostPairs(keep.map((k) => graph[k].filter((q) => now.has(q)).map((q) => now.get(q)))) : pieces - opt) : full + once(keep.map((k) => boxes[k]), input.w, input.h),
+    laid: cuts.reduce((l, c) => (c.thin ? l - c.under : l), laid),
+  };
   // never under 0: with the box rounded by up to 0.4 mm the pieces can come out a little short of what is laid
   const w = (n) => (laid > 0 ? Math.max(0, (n * W * H - laid) / laid) : 0);
   return {
-    area, full, cut: cutN, parts, pieces, opt, laid, thin, short, waste: w(pieces), wasteOpt: w(opt),
+    area, full, cut: cutN, parts, pieces, opt, optNoTurn, less, laid, thin, short, waste: w(pieces), wasteOpt: w(opt),
     // for the tests and for looking into a difference
-    joints, crumbs, slivers, partsMin, partsMax, once: full + n1, fit: full + n2, cuts, boxes, cells: cells.size,
+    joints, crumbs, slivers, partsMin, partsMax, graph, straight, cuts, boxes, cells: cells.size,
   };
 }
 
@@ -400,7 +567,7 @@ function secondLook(g, c) {
   if (got < seen * 0.98) throw new Error(`checker: points disagree at piece ${c.i},${c.j}: ${got * 1e6} against ${seen * 1e6} mm²`);
 }
 
-/** Third way: one piece by points only (n × n over its core). Area in mm², parts by walking over the points. */
+/** Third way: one piece by points only (n × n over its core, not on its 45° lines). Area in mm², parts by walking over the points. */
 export function byPoints(input, i, j, n = 400) {
   const g = frame(input), W = input.w / 1000, H = input.h / 1000, J = input.j / 1000;
   const first = (at, size) => ({ '+': 0, '-': -size, c: -size / 2, j: J / 2 })[at];
@@ -410,7 +577,7 @@ export function byPoints(input, i, j, n = 400) {
   const m = new Uint8Array(n * n);
   let hit = 0, u0 = n, u1 = -1, v0 = n, v1 = -1;
   for (let q = 0; q < n; q++) for (let p = 0; p < n; p++) {
-    if (!onFloor(g, u + ((p + 0.5) * w) / n, v + ((q + 0.5) * h) / n)) continue;
+    if (!onFloor(g, u + ((p + 0.5) * w) / n, v + ((q + 0.4837) * h) / n)) continue;
     m[q * n + p] = 1; hit++;
     u0 = Math.min(u0, p); u1 = Math.max(u1, p); v0 = Math.min(v0, q); v1 = Math.max(v1, q);
   }
@@ -438,31 +605,41 @@ const turned = (flat, deg) => {
 const ring = (r, n) => Array.from({ length: n }, (_, k) => [r * Math.cos((2 * Math.PI * k) / n), r * Math.sin((2 * Math.PI * k) / n)]).flat();
 const job = (outline, w, h, j, extra = {}) => ({ outline, minus: [], sx: 0.001, sy: 0.001, w, h, j, ...extra });
 const row = (name, input, full, cut, parts, pieces, opt, waste, thin = 0, short = 0) => ({ name, input, full, cut, parts, pieces, opt, waste, thin, short });
+// Optimized by hand (2.3a): full + cut - the most pairs.
+// 2, 3, 10: the 6 strips of 200 and the corner give 3 pairs, two of 400 do not go into 600: 15 - 3. 8: 5 strips of 200 each way, 2 + 2 pairs.
+// 9a: 500 + 300 is too much, so the 6 of 500 stay alone; 6 of 300 upright 3 pairs; 7 of 300, 7 of 100 and 4 corners lying 9 pairs: 30 - 12.
+// 9c: all 32 in pairs. 14a, 14c, 15: 5 strips, 2 pairs. 16: 5 of 1200x200 and 1000x200, 3 pairs. S1, S2: halves in pairs. S3: 400 with 800.
+// 11: 12 pieces lack a corner of 279, 16 are triangles of 321 with the right angle at a joint corner: a triangle does not go
+//   into 279; two go together when their right angles come to opposite corners (one turned if need be): 4 pairs in each
+//   of the two diagonal directions: 28 - 8 = 20, and 12 full = 32.
+// 12: of the 7 cuts of a quarter, one through (1800, 2400) and (2400, 1800) and its two neighbours, of 600 going to 0 over 350,
+//   can share: the circle's tangent parts the turned one from the other. Each lies with its own quarter or the one opposite: 6 in
+//   such a pair of quarters, 3 pairs; the others are over 300 all along: 28 - 6 = 22, and 60 full = 82.
 export const HAND = [
   row('1   6.00x3.00, 600, joint 0', job(box4(0, 0, 6000, 3000), 600, 600, 0), 50, 0, 0, 50, 50, 0),
-  row('2   5.00x4.00, 600, joint 0', job(box4(0, 0, 5000, 4000), 600, 600, 0), 48, 15, 15, 63, 59, 13.4),
-  row('3   the same, joint 2', job(box4(0, 0, 5000, 4000), 600, 600, 2), 48, 15, 15, 63, 59, 14.11),
-  row('3b  the same, sheet 1:100 by 1:50', job([0, 0, 50, 0, 50, 80, 0, 80], 600, 600, 2, { sx: 0.1, sy: 0.05 }), 48, 15, 15, 63, 59, 14.11),
+  row('2   5.00x4.00, 600, joint 0', job(box4(0, 0, 5000, 4000), 600, 600, 0), 48, 15, 15, 63, 60, 13.4),
+  row('3   the same, joint 2', job(box4(0, 0, 5000, 4000), 600, 600, 2), 48, 15, 15, 63, 60, 14.11),
+  row('3b  the same, sheet 1:100 by 1:50', job([0, 0, 50, 0, 50, 80, 0, 80], 600, 600, 2, { sx: 0.1, sy: 0.05 }), 48, 15, 15, 63, 60, 14.11),
   row('4   6.018x3.008, joint 2', job(box4(0, 0, 6018, 3008), 600, 600, 2), 50, 0, 0, 50, 50, 0),
   row('5   6.00x3.00, joint 2', job(box4(0, 0, 6000, 3000), 600, 600, 2), 36, 14, 14, 50, 50, 0.57),
   row('6a  column exactly on a piece', job(box4(0, 0, 6000, 3000), 600, 600, 0, { minus: [box4(600, 600, 600, 600)] }), 49, 0, 0, 49, 49, 0),
   row('6b  column inside a piece', job(box4(0, 0, 6000, 3000), 600, 600, 0, { minus: [box4(750, 750, 300, 300)] }), 49, 1, 1, 50, 50, 0.5),
   row('6c  700 column from a corner', job(box4(0, 0, 6000, 3000), 600, 600, 0, { minus: [box4(600, 600, 700, 700)] }), 46, 3, 3, 49, 49, 0.74),
   row('7   0.60x3.00, column across', job(box4(0, 0, 600, 3000), 600, 600, 0, { minus: [box4(0, 800, 600, 200)] }), 4, 1, 2, 5, 5, 7.14),
-  row('8   L 5x5 less 2x2', job([0, 0, 5000, 0, 5000, 3000, 3000, 3000, 3000, 5000, 0, 5000], 600, 600, 0), 55, 10, 10, 65, 59, 11.43),
-  row('9a  2 moved by 300, 300', job(box4(0, 0, 5000, 4000), 600, 600, 0, { lay: { dx: 300, dy: 300, at: '++', deg: 0 } }), 42, 30, 30, 72, 58, 29.6),
+  row('8   L 5x5 less 2x2', job([0, 0, 5000, 0, 5000, 3000, 3000, 3000, 3000, 5000, 0, 5000], 600, 600, 0), 55, 10, 10, 65, 61, 11.43),
+  row('9a  2 moved by 300, 300', job(box4(0, 0, 5000, 4000), 600, 600, 0, { lay: { dx: 300, dy: 300, at: '++', deg: 0 } }), 42, 30, 30, 72, 60, 29.6),
   row('9b  2, piece in the middle', job(box4(0, 0, 5000, 4000), 600, 600, 0, { lay: { dx: 2500, dy: 2000, at: 'cc', deg: 0 } }), 35, 28, 28, 63, 63, 13.4),
-  row('9c  2, joint in the middle', job(box4(0, 0, 5000, 4000), 600, 600, 0, { lay: { dx: 2500, dy: 2000, at: 'jj', deg: 0 } }), 48, 32, 32, 80, 56, 44),
-  row('10  2 turned 30, along its edge', job(turned(box4(0, 0, 5000, 4000), 30), 600, 600, 0, { lay: { dx: 0, dy: 0, at: '++', deg: 30 } }), 48, 15, 15, 63, 59, 13.4),
-  row('11  3.00x3.00 at 45, joint mid', job(box4(0, 0, 3000, 3000), 600, 600, 0, { lay: { dx: 1500, dy: 1500, at: 'jj', deg: 45 } }), 12, 28, 28, 40, 40, 60),
-  row('12  circle 6.00, joint mid', job(ring(3000, 192), 600, 600, 0, { lay: { dx: -3000, dy: 0, at: 'jj', deg: 0 } }), 60, 28, 28, 88, 88, 12.07),
+  row('9c  2, joint in the middle', job(box4(0, 0, 5000, 4000), 600, 600, 0, { lay: { dx: 2500, dy: 2000, at: 'jj', deg: 0 } }), 48, 32, 32, 80, 64, 44),
+  row('10  2 turned 30, along its edge', job(turned(box4(0, 0, 5000, 4000), 30), 600, 600, 0, { lay: { dx: 0, dy: 0, at: '++', deg: 30 } }), 48, 15, 15, 63, 60, 13.4),
+  row('11  3.00x3.00 at 45, joint mid', job(box4(0, 0, 3000, 3000), 600, 600, 0, { lay: { dx: 1500, dy: 1500, at: 'jj', deg: 45 } }), 12, 28, 28, 40, 32, 60),
+  row('12  circle 6.00, joint mid', job(ring(3000, 192), 600, 600, 0, { lay: { dx: -3000, dy: 0, at: 'jj', deg: 0 } }), 60, 28, 28, 88, 82, 12.07),
   row('13  1.50x1.00, slab 2400x1200', job(box4(0, 0, 1500, 1000), 2400, 1200, 0), 0, 1, 1, 1, 1, 92),
-  row('14a 6.004x3.00', job(box4(0, 0, 6004, 3000), 600, 600, 0), 50, 5, 5, 55, 51, 9.93, 5, 0),
+  row('14a 6.004x3.00', job(box4(0, 0, 6004, 3000), 600, 600, 0), 50, 5, 5, 55, 53, 9.93, 5, 0),
   row('14b 5.996x3.00', job(box4(0, 0, 5996, 3000), 600, 600, 0), 45, 5, 5, 50, 50, 0.07, 0, 5),
-  row('14c 6.010x3.00', job(box4(0, 0, 6010, 3000), 600, 600, 0), 50, 5, 5, 55, 51, 9.82),
+  row('14c 6.010x3.00', job(box4(0, 0, 6010, 3000), 600, 600, 0), 50, 5, 5, 55, 53, 9.82, 5, 0),
   row('14d 6.0004x3.00', job(box4(0, 0, 6000.4, 3000), 600, 600, 0), 50, 0, 0, 50, 50, 0),
-  row('15  5.00x3.00, stone 1200x600', job(box4(0, 0, 5000, 3000), 1200, 600, 0), 20, 5, 5, 25, 21, 20),
-  row('16  7.00x5.00, slab 1200x2400', job(box4(0, 0, 7000, 5000), 1200, 2400, 0), 10, 8, 8, 18, 13, 48.11),
+  row('15  5.00x3.00, stone 1200x600', job(box4(0, 0, 5000, 3000), 1200, 600, 0), 20, 5, 5, 25, 23, 20),
+  row('16  7.00x5.00, slab 1200x2400', job(box4(0, 0, 7000, 5000), 1200, 2400, 0), 10, 8, 8, 18, 15, 48.11),
   row('17  0.90x0.90, 100, joint 3', job(box4(0, 0, 900, 900), 100, 100, 3), 64, 17, 17, 81, 81, 5.55),
   row('18  his example 2.90x0.60', job(box4(0, 0, 2900, 600), 600, 600, 0, { lay: { dx: 200, dy: 0, at: '++', deg: 0 } }), 4, 2, 2, 6, 5, 24.14),
   // staggered (2.2a), by hand:
@@ -494,6 +671,22 @@ export function randomRoom(seed) {
   if (R() < 0.5) return input;
   const p = [50, 50, 33, 25, 67, 10, 0][Math.floor(R() * 7)] || 1 + Math.floor(R() * 99);
   return { ...input, stagger: p };
+}
+
+/** Narrow rooms: a passage of 0.1 to 1.4 pieces, straight or with a bend, at any angle, with columns at and off the walls. */
+export function corridorRoom(seed) {
+  const R = rng(seed + 57e6), pick = (l) => l[Math.floor(R() * l.length)], between = (a, b) => a + (b - a) * R();
+  const [w, h] = pick(SIZES), j = pick(JOINTS), wide = between(0.1, 1.4) * pick([w, h]), L = between(2, 9) * Math.max(w, h), M = between(1.5, 5) * Math.max(w, h);
+  const pts = R() < 0.55 ? box4(0, 0, L, wide) : [0, 0, L, 0, L, M, L - wide, M, L - wide, wide, 0, wide], minus = [];
+  for (let k = Math.floor(R() * 4); k > 0; k--) {
+    const a = between(0.1, 0.7) * wide, x = between(0, L - a);
+    minus.push(box4(x, pick([0, wide - a, between(0, wide - a)]), a * between(0.5, 2), a));
+  }
+  const deg = pick([0, 0, 30, 45, Math.round(between(-90, 90))]), turn = R() < 0.6 ? deg : pick([0, 90, 45, Math.round(between(0, 360))]);
+  const m = (0.0254 / 72) * pick(SCALES), sheet = (flat) => turned(flat, turn).map((v) => Math.round((700 + v / 1000 / m) * 1000) / 1000);
+  const outline = sheet(pts), from = sheet([between(0, L), between(0, wide)]);
+  const input = { outline, minus: minus.map(sheet), sx: m, sy: m, w, h, j, lay: { dx: R() < 0.5 ? 0 : from[0] - outline[0], dy: R() < 0.5 ? 0 : from[1] - outline[1], at: pick('+-cj') + pick('+-cj'), deg } };
+  return R() < 0.4 ? { ...input, stagger: pick([50, 33, 25, 67, 10]) } : input;
 }
 
 function straightRoom(seed) {
@@ -586,15 +779,20 @@ function straightRoom(seed) {
 const direct = typeof process !== 'undefined' && process.argv[1] && /pieces-check\.mjs$/.test(process.argv[1]);
 if (direct && process.argv[2] === 'self') {
   const from = Number(process.argv[3] ?? 1), n = Number(process.argv[4] ?? 500), G = 160;
-  let looked = 0, bad = 0, kinds = { none: 0, parts2: 0, thin: 0, short: 0, narrow: 0 }, ms = 0;
+  let looked = 0, bad = 0, kinds = { none: 0, parts2: 0, thin: 0, short: 0, narrow: 0, fits: 0, brute: 0 }, ms = 0;
   for (let seed = from; seed < from + n; seed++) {
-    const input = randomRoom(seed), t0 = performance.now(), r = check(input, true);
+    const input = (process.argv[5] === 'narrow' ? corridorRoom : randomRoom)(seed), t0 = performance.now(), r = check(input, true);
     ms += performance.now() - t0;
     if (!r.cut && !r.full) kinds.none++;
     if (r.parts > r.cut) kinds.parts2++;
     if (r.thin) kinds.thin++;
     if (r.short) kinds.short++;
     if (r.partsMin !== r.partsMax) kinds.narrow++;
+    // every two cuts the rule lets out of one tile, proved on the real floor; and the most pairs against every pairing there is
+    const one = (p) => ({ full: 0, cut: 2, opt: 1, laid: 0, pairs: [p] });
+    r.graph.forEach((l, a) => l.forEach((b) => { if (b > a && kinds.fits++ % 5 === 0) for (const w of checkPlan(input, one(inOneTile(r.cuts[a], r.cuts[b])), r)) { bad++; console.log('seed', seed, w); } }));
+    if (r.cut <= 14) { kinds.brute++; const all = allPairings(r.graph); if (r.pieces - all.length !== r.opt) { bad++; console.log('seed', seed, 'every pairing gives', all.length, 'against', r.pieces - r.opt); }
+      const some = allPairings(r.straight).length; if (r.pieces - some !== r.optNoTurn) { bad++; console.log('seed', seed, 'not turned: every pairing gives', some, 'against', r.pieces - r.optNoTurn); } }
     if (Math.abs(r.laid + r.joints + r.crumbs - r.area) > 1e-9) { bad++; console.log('seed', seed, 'areas do not add up', r.laid + r.joints + r.crumbs - r.area); }
     if (!input.minus.length) { const want = Math.abs(areaOf(frame(input).outline)); if (Math.abs(want - r.area) > 1e-9) { bad++; console.log('seed', seed, 'floor area', r.area, 'shoelace', want); } }
     const R = rng(seed + 7e6);
@@ -615,13 +813,13 @@ if (direct && process.argv[2] === 'self') {
   if (bad) process.exitCode = 1;
 } else if (direct) {
   let bad = 0;
-  console.log('row                                full  cut parts pieces  opt  waste%   (once fit thin short)');
+  console.log('row                                full  cut parts pieces  opt  waste%   (thin short)');
   for (const t of HAND) {
     const r = check(t.input);
     const ok = r.full === t.full && r.cut === t.cut && r.parts === t.parts && r.pieces === t.pieces && r.opt === t.opt && r.thin === t.thin && r.short === t.short && Math.abs(r.waste * 100 - t.waste) < 0.00501;
     if (!ok) bad++;
     console.log(t.name.padEnd(34), [r.full, r.cut, r.parts, r.pieces, r.opt].map((n) => String(n).padStart(4)).join(' '), (r.waste * 100).toFixed(2).padStart(7),
-      `  (${r.once} ${r.fit} ${r.thin} ${r.short})`, ok ? 'ok' : `DIFFERENT: hand ${t.full} ${t.cut} ${t.parts} ${t.pieces} ${t.opt} ${t.waste} flags ${t.thin} ${t.short}`);
+      `  (${r.thin} ${r.short})`, ok ? 'ok' : `DIFFERENT: hand ${t.full} ${t.cut} ${t.parts} ${t.pieces} ${t.opt} ${t.waste} flags ${t.thin} ${t.short}`);
   }
   console.log(bad ? `${bad} rows differ` : `all ${HAND.length} rows agree`);
   if (bad) process.exitCode = 1;

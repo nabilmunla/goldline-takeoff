@@ -53,6 +53,8 @@ export function PiecesBlock({ model, it, ro, onCommit }: { model: QtoModel; it: 
         <div><b>{ok ? `${nr(f.pieces)} pieces${f.times !== 1 ? ` each · ${nr(f.pieces * f.times)} in all` : ''}` : '—'}</b><b data-pwaste>{ok ? `wastage ${wasteText(f.waste)}` : ''}</b></div>
         <div className="faint">{ok ? `${nr(f.full)} full + ${nr(f.cut)} cut${f.parts !== f.cut ? ` (${nr(f.parts)} parts)` : ''} · ${f.buy.toFixed(2)} m² to buy` : what}</div>
       </div>
+      {/* (right under the count: it is wrong until this is looked at) */}
+      {ok && f.thin > 0 && <p className="hint bad" data-pthin><b>{f.thin === 1 ? 'A thin strip along a wall is counted as a piece' : `${nr(f.thin)} thin strips along a wall are counted as pieces`} (20 mm or less). Without: {nr(f.less.pieces)} pieces, wastage {wasteText(f.less.waste)}.</b> Mostly the outline goes a little past the joint: outlined in orange on the plan. Place › Move or align, and click a corner on that wall.</p>}
       <div className="rf-f pcs-f">
         <div className="field">
           <label>Size</label>
@@ -82,7 +84,7 @@ export function PiecesBlock({ model, it, ro, onCommit }: { model: QtoModel; it: 
       {no && <p className="hint bad">{no}</p>}
       {bad && <p className="hint bad">Not a size: 10 to 5000 mm a side, for example 600x1200.</p>}
       {W && W.w < 100 && W.h < 100 && <p className="hint">{W.w} × {W.h} mm. For {W.w} × {W.h} cm type {W.w * 10}x{W.h * 10}.</p>}
-      {ok && f.thin > 0 && <p className="hint bad" data-pthin>{nr(f.thin)} {f.thin === 1 ? 'cut is a strip' : 'cuts are strips'} of 6 mm or less (counted): the layout or the drawing may be wrong.</p>}
+      {ok && set!.opt && <p className="hint" data-pcutnote>No breakage in it.{f.noTurn > f.opt ? ` Tiles that can’t be turned half round (click planks, veined stone, an arrow on the back): ${nr(f.noTurn)} pieces.` : ''}{f.tight > 0 ? ` ${nr(f.tight)} ${f.tight === 1 ? 'tile leaves' : 'tiles leave'} less than 3 mm between the two cuts for the saw: each is counted as one tile.` : ''}</p>}
       {ok && f.short > 0 && <p className="hint bad" data-pshort>{nr(f.short)} {f.short === 1 ? 'piece is' : 'pieces are'} short by 6 mm or less (counted as cut): the layout or the drawing may be wrong.</p>}
       {ok && f.differs !== null && <p className="hint">Counted over {f.area.toFixed(2)} m², the finish is {f.differs.toFixed(2)} m²: a small cut-out left in the m², or something deducted that is not drawn on this sheet.</p>}
       {ok && it.kind === 'area' && !it.rk && it.waste > 0 && <p className="hint">The Waste of {it.waste} % is not in the pieces.</p>}

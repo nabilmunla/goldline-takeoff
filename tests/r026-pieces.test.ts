@@ -25,8 +25,8 @@ const L: P[] = [[0, 0], [5, 0], [5, 3], [3, 3], [3, 5], [0, 5]];
 
 test('counted by hand', () => {
   is('1', count(R(0, 0, 6, 3), '600x600', 0), 50, 0, 50, 50, 0);
-  is('2', count(R(0, 0, 5, 4), '600x600', 0), 48, 15, 63, 59, 13.4);
-  is('3', count(R(0, 0, 5, 4), '600x600', 2), 48, 15, 63, 59, 14.11);
+  is('2', count(R(0, 0, 5, 4), '600x600', 0), 48, 15, 63, 60, 13.4);
+  is('3', count(R(0, 0, 5, 4), '600x600', 2), 48, 15, 63, 60, 14.11);
   is('4', count(R(0, 0, 6.018, 3.008), '600x600', 2), 50, 0, 50, 50, 0);
   is('5', count(R(0, 0, 6, 3), '600x600', 2), 36, 14, 50, 50, 0.57);
   is('6a', count(R(0, 0, 6, 3), '600x600', 0, { minus: [R(2.4, 1.2, 0.6, 0.6)] }), 49, 0, 49, 49, 0);
@@ -34,16 +34,16 @@ test('counted by hand', () => {
   is('6c', count(R(0, 0, 6, 3), '600x600', 0, { minus: [R(2.4, 1.2, 0.7, 0.7)] }), 46, 3, 49, 49, 0.74);
   const split = count(R(0, 0, 0.6, 3), '600x600', 0, { minus: [R(0, 0.8, 0.6, 0.2)] });
   is('7', split, 4, 1, 5, 5, 7.14); assert.equal(split.parts, 2);
-  is('8', count(L, '600x600', 0), 55, 10, 65, 59, 11.43);
+  is('8', count(L, '600x600', 0), 55, 10, 65, 61, 11.43);
   is('9a', count(R(0, 0, 5, 4), '600x600', 0, { from: [0.3, 0.3] }), 42, 30, 72, null, 29.6);
   is('9b', count(R(0, 0, 5, 4), '600x600', 0, { from: [2.5, 2], at: 'cc' }), 35, 28, 63, null, 13.4);
   is('9c', count(R(0, 0, 5, 4), '600x600', 0, { from: [2.5, 2], at: 'jj' }), 48, 32, 80, null, 44);
-  is('10', count(turn(R(0, 0, 5, 4), 30), '600x600', 0, { deg: 30 }), 48, 15, 63, 59, 13.4);
+  is('10', count(turn(R(0, 0, 5, 4), 30), '600x600', 0, { deg: 30 }), 48, 15, 63, 60, 13.4);
   is('12', count(circle(3, 3, 3), '600x600', 0, { from: [3, 3], at: 'jj' }), 60, 28, 88, null, 12.07);
   is('13', count(R(0, 0, 1.5, 1), '2400x1200', 0), 0, 1, 1, 1, 92);
-  is('14c', count(R(0, 0, 6.01, 3), '600x600', 0), 50, 5, 55, 51, 9.82);
-  is('15', count(R(0, 0, 5, 3), '1200x600', 0), 20, 5, 25, 21, 20);
-  is('16', count(R(0, 0, 7, 5), '1200x2400', 0), 10, 8, 18, 13, 48.11);
+  is('14c', count(R(0, 0, 6.01, 3), '600x600', 0), 50, 5, 55, 53, 9.82);
+  is('15', count(R(0, 0, 5, 3), '1200x600', 0), 20, 5, 25, 23, 20);
+  is('16', count(R(0, 0, 7, 5), '1200x2400', 0), 10, 8, 18, 15, 48.11);
   is('17', count(R(0, 0, 0.9, 0.9), '100x100', 3), 64, 17, 81, null, 5.55);
 });
 
@@ -55,14 +55,14 @@ test('the lead’s five rooms, and halves', () => {
   // (drawn a tenth of a mm out: still halves)
   is('C drawn', count(R(0, 0, 10.0001, 2.0003), '800x800', 0), 24, 15, 39, 32, 24.78);
   is('D', count([[0, 0], [6, 0], [6, 2], [4, 2], [4, 5], [2, 5], [2, 2], [0, 2]], '500x500', 0), 72, 0, 72, 72, 0);
-  is('E', count(R(0, 0, 3.7, 2.5), '1200x600', 0), 12, 8, 20, 14, 55.68);
+  is('E', count(R(0, 0, 3.7, 2.5), '1200x600', 0), 12, 8, 20, 16, 55.68);
 });
 
 test('staggered, counted by hand: planks at 50 % (his picture), squares at 50 %, long tiles at a third', () => {
   is('S1', count(R(0, 0, 4, 3), '200x600', 0, { stagger: 50 }), 90, 20, 110, 100, 10);
   is('S2', count(R(0, 0, 6, 3), '600x600', 0, { stagger: 50 }), 48, 4, 52, 50, 4);
   for (const st of [33, 33.3, 33.33]) is('S3 ' + st, count(R(0, 0, 3.6, 0.6), '1200x200', 0, { stagger: st }), 7, 4, 11, 9, 22.22);
-  is('0 = straight', count(R(0, 0, 5, 4), '600x600', 2, { stagger: 0 }), 48, 15, 63, 59, 14.11);
+  is('0 = straight', count(R(0, 0, 5, 4), '600x600', 2, { stagger: 0 }), 48, 15, 63, 60, 14.11);
   // lying or standing, turned, moved by two rows: the same floor
   is('S1 lying', count(R(0, 0, 3, 4), '600x200', 0, { stagger: 50 }), 90, 20, 110, 100, 10);
   is('S1 turned', count(turn(R(0, 0, 4, 3), 30), '200x600', 0, { stagger: 50, deg: 30 }), 90, 20, 110, 100, 10);
@@ -79,11 +79,20 @@ test('his example: 200 on one side and 300 on the other come out of one piece of
   assert.ok(Math.abs(r.wasteOpt - (5 * 0.36 - 1.74) / 1.74) < 1e-4);
 });
 
-test('strips of 6 mm or less are counted, and flagged; so are pieces short by 6 mm or less', () => {
+test('a cut side never lies in the room: a tile gives two cuts at most (his room, 25 Dec 2026)', () => {
+  // 9 strips of 381 along a wall: three would fit in 1200, the middle one with a cut side to the room. Two and two: 5 tiles
+  is('strips', count(R(0, 0, 5.4, 0.381), '600x1200', 0), 0, 9, 9, 5, 214.96);
+  // four quarters: each has two factory sides, but two a tile is the rule
+  is('two', count(R(0, 0, 0.9, 1.2), '600x1200', 0), 1, 1, 2, 2, 33.33);
+});
+
+test('strips of 20 mm or less are counted, and flagged; so are pieces short by 6 mm or less', () => {
   const r = (x: number) => { const c = count(R(0, 0, x, 3), '600x600', 0); return [c.full, c.cut, c.pieces, c.thin, c.short]; };
   assert.deepEqual(r(6.004), [50, 5, 55, 5, 0]);
   assert.deepEqual(r(6.0055), [50, 5, 55, 5, 0]);
-  assert.deepEqual(r(6.008), [50, 5, 55, 0, 0]);
+  assert.deepEqual(r(6.0195), [50, 5, 55, 5, 0]);
+  assert.deepEqual(r(6.021), [50, 5, 55, 0, 0]);
+  const small = count(R(0, 0, 0.415, 0.05), '50x50', 0); assert.deepEqual([small.cut, small.thin], [1, 0], 'of a small piece: a quarter of it');
   assert.deepEqual(r(5.996), [45, 5, 50, 0, 5]);
   assert.deepEqual(r(5.992), [45, 5, 50, 0, 0]);
   assert.deepEqual(r(6.0004), [50, 0, 50, 0, 0], 'the drawing’s own rounding is nothing');

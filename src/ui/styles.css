@@ -2832,7 +2832,7 @@ input.tp-dn { height: 28px; }
 .pcs .lstb { position: absolute; right: 3px; top: 3px; bottom: 3px; width: 19px; display: grid; place-items: center; border: 0; border-radius: 5px; padding: 0; background: none; color: var(--text-2); cursor: pointer; }
 .pcs .lstb:hover:not(:disabled) { background: var(--surface-3); } .pcs .lstb:disabled { opacity: 0.4; cursor: default; }
 .pcs .pcs-r { font-size: 12.5px; font-variant-numeric: tabular-nums; } .pcs .pcs-r > div { display: flex; justify-content: space-between; gap: 8px; min-height: 18px; }
-.pcs .hint { margin: 0; line-height: 1.35; } .pcs .hint.bad { color: #b45309; }
+.pcs .hint { margin: 0; line-height: 1.35; } .pcs .hint.bad { display: block; color: #b45309; font-weight: 400; } .pcs .hint.bad b { font-weight: 650; }
 .qto-boq.wst26 .bq-head, .qto-boq.wst26 .bq-row { grid-template-columns: 34px minmax(0, 1fr) var(--bq-boq) var(--bq-to) 48px; }
 .bq-row .wp26 { color: var(--text-2); }
 .pcs select.input { font-size: 12px; padding-left: 8px; text-overflow: ellipsis; }

@@ -6,6 +6,7 @@
 // cut into upright strips at every corner and crossing, so each strip is a stack of trapezoids. Their sum is the area; the ones
 // that touch are one part. No polygon clipping (polygon-clipping is wrong on some turned floors).
 import type { Pt } from './geometry';
+import { pairCuts, type CutPair, type CutShape } from './cutplan';
 
 /** where the pieces start: from the outline's first corner, in sheet points; how the piece lies there along each side of it
  *  ('+' starts, '-' ends, 'c' its middle, 'j' the middle of a joint); the angle */
@@ -37,15 +38,28 @@ export interface PieceCount {
   pieces: number; opt: number;
   /** thrown away ÷ laid (0.141 = 14.1 %), for the two */
   waste: number; wasteOpt: number;
-  /** of the cut ones: strips of 6 mm or less, and pieces short by 6 mm or less - the layout or the drawing may be wrong */
+  /** without the thin strips: pieces needed, not optimized and optimized, and what is thrown away then */
+  less: { pieces: number; opt: number; laid: number };
+  /** of the cut ones: strips of 20 mm or less, and pieces short by 6 mm or less - the layout or the drawing may be wrong */
   thin: number; short: number;
   cells: CutCell[];
+  /** optimized: the cuts that come out of one tile, two and two (cutplan.ts); every other one takes a tile of its own */
+  pairs: CutPair[];
+  /** pieces needed (optimized) when none can be turned half round */
+  optNoTurn: number;
+  /** pairs with less than 3 mm between them for the saw */
+  tight: number;
 }
+/** a saw cut, mm */
+const SAW = 3;
 
 /** the drawing's own rounding, m: no strip is that thin */
 const MARGIN = 0.0005;
-/** flagged up to here, m */
-export const THIN = 0.006;
+/** a cut this thin is flagged as a strip, m (or a quarter of the piece, when that is less): along a wall it adds a whole piece for
+ *  every few mm the outline is drawn past the joint (Nabil's room, 25 Dec 2026: 16 strips of 13 mm made 53 pieces of 37) */
+export const THIN = 0.02;
+/** a piece short by this much is flagged, m */
+const SHORT = 0.006;
 /** more pieces than this along the edges of one outline are not worked out (a count, not a time: the same on every PC) */
 export const MAX_EDGE = 20000;
 /** two ways to work out one figure differ by less, m: what lies on a limit is within it */
@@ -84,7 +98,7 @@ export function pieceAt(q: PiecesInput, f: ReturnType<typeof frameOf>, i: number
 interface Edge { a: Pt; b: Pt; k: number; lo: number; hi: number; g: number }
 /** a trapezoid: its width, and its low and high side on the left and on the right */
 interface Trap { a: number; u0: number; u1: number; l0: number; l1: number; r0: number; r1: number; root: number }
-interface Part { a: number; u0: number; u1: number; v0: number; v1: number }
+interface Part { /** corners of its trapezoids */ pts: Pt[]; a: number; u0: number; u1: number; v0: number; v1: number }
 
 /** the height of a side at u, kept within the side: a nearly upright one has a slope that says nothing */
 const at = (e: Edge, u: number) => Math.max(e.lo, Math.min(e.hi, e.a[1] + e.g * (u - e.a[0])));
@@ -141,8 +155,9 @@ function inBox(edges: Edge[], rings: number, U0: number, U1: number, V0: number,
   if (parts) {
     const by = new Map<number, Part>();
     traps.forEach((z, i) => {
-      const r = root(i), p = by.get(r) ?? { a: 0, u0: Infinity, u1: -Infinity, v0: Infinity, v1: -Infinity };
+      const r = root(i), p = by.get(r) ?? { pts: [], a: 0, u0: Infinity, u1: -Infinity, v0: Infinity, v1: -Infinity };
       p.a += z.a; p.u0 = Math.min(p.u0, z.u0); p.u1 = Math.max(p.u1, z.u1); p.v0 = Math.min(p.v0, z.l0, z.r0); p.v1 = Math.max(p.v1, z.l1, z.r1);
+      p.pts.push([z.u0, z.l0], [z.u0, z.l1], [z.u1, z.r0], [z.u1, z.r1]);
       by.set(r, p);
     });
     parts.push(...by.values());
@@ -171,7 +186,7 @@ export function countPieces(q: PiecesInput): PieceCount | 'many' | null {
   if (!(q.w > 0) || !(q.h > 0) || !(q.j >= 0) || !(q.sx > 0) || !(q.sy > 0) || q.outline.length < 6) return null;
   // (staggered pieces longer up-down: worked out lying down, u and v changed over)
   const f = frameOf(q), over = !!q.stagger && tallRows(q), t = MARGIN;
-  const [u0, v0, mu, mv, W, H] = over ? [f.v0, f.u0, f.mv, f.mu, f.H, f.W] : [f.u0, f.v0, f.mu, f.mv, f.W, f.H], [w, h] = over ? [q.h, q.w] : [q.w, q.h];
+  const [u0, v0, mu, mv, W, H] = over ? [f.v0, f.u0, f.mv, f.mu, f.H, f.W] : [f.u0, f.v0, f.mu, f.mv, f.W, f.H];
   const shift = (r: number) => rowShift(q.stagger, r) * mu, crumb = t * t, core = (W - 2 * t) * (H - 2 * t);
   const rings: Pt[][] = [q.outline, ...q.minus.filter((r) => r.length >= 6)].map((r) => { const o: Pt[] = []; for (let i = 0; i + 1 < r.length; i += 2) { const p = f.to(r[i], r[i + 1]); o.push(over ? [p[1], p[0]] : p); } return o; });
 
@@ -194,9 +209,10 @@ export function countPieces(q: PiecesInput): PieceCount | 'many' | null {
     }
   }
 
-  const res: PieceCount = { area: 0, laid: 0, full: 0, cut: 0, parts: 0, pieces: 0, opt: 0, waste: 0, wasteOpt: 0, thin: 0, short: 0, cells: [] };
+  const res: PieceCount = { area: 0, laid: 0, full: 0, cut: 0, parts: 0, pieces: 0, opt: 0, waste: 0, wasteOpt: 0, thin: 0, short: 0, cells: [], pairs: [], optNoTurn: 0, tight: 0, less: { pieces: 0, opt: 0, laid: 0 } };
   for (const [c, es] of cols) res.area += inBox(es, rings.length, u0 + c * mu, u0 + (c + 1) * mu, vmin - 1, vmax + 1, null);
-  const needs: [number, number][] = [];
+  const cuts: CutShape[] = [], thick: CutShape[] = [];
+  let strips = 0;
   for (const r of [...rows.keys()].sort((a, b) => a - b)) {
     const b0 = v0 + r * mv, by = shift(r), cs = [...rows.get(r)!].sort((a, b) => a - b);
     for (let n = 0; n < cs.length; n++) {
@@ -216,12 +232,12 @@ export function countPieces(q: PiecesInput): PieceCount | 'many' | null {
         const laid = inBox(es, rings.length, a0, a0 + W, b0, b0 + H, null);
         res.laid += laid;
         // (short: a straight strip is missing. Along a curve a box a few mm short says nothing)
-        const upTo = THIN + 1e-5, flag = a <= upTo || b <= upTo ? 'thin' : laid >= 0.98 * a * b && ((a >= W - upTo && a < W - t - TINY) || (b >= H - upTo && b < H - t - TINY)) ? 'short' : '';
+        const upTo = SHORT + 1e-5, flag = a <= Math.min(THIN, W / 4) + TINY || b <= Math.min(THIN, H / 4) + TINY ? 'thin' : laid >= 0.98 * a * b && ((a >= W - upTo && a < W - t - TINY) || (b >= H - upTo && b < H - t - TINY)) ? 'short' : '';
         if (flag) res[flag]++;
+        if (flag === 'thin') strips += laid;
         res.cells.push({ i: over ? r : c, j: over ? c : r, flag });
-        // (whole mm; the drawing's rounding must not make 301 of a half of 300)
-        const mm = (x: number, whole: number) => Math.min(whole, Math.ceil(x * 1000 - 0.4 - 1e-6));
-        needs.push(over ? [mm(b, h), mm(a, w)] : [mm(a, w), mm(b, h)]);
+        // (its shape from the core: what is in the margin can be a hair of the floor in the next row, where a wall steps)
+        cuts.push({ i: over ? r : c, j: over ? c : r, pts: l.flatMap((p) => p.pts).map(([u, v]): Pt => (over ? [(v - b0) * 1000, (u - a0) * 1000] : [(u - a0) * 1000, (v - b0) * 1000])) });
       }
       // the run up to the next side: all inside, or all outside
       if (n + 1 < cs.length && cs[n + 1] > c + 1) {
@@ -231,35 +247,15 @@ export function countPieces(q: PiecesInput): PieceCount | 'many' | null {
     }
   }
   res.pieces = res.full + res.cut;
-  res.opt = res.full + Math.min(offcuts(needs, q.w, q.h, true), offcuts(needs, q.w, q.h, false));
+  res.pairs = pairCuts(cuts, q.w, q.h);
+  res.opt = res.pieces - res.pairs.length;
+  res.optNoTurn = res.pieces - pairCuts(cuts, q.w, q.h, false).length;
+  // (without the strips: the same floor less them)
+  if (res.thin) { cuts.forEach((c, i) => { if (res.cells[i].flag !== 'thin') thick.push(c); }); res.less = { pieces: res.pieces - res.thin, opt: res.pieces - res.thin - pairCuts(thick, q.w, q.h).length, laid: res.laid - strips }; } else res.less = { pieces: res.pieces, opt: res.opt, laid: res.laid };
+  res.tight = res.pairs.filter((p) => p.spare < SAW).length;
   const waste = (n: number) => (res.laid > 0 ? Math.max(0, (n * W * H - res.laid) / res.laid) : 0);
   res.waste = waste(res.pieces); res.wasteOpt = waste(res.opt);
   return res;
-}
-
-/** pieces opened for the cuts (mm): the largest first, each out of the smallest offcut it fits, never turned a quarter. `twice`: a
- *  piece gives two cuts at most, side by side; else as many as fit */
-function offcuts(needs: [number, number][], W: number, H: number, twice: boolean): number {
-  interface Off { piece: number; w: number; h: number; id: number }
-  let open: Off[] = [], pieces = 0, id = 0;
-  for (const [a, b] of [...needs].sort((p, q) => q[0] * q[1] - p[0] * p[1] || q[0] - p[0] || q[1] - p[1])) {
-    let best: Off | null = null;
-    for (const o of open) {
-      if (o.w < a || o.h < b) continue;
-      if (!best || o.w * o.h < best.w * best.h || (o.w * o.h === best.w * best.h && (o.w < best.w || (o.w === best.w && o.id < best.id)))) best = o;
-    }
-    const from: Off = best ?? { piece: ++pieces, w: W, h: H, id: ++id };
-    if (best) open = open.filter((o) => (twice ? o.piece !== from.piece : o !== from));
-    if (twice && best) continue;
-    // (nothing lost at the saw: two halves of 300 are one piece of 600, as an estimator counts it)
-    const X = from.w - a, Y = from.h - b;
-    const keep = (w: number, h: number) => { if (w >= 1 && h >= 1) open.push({ piece: from.piece, w, h, id: ++id }); };
-    // (twice: one or the other, not both; else the first cut that leaves the larger single offcut)
-    if (twice) { keep(X, from.h); keep(from.w, Y); }
-    else if (Math.max(X * from.h, a * Y) >= Math.max(from.w * Y, X * b)) { keep(X, from.h); keep(a, Y); }
-    else { keep(from.w, Y); keep(X, b); }
-  }
-  return pieces;
 }
 
 /** "600x1200", "60x60cm", "0.6 x 1.2 m", "600" (= 600x600), in mm; null: not a size of 10 mm to 5 m a side */
