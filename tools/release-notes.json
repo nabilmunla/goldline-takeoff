@@ -1,4 +1,7 @@
 {
+  "0.27.1": [
+    "Nothing in the app has changed. This version is there to try the new way of updating: from 0.27.0 it comes by itself, and after a restart with the yellow button you are signed in again, in the same project, on the same sheet and zoom."
+  ],
   "0.27.0": [
     "Updates no longer interrupt you in the middle of work. Goldline looks for a new version about every 15 minutes and downloads it by itself. While you work, only the yellow button at the top says so: restart when you are ready.",
     "It updates before the sign-in when Goldline starts, and before a project opens (one click). Without internet, or if the update does not work, you can open as usual.",
