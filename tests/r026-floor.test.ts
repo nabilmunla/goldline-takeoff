@@ -195,7 +195,7 @@ test('Excel: every column under its heading, the notes too', () => {
   const m = build(base(room({ ...T, tlj: 0 }), [['sh:r', 'p', JSON.stringify(R(2, 2, 6.01, 3).map((v) => v * M))]], item('q', 'room', { rmh: 3, tl: true }), poly('q', 'q', R(9, 9, 5, 4)))), rows = [...readXlsx(exportQto(m, { project: 'P', by: 'n', when: new Date(0) })).sheet('Tiles and slabs').rows].map(([, r]) => r as Record<number, { v?: unknown }>);
   const head = rows.find((r) => Object.values(r).some((c) => c?.v === 'Pieces each'))!, col = (h: string) => Number(Object.keys(head).find((k) => String(head[Number(k)]?.v).startsWith(h)));
   const at = (name: string, h: string) => rows.find((r) => Object.values(r).some((c) => c?.v === name))![col(h)]?.v;
-  assert.deepEqual([at('r', 'Pieces each'), at('r', 'Thin strips'), at('r', 'Pieces without')], [55, 5, 50]);
+  assert.deepEqual([at('r', 'Pieces each'), at('r', 'Strips not counted')], [50, 5]);
   assert.match(String(at('q', 'Note')), /NOT COUNTED/);
 });
 

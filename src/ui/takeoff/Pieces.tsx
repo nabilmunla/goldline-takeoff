@@ -53,8 +53,7 @@ export function PiecesBlock({ model, it, ro, onCommit }: { model: QtoModel; it: 
         <div><b>{ok ? `${nr(f.pieces)} pieces${f.times !== 1 ? ` each · ${nr(f.pieces * f.times)} in all` : ''}` : '—'}</b><b data-pwaste>{ok ? `wastage ${wasteText(f.waste)}` : ''}</b></div>
         <div className="faint">{ok ? `${nr(f.full)} full + ${nr(f.cut)} cut${f.parts !== f.cut ? ` (${nr(f.parts)} parts)` : ''} · ${f.buy.toFixed(2)} m² to buy` : what}</div>
       </div>
-      {/* (right under the count: it is wrong until this is looked at) */}
-      {ok && f.thin > 0 && <p className="hint bad" data-pthin><b>{f.thin === 1 ? 'A thin strip along a wall is counted as a piece' : `${nr(f.thin)} thin strips along a wall are counted as pieces`} (20 mm or less). Without: {nr(f.less.pieces)} pieces, wastage {wasteText(f.less.waste)}.</b> Mostly the outline goes a little past the joint: outlined in orange on the plan. Place › Move or align, and click a corner on that wall.</p>}
+      {ok && f.thin > 0 && <p className="hint bad" data-pthin><b>{f.thin === 1 ? '1 thin strip along a wall is not counted' : `${nr(f.thin)} thin strips along a wall are not counted`} (20 mm or less).</b> With them: {nr(f.withStrips.pieces)} pieces, wastage {wasteText(f.withStrips.waste)}. Mostly the outline goes a little past the joint: outlined in orange on the plan.</p>}
       <div className="rf-f pcs-f">
         <div className="field">
           <label>Size</label>

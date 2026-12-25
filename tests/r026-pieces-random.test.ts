@@ -7,8 +7,8 @@ import { check, checkPlan, corridorRoom, HAND, randomRoom, rng } from './pieces-
 
 type Lay = { dx: number; dy: number; at: string; deg: number };
 type Input = { outline: number[]; minus: number[][]; sx: number; sy: number; w: number; h: number; j: number; lay?: Lay; stagger?: number };
-type Result = { area: number; full: number; cut: number; parts: number; pieces: number; opt: number; optNoTurn: number; pairs: unknown[]; less: { pieces: number; opt: number; laid: number }; laid: number; thin: number; short: number; waste: number; wasteOpt: number };
-type Checked = Result & { joints: number; crumbs: number; partsMin: number; partsMax: number };
+type Result = { area: number; full: number; cut: number; parts: number; pieces: number; opt: number; optNoTurn: number; pairs: unknown[]; laid: number; thin: number; short: number; waste: number; wasteOpt: number };
+type Checked = Result & { joints: number; crumbs: number; strips: number; partsMin: number; partsMax: number };
 
 const N = Number(process.env.PIECES_N ?? 2000), SEED = Number(process.env.PIECES_SEED ?? 1);
 const count = (i: Input) => countPieces(i as never) as unknown as Result;
@@ -21,8 +21,6 @@ function differs(e: Result, c: Checked, say: string): string[] {
   for (const k of COUNTS) if (e[k] !== c[k]) out.push(`${k} ${e[k]}, checker ${c[k]}`);
   for (const k of ['area', 'laid'] as const) if (!near(e[k], c[k])) out.push(`${k} ${e[k]}, checker ${c[k]}`);
   for (const k of ['waste', 'wasteOpt'] as const) if (!(Math.abs(e[k] - c[k]) <= 2e-6 * (1 + Math.abs(c[k])))) out.push(`${k} ${e[k]}, checker ${c[k]}`);
-  for (const k of ['pieces', 'opt'] as const) if (e.less[k] !== c.less[k]) out.push(`without the thin strips ${k} ${e.less[k]}, checker ${c.less[k]}`);
-  if (!near(e.less.laid, c.less.laid)) out.push(`without the thin strips laid ${e.less.laid}, checker ${c.less.laid}`);
   if (e.parts !== c.parts) {
     if (e.parts >= c.partsMin && e.parts <= c.partsMax) console.log(`${say}: parts ${e.parts}, checker ${c.parts}; between ${c.partsMin} and ${c.partsMax} as parts meet in a point`);
     else out.push(`parts ${e.parts}, checker ${c.parts} (${c.partsMin} to ${c.partsMax})`);
@@ -80,11 +78,11 @@ const same = (a: Result, b: Result, what: string, parts: Checked) => {
 test('what must always be true of the engine', () => {
   all(rooms(N), (i) => {
     const out: string[] = [], e = count(i), c = check(i) as Checked, m2 = (i.w * i.h) / 1e6, l = at(i), R = rng(i.outline.length + i.w);
-    // laid + joints + the edges too small to count = the floor (joints and edges measured by the checker, not by subtracting)
-    if (!near(e.laid + c.joints + c.crumbs, e.area)) out.push(`laid ${e.laid} + joints ${c.joints} + edges ${c.crumbs} is not the floor ${e.area}`);
+    // laid + joints + strips + the edges too small to count = the floor (joints, strips and edges measured by the checker, not by subtracting)
+    if (!near(e.laid + c.joints + c.crumbs + c.strips, e.area)) out.push(`laid ${e.laid} + joints ${c.joints} + edges ${c.crumbs} + strips ${c.strips} is not the floor ${e.area}`);
     if (e.pieces !== e.full + e.cut) out.push('pieces is not full + cut');
     if (e.parts < e.cut) out.push('fewer parts than cut positions');
-    if (e.thin + e.short > e.cut) out.push('more flags than cuts');
+    if (e.short > e.cut) out.push('more flags than cuts');
     if (e.pieces < e.opt || e.opt < e.full || (e.cut && e.opt === e.full)) out.push(`optimized ${e.opt} of ${e.pieces}, full ${e.full}`);
     if (e.waste < -1e-9 || e.wasteOpt < -1e-9 || e.wasteOpt > e.waste + 1e-12) out.push(`wastage ${e.waste}, optimized ${e.wasteOpt}`);
     // the start point moved by whole pieces and joints; staggered, `a` rows across go with a × P of a module along the row

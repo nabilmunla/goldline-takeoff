@@ -41,7 +41,7 @@ test('counted by hand', () => {
   is('10', count(turn(R(0, 0, 5, 4), 30), '600x600', 0, { deg: 30 }), 48, 15, 63, 60, 13.4);
   is('12', count(circle(3, 3, 3), '600x600', 0, { from: [3, 3], at: 'jj' }), 60, 28, 88, null, 12.07);
   is('13', count(R(0, 0, 1.5, 1), '2400x1200', 0), 0, 1, 1, 1, 92);
-  is('14c', count(R(0, 0, 6.01, 3), '600x600', 0), 50, 5, 55, 53, 9.82);
+  is('14c', count(R(0, 0, 6.01, 3), '600x600', 0), 50, 0, 50, 50, 0);
   is('15', count(R(0, 0, 5, 3), '1200x600', 0), 20, 5, 25, 23, 20);
   is('16', count(R(0, 0, 7, 5), '1200x2400', 0), 10, 8, 18, 15, 48.11);
   is('17', count(R(0, 0, 0.9, 0.9), '100x100', 3), 64, 17, 81, null, 5.55);
@@ -86,13 +86,17 @@ test('a cut side never lies in the room: a tile gives two cuts at most (his room
   is('two', count(R(0, 0, 0.9, 1.2), '600x1200', 0), 1, 1, 2, 2, 33.33);
 });
 
-test('strips of 20 mm or less are counted, and flagged; so are pieces short by 6 mm or less', () => {
+test('strips of 20 mm or less are no pieces, and said; pieces short by 6 mm or less are cuts, and said', () => {
   const r = (x: number) => { const c = count(R(0, 0, x, 3), '600x600', 0); return [c.full, c.cut, c.pieces, c.thin, c.short]; };
-  assert.deepEqual(r(6.004), [50, 5, 55, 5, 0]);
-  assert.deepEqual(r(6.0055), [50, 5, 55, 5, 0]);
-  assert.deepEqual(r(6.0195), [50, 5, 55, 5, 0]);
+  assert.deepEqual(r(6.004), [50, 0, 50, 5, 0]);
+  assert.deepEqual(r(6.0055), [50, 0, 50, 5, 0]);
+  assert.deepEqual(r(6.0195), [50, 0, 50, 5, 0]);
   assert.deepEqual(r(6.021), [50, 5, 55, 0, 0]);
   const small = count(R(0, 0, 0.415, 0.05), '50x50', 0); assert.deepEqual([small.cut, small.thin], [1, 0], 'of a small piece: a quarter of it');
+  // a strip on the left, on both sides, all round: the full pieces beside it are all there
+  const st = (x: number, y: number, fx: number, fy: number) => { const c = count(R(0, 0, x, y), '600x600', 0, { from: [fx, fy] }); return [c.full, c.cut, c.pieces]; };
+  assert.deepEqual([st(3.01, 1.8, 0.01, 0), st(3.02, 1.8, 0.01, 0), st(3.02, 1.82, 0.01, 0.01)], [[15, 0, 15], [15, 0, 15], [15, 0, 15]]);
+  assert.ok(count(R(0, 0, 6.01, 3), '600x600', 0).waste < 1e-4, 'not laid either: nothing is wasted');
   assert.deepEqual(r(5.996), [45, 5, 50, 0, 5]);
   assert.deepEqual(r(5.992), [45, 5, 50, 0, 0]);
   assert.deepEqual(r(6.0004), [50, 0, 50, 0, 0], 'the drawing’s own rounding is nothing');

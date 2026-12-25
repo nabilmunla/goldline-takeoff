@@ -75,11 +75,13 @@ test('the saw: a pair of exact halves is said, one with room is not', () => {
   assert.equal(count(R(0, 0, 3.3, 1.2), 600, 600).tight, 1); assert.equal(count(R(0, 0, 3.29, 1.2), 600, 600).tight, 0);
 });
 
-test('his Room 2: the outline 8 to 13 mm past the joint made 53 of 37; said, with the count without', () => {
+test('his Room 2: 37 pieces however he moves them a little; the outline 8 to 13 mm past the joint made 53 of it', () => {
   const o: P[] = [[0, 2.235], [0.955, 2.235], [0.955, 1.15], [3.8, 1.15], [3.8, 2.785], [5.227, 2.785], [5.227, 1.15], [5.627, 1.15], [5.627, 2.785], [8.825, 2.785], [8.825, 2.135], [9.525, 2.135], [9.51, 0.005], [0, 0]];
   // the pieces as he placed them: a joint 13 mm in from the top left corner
   const r = count(o, 600, 1200, 2, { from: [0, 0.013 + 1.202 + 1.2], at: '+-' });
-  assert.deepEqual([r.full, r.cut, r.pieces, r.thin], [12, 41, 53, 16]); assert.deepEqual([r.less.pieces, r.less.opt], [37, 33]);
+  assert.deepEqual([r.full, r.cut, r.pieces, r.opt, r.thin], [12, 25, 37, 33, 16]); assert.deepEqual([r.withStrips.pieces, r.strips.length, (100 * (53 * 0.72 / r.withStrips.laid - 1)).toFixed(0)], [53, 16, '90']);
+  // moved a hand's slip up or down: the same
+  for (const mm of [-6, -3, 3, 5, 10, 13]) { const x = count(o, 600, 1200, 2, { from: [0, 2.415 - mm / 1000], at: '+-' }); assert.deepEqual([x.pieces, x.opt], [37, 33], mm + ' mm'); }
   // and with a full piece at the wall
   const a = count(o, 600, 1200, 2, { from: [0, 0], at: '++' }); assert.deepEqual([a.pieces, a.opt, a.thin], [37, 33, 0]);
 });

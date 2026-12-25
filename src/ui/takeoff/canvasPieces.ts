@@ -4,7 +4,7 @@ import type { Pt } from '../../engine/qto/geometry';
 import { frameOf, pieceAt, rowShift, tallRows } from '../../engine/qto/pieces';
 import type { OutlinePieces } from '../../engine/qto/floorpieces';
 
-interface Paths { floor: Path2D; off: Path2D[]; lines: Path2D; cut: Path2D; bad: Path2D; /** joint and module, sheet points */ j: number; mu: number; mv: number; short: number }
+interface Paths { floor: Path2D; off: Path2D[]; lines: Path2D; cut: Path2D; strip: Path2D; /** joint and module, sheet points */ j: number; mu: number; mv: number; short: number }
 const made = new WeakMap<object, Paths>();
 const ringPath = (p: Path2D, r: number[]) => { for (let i = 0; i + 1 < r.length; i += 2) if (i) p.lineTo(r[i], r[i + 1]); else p.moveTo(r[0], r[1]); p.closePath(); };
 
@@ -12,7 +12,7 @@ function pathsOf(o: OutlinePieces): Paths {
   let r = made.get(o);
   if (r) return r;
   const q = o.input, f = frameOf(q), J = q.j / 1000, k = Math.sqrt(q.sx * q.sy);
-  r = { floor: new Path2D(), off: [], lines: new Path2D(), cut: new Path2D(), bad: new Path2D(), j: J / k, mu: f.mu / k, mv: f.mv / k, short: Math.min(f.W, f.H) / k };
+  r = { floor: new Path2D(), off: [], lines: new Path2D(), cut: new Path2D(), strip: new Path2D(), j: J / k, mu: f.mu / k, mv: f.mv / k, short: Math.min(f.W, f.H) / k };
   ringPath(r.floor, q.outline);
   // (each on its own: all but it. They may lie over each other)
   for (const h of q.minus) { const p = new Path2D(); p.rect(-1e6, -1e6, 2e6, 2e6); ringPath(p, h); r.off.push(p); }
@@ -31,9 +31,9 @@ function pathsOf(o: OutlinePieces): Paths {
     if (each && tall) for (let r = Math.floor((u0 - f.u0) / f.mu); f.u0 + r * f.mu < u1; r++) vs(rowShift(P, r) * f.mv, (v) => line([f.u0 + r * f.mu - J / 2, v], [f.u0 + (r + 1) * f.mu - J / 2, v]));
     if (each && !tall) for (let r = Math.floor((v0 - f.v0) / f.mv); f.v0 + r * f.mv < v1; r++) us(rowShift(P, r) * f.mu, (u) => line([u, f.v0 + r * f.mv - J / 2], [u, f.v0 + (r + 1) * f.mv - J / 2]));
   }
-  if (o.n && o.n !== 'many') for (const c of o.n.cells) {
+  if (o.n && o.n !== 'many') for (const [c, to] of [...o.n.cells.map((x) => [x, r!.cut] as const), ...o.n.strips.map((x) => [x, r!.strip] as const)]) {
     const [a, b] = pieceAt(q, f, c.i, c.j);
-    ringPath(c.flag ? r.bad : r.cut, [[a, b], [a + f.W, b], [a + f.W, b + f.H], [a, b + f.H]].flatMap(([u, v]) => f.back(u, v)));
+    ringPath(to, [[a, b], [a + f.W, b], [a + f.W, b + f.H], [a, b + f.H]].flatMap(([u, v]) => f.back(u, v)));
   }
   made.set(o, r);
   return r;
@@ -53,7 +53,6 @@ export function drawPieces(ctx: CanvasRenderingContext2D, o: OutlinePieces, scal
   for (const h of p.off) ctx.clip(h, 'evenodd');
   if (strong) {
     ctx.globalAlpha = alpha0 * 0.14; ctx.fillStyle = color; ctx.fill(p.cut);
-    ctx.fill(p.bad);
   }
   if (on) {
     const w = Math.max(0.75 / scale, p.j), covers = w / p.mu + w / p.mv;
@@ -62,6 +61,6 @@ export function drawPieces(ctx: CanvasRenderingContext2D, o: OutlinePieces, scal
     ctx.stroke(p.lines);
   }
   ctx.restore();
-  // thin strips and pieces a few mm short: the layout or the drawing may be wrong. The whole piece is outlined, a strip of 4 mm is not seen
-  if (strong) { ctx.save(); ctx.globalAlpha = alpha0 * 0.9; ctx.strokeStyle = '#e8790c'; ctx.lineWidth = 1.5 / scale; ctx.setLineDash([]); ctx.stroke(p.bad); ctx.restore(); }
+  // the strips left out: the whole piece outlined, a strip of 10 mm is not seen
+  if (strong) { ctx.save(); ctx.globalAlpha = alpha0 * 0.9; ctx.strokeStyle = '#e8790c'; ctx.lineWidth = 1.5 / scale; ctx.setLineDash([]); ctx.stroke(p.strip); ctx.restore(); }
 }

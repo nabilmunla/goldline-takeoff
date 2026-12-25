@@ -1,4 +1,8 @@
 {
+  "0.26.3": [
+    "Tiles and slabs: a strip of 20 mm or less along a wall is no longer counted as a piece, in Not optimized and in Optimized. The note under the count says how many were left out, and what the count would be with them. Floors with such strips show fewer pieces, less wastage and fewer m² to buy than in 0.26.2. Update all PCs the same day. Where the floor really has such a strip, take the count with them.",
+    "The Update button at the top is bright yellow, and so is the bar over a project that this version can only view."
+  ],
   "0.26.2": [
     "Tiles and slabs: Optimized corrected, and thin strips that inflate either count are now said. Check floors you counted in 0.26.0 and 0.26.1 again, and update all PCs the same day.",
     "Thin strips: where the outline goes up to 20 mm past a joint, every few mm counted as whole pieces. It is now said right under the count, with the number of pieces without them.",

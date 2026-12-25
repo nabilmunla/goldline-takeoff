@@ -288,7 +288,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
   // 5. tiles and slabs (v0.26): one row per floor that counts them, then per code and size
   if (tiles.size || untold.size) {
     const why = { ok: '', size: 'no size typed', joint: 'no joint typed', outline: 'not drawn', scale: 'a sheet without a scale', many: 'too many pieces along the edges' };
-    const pRows: XCell[][] = [...title('Tiles and slabs - beside the m², which they do not change'), ['Heading', 'Room / take-off', 'Description', 'Finish', 'Code', 'Size (mm)', 'Joint (mm)', 'Stagger', 'Floor (m²)', 'Full', 'Cut', 'Offcuts', 'Pieces each', 'Times', 'Pieces', 'To buy (m²)', 'Wastage %', 'Thin strips counted (20 mm or less)', 'Pieces without the strips', 'Short by 6 mm or less', 'Note'].map((v) => ({ v, s: 'h' as const }))];
+    const pRows: XCell[][] = [...title('Tiles and slabs - beside the m², which they do not change'), ['Heading', 'Room / take-off', 'Description', 'Finish', 'Code', 'Size (mm)', 'Joint (mm)', 'Stagger', 'Floor (m²)', 'Full', 'Cut', 'Offcuts', 'Pieces each', 'Times', 'Pieces', 'To buy (m²)', 'Wastage %', 'Strips not counted (20 mm or less)', 'Short by 6 mm or less', 'Note'].map((v) => ({ v, s: 'h' as const }))];
     const sum = new Map<string, { code: string; size: string; n: number; buy: number; laid: number }>();
     for (const it of m.items) {
       const f = tiles.get(it.id) ?? untold.get(it.id);
@@ -296,15 +296,15 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
       const room = it.kind === 'room' ? m.fin.roomById.get(it.id) : it.rk === 'add' ? m.fin.roomById.get(it.rm ?? '') : undefined, t = it.tl!, size = t.size ? `${t.size.w}x${t.size.h}` : '', code = it.kind === 'room' ? room?.fc ?? '' : it.fcode ?? '';
       const head: XCell[] = [headingPath(m, room?.par ?? it.par), room?.name ?? it.name, room?.desc || null, it.kind === 'room' ? 'Floor finish' : it.name, code || null, size || null, t.j, t.stagger ? t.stagger + ' %' : 'straight'];
       // (ticked and not counted: said, and in no total)
-      if (f.state !== 'ok') { pRows.push([...head, null, null, null, null, null, null, null, null, null, null, null, null, 'NOT COUNTED: ' + why[f.state]]); continue; }
-      pRows.push([...head, { v: r3(f.area), s: nA }, f.full, f.cut, t.opt ? 'optimized' : 'not optimized', f.pieces, f.times !== 1 ? f.times : null, f.pieces * f.times, { v: r3(f.buy * f.times), s: nA }, pc(f.waste), f.thin || null, f.thin ? f.less.pieces * f.times : null, f.short || null, f.differs !== null ? `the finish is ${r3(f.differs)} m²: something is left in it or deducted that is not on this drawing` : null]);
+      if (f.state !== 'ok') { pRows.push([...head, null, null, null, null, null, null, null, null, null, null, null, 'NOT COUNTED: ' + why[f.state]]); continue; }
+      pRows.push([...head, { v: r3(f.area), s: nA }, f.full, f.cut, t.opt ? 'optimized' : 'not optimized', f.pieces, f.times !== 1 ? f.times : null, f.pieces * f.times, { v: r3(f.buy * f.times), s: nA }, pc(f.waste), f.thin || null, f.short || null, f.differs !== null ? `the finish is ${r3(f.differs)} m²: something is left in it or deducted that is not on this drawing` : null]);
       const k = code + '|' + size, s = sum.get(k) ?? { code, size, n: 0, buy: 0, laid: 0 };
       s.n += f.pieces * f.times; s.buy += f.buy * f.times; s.laid += f.laid * f.times; sum.set(k, s);
     }
     pRows.push([], [{ v: 'Total per code and size', s: 'h' }]);
     if (untold.size) pRows.push([`${untold.size} floor${untold.size > 1 ? 's are' : ' is'} not counted and not in these totals (see Note)`]);
     for (const s of [...sum.values()].sort((a, b) => a.code.localeCompare(b.code) || a.size.localeCompare(b.size))) pRows.push([null, null, null, null, s.code || 'no code', s.size, null, null, null, null, null, null, null, null, s.n, { v: r3(s.buy), s: nA }, pc(s.laid > 0 ? (s.buy - s.laid) / s.laid : 0)]);
-    sheets.push({ name: 'Tiles and slabs', rows: pRows, header: 4, widths: [26, 26, 24, 24, 12, 12, 9, 10, 12, 8, 8, 14, 11, 8, 10, 12, 11, 14, 14, 12, 50] });
+    sheets.push({ name: 'Tiles and slabs', rows: pRows, header: 4, widths: [26, 26, 24, 24, 12, 12, 9, 10, 12, 8, 8, 14, 11, 8, 10, 12, 11, 14, 12, 50] });
   }
   return writeXlsx(sheets);
 }

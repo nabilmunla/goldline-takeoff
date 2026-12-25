@@ -348,6 +348,14 @@ export function allPairings(near) {
   return out;
 }
 
+const width = (p) => { const h = hullOf(p); return h.length < 3 ? 0 : Math.min(...normals(h).map((n) => { const [lo, hi] = shadow(h, n); return hi - lo; })); };
+/** Without floor thinner than 0.1 mm: the drawing's rounding between a cut-out and a wall, which nobody lays. The bits left out
+ *  may not add up to more than such a hair along the piece; otherwise nothing is left out. */
+function thickEnough(bits, W, H) {
+  const thin = bits.filter((p) => width(p) < 0.1);
+  return thin.length < bits.length && thin.reduce((a, p) => a + Math.abs(areaOf(p)), 0) <= 0.1 * (W + H) ? bits.filter((p) => !thin.includes(p)) : bits;
+}
+
 /** What is wrong with a plan, in words; nothing = every pair is proved. Uses the real floor (its convex bits), not the
  *  hulls. A place: turned half round about the middle of the cell first, then slid by du, dv (mm along the piece). */
 export function checkPlan(input, result, c = check(input)) {
@@ -359,9 +367,9 @@ export function checkPlan(input, result, c = check(input)) {
       if (used.has(key)) out.push(`${key} is used twice`);
       used.add(key);
       const put = ([x, y]) => [(p.turned ? W - x : x) + p.du, (p.turned ? H - y : y) + p.dv];
-      const bits = cut.real.map((q) => q.map(put)), [u0, v0, u1, v1] = extent(bits.flat());
+      const floor = thickEnough(cut.real, W, H), bits = floor.map((q) => q.map(put)), [u0, v0, u1, v1] = extent(bits.flat());
       if (u0 < -slack || v0 < -slack || u1 > W + slack || v1 > H + slack) out.push(`${key} sticks out of the tile`);
-      for (const q of cut.real.flat()) {
+      for (const q of floor.flat()) {
         const [x, y] = put(q);
         for (const [is, now] of [[q[0] <= REACH, p.turned ? W - x : x], [q[0] >= W - REACH, p.turned ? x : W - x], [q[1] <= REACH, p.turned ? H - y : y], [q[1] >= H - REACH, p.turned ? y : H - y]]) {
           if (is && Math.abs(now) > REACH + slack) { out.push(`${key}: a side at a joint is not on a factory side (${now.toFixed(3)} mm off)`); return bits; }
@@ -465,7 +473,7 @@ export function check(input, forPoints = false) {
   });
 
   const coreArea = (W - 2 * T) * (H - 2 * T);
-  let full = 0, parts = 0, partsMin = 0, partsMax = 0, laid = 0, crumbs = 0, slivers = 0, thin = 0, short = 0;
+  let full = 0, parts = 0, partsMin = 0, partsMax = 0, laid = 0, crumbs = 0, slivers = 0, strips = 0, thin = 0, short = 0;
   const cuts = [], boxes = [];
   for (const c of cells.values()) {
     if (c.core <= 4 * CRUMB && c.core >= CRUMB / 4) secondLook(g, c);
@@ -477,7 +485,6 @@ export function check(input, forPoints = false) {
     // a part near the limit of a sliver: measured again by points
     if (all.some((x) => { const m = sum(x) / (T * longer(x)); return m > 0.5 && m < 2; })) secondLook(g, c);
     if (!big.length) { crumbs += c.under; slivers++; continue; }
-    laid += c.under;
     // the same with every neck under 0.001 mm opened, and with parts that touch in a point joined:
     // a different number of parts is only acceptable between these two
     const more = Math.max(1, groups(c.frags, near, core, 1e-6, 1e-6).filter((x) => !sliver(x)).length);
@@ -491,9 +498,12 @@ export function check(input, forPoints = false) {
     if (v1 >= H - T - TIE) v1 = H;
     const a = u1 - u0, b = v1 - v0;
     const isThin = a <= Math.min(0.02, W / 4) + TIE || b <= Math.min(0.02, H / 4) + TIE;
+    // a strip along a wall is no piece at all: only the number of such places is kept (and its floor, for the sum of the areas)
+    if (isThin) { thin++; strips += c.under; continue; }
+    laid += c.under;
     // a straight strip missing: nearly all of the box is floor
-    const isShort = !isThin && c.under >= 0.98 * a * b && ((a >= W - FLAG - TIE && a < W - T) || (b >= H - FLAG - TIE && b < H - T));
-    if (isThin) thin++; else if (isShort) short++;
+    const isShort = c.under >= 0.98 * a * b && ((a >= W - FLAG - TIE && a < W - T) || (b >= H - FLAG - TIE && b < H - T));
+    if (isShort) short++;
     parts += big.length; partsMin += Math.min(fewer, big.length); partsMax += Math.max(more, big.length);
     boxes.push([Math.min(input.w, wholeMm(a)), Math.min(input.h, wholeMm(b))]);
     // the parts inside the core (no slivers), in mm from the cell's corner; the shape is the hull of them and
@@ -503,25 +513,18 @@ export function check(input, forPoints = false) {
     const inner = hullOf(real.flat()), hull = hullOf([...inner, ...inner.map((q) => [side(q[0], input.w), side(q[1], input.h)])]);
     // for the self check only: parts as a grid sees them that is blind to necks under 1.5 mm
     const loose = forPoints ? groups(c.frags, near, core, 1.5e-3, 1.5e-3).length : 0;
-    cuts.push({ i: c.i, j: c.j, loose, core: c.core * 1e6, parts: big.length, least: fewer, most: more, a: a * 1000, b: b * 1000, under: c.under, hull, real, ways: waysOf(hull, input.w, input.h), seenA: (wide[2] - wide[0]) * 1000, seenB: (wide[3] - wide[1]) * 1000, thin: isThin, short: isShort });
+    cuts.push({ i: c.i, j: c.j, loose, core: c.core * 1e6, parts: big.length, least: fewer, most: more, a: a * 1000, b: b * 1000, under: c.under, hull, real, ways: waysOf(hull, input.w, input.h), seenA: (wide[2] - wide[0]) * 1000, seenB: (wide[3] - wide[1]) * 1000, short: isShort });
   }
   const cutN = cuts.length, pieces = full + cutN;
   const [graph, straight] = cutN > 1500 ? [null, null] : graphOf(cuts, input.w, input.h);
   const opt = graph ? pieces - mostPairs(graph) : full + once(boxes, input.w, input.h);
   const optNoTurn = straight ? pieces - mostPairs(straight) : null; // over 1,500: the quick way, not compared
-  // the same without the thin strips
-  const keep = cuts.map((c, k) => (c.thin ? -1 : k)).filter((k) => k >= 0), now = new Map(keep.map((k, n) => [k, n]));
-  const less = {
-    pieces: full + keep.length,
-    opt: graph ? full + keep.length - (thin ? mostPairs(keep.map((k) => graph[k].filter((q) => now.has(q)).map((q) => now.get(q)))) : pieces - opt) : full + once(keep.map((k) => boxes[k]), input.w, input.h),
-    laid: cuts.reduce((l, c) => (c.thin ? l - c.under : l), laid),
-  };
   // never under 0: with the box rounded by up to 0.4 mm the pieces can come out a little short of what is laid
   const w = (n) => (laid > 0 ? Math.max(0, (n * W * H - laid) / laid) : 0);
   return {
-    area, full, cut: cutN, parts, pieces, opt, optNoTurn, less, laid, thin, short, waste: w(pieces), wasteOpt: w(opt),
+    area, full, cut: cutN, parts, pieces, opt, optNoTurn, laid, thin, short, waste: w(pieces), wasteOpt: w(opt),
     // for the tests and for looking into a difference
-    joints, crumbs, slivers, partsMin, partsMax, graph, straight, cuts, boxes, cells: cells.size,
+    joints, crumbs, slivers, strips, partsMin, partsMax, graph, straight, cuts, boxes, cells: cells.size,
   };
 }
 
@@ -608,7 +611,7 @@ const row = (name, input, full, cut, parts, pieces, opt, waste, thin = 0, short 
 // Optimized by hand (2.3a): full + cut - the most pairs.
 // 2, 3, 10: the 6 strips of 200 and the corner give 3 pairs, two of 400 do not go into 600: 15 - 3. 8: 5 strips of 200 each way, 2 + 2 pairs.
 // 9a: 500 + 300 is too much, so the 6 of 500 stay alone; 6 of 300 upright 3 pairs; 7 of 300, 7 of 100 and 4 corners lying 9 pairs: 30 - 12.
-// 9c: all 32 in pairs. 14a, 14c, 15: 5 strips, 2 pairs. 16: 5 of 1200x200 and 1000x200, 3 pairs. S1, S2: halves in pairs. S3: 400 with 800.
+// 9c: all 32 in pairs. 14a, 14c: strips of 4 and 10 are no pieces: the 50 full ones alone. 15: 5 strips of 200, 2 pairs. 16: 5 of 1200x200 and 1000x200, 3 pairs. S1, S2: halves in pairs. S3: 400 with 800.
 // 11: 12 pieces lack a corner of 279, 16 are triangles of 321 with the right angle at a joint corner: a triangle does not go
 //   into 279; two go together when their right angles come to opposite corners (one turned if need be): 4 pairs in each
 //   of the two diagonal directions: 28 - 8 = 20, and 12 full = 32.
@@ -634,9 +637,12 @@ export const HAND = [
   row('11  3.00x3.00 at 45, joint mid', job(box4(0, 0, 3000, 3000), 600, 600, 0, { lay: { dx: 1500, dy: 1500, at: 'jj', deg: 45 } }), 12, 28, 28, 40, 32, 60),
   row('12  circle 6.00, joint mid', job(ring(3000, 192), 600, 600, 0, { lay: { dx: -3000, dy: 0, at: 'jj', deg: 0 } }), 60, 28, 28, 88, 82, 12.07),
   row('13  1.50x1.00, slab 2400x1200', job(box4(0, 0, 1500, 1000), 2400, 1200, 0), 0, 1, 1, 1, 1, 92),
-  row('14a 6.004x3.00', job(box4(0, 0, 6004, 3000), 600, 600, 0), 50, 5, 5, 55, 53, 9.93, 5, 0),
+  row('14a 6.004x3.00', job(box4(0, 0, 6004, 3000), 600, 600, 0), 50, 0, 0, 50, 50, 0, 5, 0),
   row('14b 5.996x3.00', job(box4(0, 0, 5996, 3000), 600, 600, 0), 45, 5, 5, 50, 50, 0.07, 0, 5),
-  row('14c 6.010x3.00', job(box4(0, 0, 6010, 3000), 600, 600, 0), 50, 5, 5, 55, 53, 9.82, 5, 0),
+  row('14c 6.010x3.00', job(box4(0, 0, 6010, 3000), 600, 600, 0), 50, 0, 0, 50, 50, 0, 5, 0),
+  // 5 x 3 whole pieces with 10 mm of floor before the first joint (and in 14f also after the last): 3 or 6 places, no pieces
+  row('14e 3.01x1.80, strip at the left', job(box4(0, 0, 3010, 1800), 600, 600, 0, { lay: { dx: 10, dy: 0, at: '++', deg: 0 } }), 15, 0, 0, 15, 15, 0, 3, 0),
+  row('14f 3.02x1.80, strip both sides', job(box4(0, 0, 3020, 1800), 600, 600, 0, { lay: { dx: 10, dy: 0, at: '++', deg: 0 } }), 15, 0, 0, 15, 15, 0, 6, 0),
   row('14d 6.0004x3.00', job(box4(0, 0, 6000.4, 3000), 600, 600, 0), 50, 0, 0, 50, 50, 0),
   row('15  5.00x3.00, stone 1200x600', job(box4(0, 0, 5000, 3000), 1200, 600, 0), 20, 5, 5, 25, 23, 20),
   row('16  7.00x5.00, slab 1200x2400', job(box4(0, 0, 7000, 5000), 1200, 2400, 0), 10, 8, 8, 18, 15, 48.11),
@@ -793,7 +799,7 @@ if (direct && process.argv[2] === 'self') {
     r.graph.forEach((l, a) => l.forEach((b) => { if (b > a && kinds.fits++ % 5 === 0) for (const w of checkPlan(input, one(inOneTile(r.cuts[a], r.cuts[b])), r)) { bad++; console.log('seed', seed, w); } }));
     if (r.cut <= 14) { kinds.brute++; const all = allPairings(r.graph); if (r.pieces - all.length !== r.opt) { bad++; console.log('seed', seed, 'every pairing gives', all.length, 'against', r.pieces - r.opt); }
       const some = allPairings(r.straight).length; if (r.pieces - some !== r.optNoTurn) { bad++; console.log('seed', seed, 'not turned: every pairing gives', some, 'against', r.pieces - r.optNoTurn); } }
-    if (Math.abs(r.laid + r.joints + r.crumbs - r.area) > 1e-9) { bad++; console.log('seed', seed, 'areas do not add up', r.laid + r.joints + r.crumbs - r.area); }
+    if (Math.abs(r.laid + r.joints + r.crumbs + r.strips - r.area) > 1e-9) { bad++; console.log('seed', seed, 'areas do not add up', r.laid + r.joints + r.crumbs + r.strips - r.area); }
     if (!input.minus.length) { const want = Math.abs(areaOf(frame(input).outline)); if (Math.abs(want - r.area) > 1e-9) { bad++; console.log('seed', seed, 'floor area', r.area, 'shoelace', want); } }
     const R = rng(seed + 7e6);
     for (let k = 0; k < Math.min(2, r.cuts.length); k++) {

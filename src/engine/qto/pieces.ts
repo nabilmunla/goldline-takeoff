@@ -27,7 +27,7 @@ export interface PiecesInput {
   stagger?: number;
 }
 /** a cut piece: its place in the grid (for the drawing) and what is wrong with it, if anything */
-export interface CutCell { i: number; j: number; flag: '' | 'thin' | 'short' }
+export interface CutCell { i: number; j: number; flag: '' | 'short' }
 export interface PieceCount {
   /** m² of the floor, and of it under pieces (the rest: joints) */
   area: number; laid: number;
@@ -38,11 +38,11 @@ export interface PieceCount {
   pieces: number; opt: number;
   /** thrown away ÷ laid (0.141 = 14.1 %), for the two */
   waste: number; wasteOpt: number;
-  /** without the thin strips: pieces needed, not optimized and optimized, and what is thrown away then */
-  less: { pieces: number; opt: number; laid: number };
-  /** of the cut ones: strips of 20 mm or less, and pieces short by 6 mm or less - the layout or the drawing may be wrong */
+  /** places where only a strip of 20 mm or less is floor: not counted, not laid. short: of the cut ones, and pieces short by 6 mm or less - the layout or the drawing may be wrong */
   thin: number; short: number;
   cells: CutCell[];
+  /** the strips left out (`thin`): where, and what the count would be with each of them a piece */
+  strips: { i: number; j: number }[]; withStrips: { pieces: number; opt: number; laid: number };
   /** optimized: the cuts that come out of one tile, two and two (cutplan.ts); every other one takes a tile of its own */
   pairs: CutPair[];
   /** pieces needed (optimized) when none can be turned half round */
@@ -55,8 +55,9 @@ const SAW = 3;
 
 /** the drawing's own rounding, m: no strip is that thin */
 const MARGIN = 0.0005;
-/** a cut this thin is flagged as a strip, m (or a quarter of the piece, when that is less): along a wall it adds a whole piece for
- *  every few mm the outline is drawn past the joint (Nabil's room, 25 Dec 2026: 16 strips of 13 mm made 53 pieces of 37) */
+/** a strip this thin is no piece, m (or a quarter of the piece, when that is less): the outline is drawn a little past the joint, and what
+ *  is there goes under the skirting. Counted, it added a whole piece for every few mm: a real room, laid as the architect drew it,
+ *  had 53 pieces of 37 */
 export const THIN = 0.02;
 /** a piece short by this much is flagged, m */
 const SHORT = 0.006;
@@ -209,10 +210,10 @@ export function countPieces(q: PiecesInput): PieceCount | 'many' | null {
     }
   }
 
-  const res: PieceCount = { area: 0, laid: 0, full: 0, cut: 0, parts: 0, pieces: 0, opt: 0, waste: 0, wasteOpt: 0, thin: 0, short: 0, cells: [], pairs: [], optNoTurn: 0, tight: 0, less: { pieces: 0, opt: 0, laid: 0 } };
+  const res: PieceCount = { area: 0, laid: 0, full: 0, cut: 0, parts: 0, pieces: 0, opt: 0, waste: 0, wasteOpt: 0, thin: 0, short: 0, cells: [], strips: [], withStrips: { pieces: 0, opt: 0, laid: 0 }, pairs: [], optNoTurn: 0, tight: 0 };
   for (const [c, es] of cols) res.area += inBox(es, rings.length, u0 + c * mu, u0 + (c + 1) * mu, vmin - 1, vmax + 1, null);
-  const cuts: CutShape[] = [], thick: CutShape[] = [];
-  let strips = 0;
+  const cuts: CutShape[] = [], every: CutShape[] = [];
+  let strip = 0;
   for (const r of [...rows.keys()].sort((a, b) => a - b)) {
     const b0 = v0 + r * mv, by = shift(r), cs = [...rows.get(r)!].sort((a, b) => a - b);
     for (let n = 0; n < cs.length; n++) {
@@ -227,17 +228,19 @@ export function countPieces(q: PiecesInput): PieceCount | 'many' | null {
         if (ub >= a0 + W - t - TINY) ub = a0 + W;
         if (va <= b0 + t + TINY) va = b0;
         if (vb >= b0 + H - t - TINY) vb = b0 + H;
-        const a = ub - ua, b = vb - va;
-        res.cut++; res.parts += l.length;
-        const laid = inBox(es, rings.length, a0, a0 + W, b0, b0 + H, null);
-        res.laid += laid;
-        // (short: a straight strip is missing. Along a curve a box a few mm short says nothing)
-        const upTo = SHORT + 1e-5, flag = a <= Math.min(THIN, W / 4) + TINY || b <= Math.min(THIN, H / 4) + TINY ? 'thin' : laid >= 0.98 * a * b && ((a >= W - upTo && a < W - t - TINY) || (b >= H - upTo && b < H - t - TINY)) ? 'short' : '';
-        if (flag) res[flag]++;
-        if (flag === 'thin') strips += laid;
-        res.cells.push({ i: over ? r : c, j: over ? c : r, flag });
+        const a = ub - ua, b = vb - va, laid = inBox(es, rings.length, a0, a0 + W, b0, b0 + H, null);
         // (its shape from the core: what is in the margin can be a hair of the floor in the next row, where a wall steps)
-        cuts.push({ i: over ? r : c, j: over ? c : r, pts: l.flatMap((p) => p.pts).map(([u, v]): Pt => (over ? [(v - b0) * 1000, (u - a0) * 1000] : [(u - a0) * 1000, (v - b0) * 1000])) });
+        const shape: CutShape = { i: over ? r : c, j: over ? c : r, pts: l.flatMap((p) => p.pts).map(([u, v]): Pt => (over ? [(v - b0) * 1000, (u - a0) * 1000] : [(u - a0) * 1000, (v - b0) * 1000])) };
+        if (a <= Math.min(THIN, W / 4) + TINY || b <= Math.min(THIN, H / 4) + TINY) {
+          res.thin++; strip += laid; res.strips.push({ i: over ? r : c, j: over ? c : r }); every.push(shape);
+        } else {
+          res.cut++; res.parts += l.length; res.laid += laid;
+          // (short: a straight strip is missing. Along a curve a box a few mm short says nothing)
+          const upTo = SHORT + 1e-5, flag = laid >= 0.98 * a * b && ((a >= W - upTo && a < W - t - TINY) || (b >= H - upTo && b < H - t - TINY)) ? 'short' : '';
+          if (flag) res[flag]++;
+          res.cells.push({ i: over ? r : c, j: over ? c : r, flag });
+          cuts.push(shape); every.push(shape);
+        }
       }
       // the run up to the next side: all inside, or all outside
       if (n + 1 < cs.length && cs[n + 1] > c + 1) {
@@ -249,9 +252,8 @@ export function countPieces(q: PiecesInput): PieceCount | 'many' | null {
   res.pieces = res.full + res.cut;
   res.pairs = pairCuts(cuts, q.w, q.h);
   res.opt = res.pieces - res.pairs.length;
+  res.withStrips = res.thin ? { pieces: res.pieces + res.thin, opt: res.pieces + res.thin - pairCuts(every, q.w, q.h).length, laid: res.laid + strip } : { pieces: res.pieces, opt: res.opt, laid: res.laid };
   res.optNoTurn = res.pieces - pairCuts(cuts, q.w, q.h, false).length;
-  // (without the strips: the same floor less them)
-  if (res.thin) { cuts.forEach((c, i) => { if (res.cells[i].flag !== 'thin') thick.push(c); }); res.less = { pieces: res.pieces - res.thin, opt: res.pieces - res.thin - pairCuts(thick, q.w, q.h).length, laid: res.laid - strips }; } else res.less = { pieces: res.pieces, opt: res.opt, laid: res.laid };
   res.tight = res.pairs.filter((p) => p.spare < SAW).length;
   const waste = (n: number) => (res.laid > 0 ? Math.max(0, (n * W * H - res.laid) / res.laid) : 0);
   res.waste = waste(res.pieces); res.wasteOpt = waste(res.opt);
