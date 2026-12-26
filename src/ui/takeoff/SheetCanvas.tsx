@@ -26,6 +26,7 @@
 // added lines blue, unchanged lines dark.
 import { watchDrawing } from '../closeGuards';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { anyMenuOpen } from './menus';
 import { qsAny } from '../popout';
 import type { PdfEngine, PageSize, Snapped } from './pdfengine';
@@ -45,7 +46,7 @@ import type { Ghost } from '../../engine/qto/crosssheet';
 import { bulgeThrough, centroid, dist, flatten, polyLength, scaleText, segDist, segMid, yRatio, type Box, type Pt } from '../../engine/qto/geometry';
 import { shapesUnder } from '../../engine/qto/pickorder';
 import { holesLeftIn } from '../../engine/qto/holeskept';
-import { bandHalf, bandOutline, boxPicks, endNodeForLength, isEndNode, nearestEdge, nodeOnEdge, orthoHV, perpSnap, segsOf, type BandRun, type Seg } from '../../engine/qto/drawaids';
+import { bandHalf, bandOutline, boxPicks, endNodeForLength, isEndNode, nearestEdge, nodeOnEdge, orthoHV, perpFoot, perpSnap, segsOf, type BandRun, type Seg } from '../../engine/qto/drawaids';
 import { fixed, qtoFmt, useQtoFmt } from './numfmt';
 import { aids, onAids, setAids } from './aids';
 import { measureStep } from './viewlogic';
@@ -2162,6 +2163,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       const ns: Seg[] = [];
       for (let i = 0; i + 3 < near.length; i += 4) ns.push({ a: [near[i], near[i + 1]], b: [near[i + 2], near[i + 3]], bulge: 0 });
       nearSegs.current = ns;
+      snapSeen.current = h ? null : { p: raw, on: key + '#' + pg };
       const cur = hover.current;
       if (cur && h && dist(cur, raw) < r) snapHit.current = h;
       else if (!h) snapHit.current = null;
@@ -2173,6 +2175,79 @@ export function SheetCanvas(p: SheetCanvasProps) {
       live();
       redrawTop();
     });
+  };
+
+  /** where the last look-up found no line of the drawing (found one: looked up again, the pointer may have been away since) */
+  const snapSeen = useRef<{ p: Pt; on: string } | null>(null);
+  /** v0.28.1 points placed before the lines under them were known: the click never waits (Nabil, 25 Dec 2026), the point goes onto its
+   *  line when the answer comes. `after`: what a last corner brings with it (a rectangle done, a scale set) - then, or at once with the next click */
+  const latePts = useRef<Pt[]>([]);
+  const lateAfter = useRef<(() => void) | null>(null);
+  /** `after` is the end of a run (Enter, a double-click...), not a shape of two corners */
+  const lateFin = useRef(false);
+  const lateDone = () => { if (latePts.current.length) return; const f = lateAfter.current; lateAfter.current = null; lateFin.current = false; f?.(); };
+  /** the next thing done (a click, a key, another tool): what waits for its corner is done now */
+  const flushLate = () => { if (!lateAfter.current) return; latePts.current = []; lateDone(); };
+  /** what comes next was worked out from this point (squared off, a typed length, an arc): it stays where it is */
+  const holdLate = (...at: (Pt | null | undefined)[]) => { if (latePts.current.length) latePts.current = latePts.current.filter((x) => !at.includes(x)); };
+  /** a corner put at a right angle from one still looking for its line: worked out again when that one is on it, and so on along the run */
+  const lateFeet = useRef<{ from: Pt; q: Pt; seg: Seg }[]>([]);
+  const moveFeet = (from: Pt, to: Pt, most: number) => {
+    for (const f of lateFeet.current.filter((x) => x.from === from)) {
+      const q = perpFoot(to, f.seg);
+      lateFeet.current = lateFeet.current.filter((x) => x !== f);
+      if (!q || dist(q, f.q) > most || !pts.current.includes(f.q)) continue;
+      pts.current = pts.current.map((x) => (x === f.q ? q : x));
+      if (arcEnd.current === f.q) arcEnd.current = q;
+      moveFeet(f.q, q, most);
+    }
+  };
+  /** `a` stays where it is, and so does the corner it was put at a right angle from */
+  const cutLate = (a: Pt) => {
+    holdLate(a);
+    for (const f of lateFeet.current.filter((x) => x.q === a)) { lateFeet.current = lateFeet.current.filter((x) => x !== f); cutLate(f.from); }
+  };
+  /** a point about to be put down after `last`: at a right angle from it (goes on with it), else squared off from it (it stays; with
+   *  ortho a right angle too: a foot worked out again may be off the straight) */
+  const afterLate = (last: Pt | undefined, q: Pt, raw: Pt) => {
+    if (!last || q === raw || !latePts.current.length && !lateFeet.current.length) return;
+    const pf = perpHit.current, sh = snapHit.current;
+    if (pf && q === pf.p && !orthoNow()) { if (latePts.current.includes(last) || lateFeet.current.some((x) => x.q === last)) lateFeet.current = [...lateFeet.current, { from: last, q, seg: pf.seg }]; }
+    else if (pf && q === pf.p || !(sh && q[0] === sh.x && q[1] === sh.y)) cutLate(last);
+  };
+  /** the end of a run whose last corners are still looking for their line: ended when they are on it */
+  const finishSoon = (b = 0): boolean => {
+    if (arcWaits() || !latePts.current.some((x) => pts.current.includes(x))) return finish(b);
+    const t = props.current.tool, on = props.current.dkey + '#' + props.current.pg;
+    lateFin.current = true;
+    lateAfter.current = () => { const pr = props.current; if (pts.current.length && pr.tool === t && pr.dkey + '#' + pr.pg === on) finish(b); };
+    return true;
+  };
+  const placeLate = (p: Pt, raw: Pt, after?: () => void) => {
+    const pr = props.current, seen = snapSeen.current, r = 11 / view.current.s;
+    // (squared off, on a rail, on a corner of a take-off: placed already. Looked up here: there is no line. The sheet's lines not
+    //  read yet: nothing to wait for)
+    if (p === raw && pr.snapOn && pr.engine?.snapBuilt(pr.dkey, pr.pg) && !(seen && seen.on === pr.dkey + '#' + pr.pg && dist(seen.p, raw) < 0.75 / view.current.s)) {
+      const settle = (to: Pt | null) => {
+        if (!latePts.current.includes(p)) return;
+        latePts.current = latePts.current.filter((x) => x !== p);
+        const i = pts.current.indexOf(p);
+        if (to && i >= 0 && props.current.dkey === key && props.current.pg === pg) {
+          const twice = i > 0 && dist(pts.current[i - 1], to) < near;
+          // (onto the corner before it: the same corner clicked twice)
+          if (!twice) { pts.current = pts.current.map((x) => (x === p ? to : x)); if (arcEnd.current === p) arcEnd.current = to; moveFeet(p, to, 2 * r); }
+          else if (i === pts.current.length - 1 && (!lateAfter.current || lateFin.current)) { pts.current = pts.current.slice(0, -1); bul.current = bul.current.slice(0, Math.max(0, i - 1)); }
+          if (!lateAfter.current) { aim(); syncBar(); live(); if (pts.current.length > 1) redrawTop(); else redraw(); }
+        }
+        lateDone();
+      };
+      // (3 px as it was clicked: the view may be another when the answer comes. With ortho "on a line" is not used, as in nextPoint)
+      const key = pr.dkey, pg = pr.pg, near = 3 / view.current.s, square = orthoNow() && pts.current[0] !== p;
+      latePts.current = [...latePts.current, p];
+      setTimeout(() => settle(null), 400);
+      pr.engine.snapNear(key, pg, raw[0], raw[1], r).then(({ hit: h }) => settle(h && !(square && h.k === 'on') && dist([h.x, h.y], raw) < r ? [h.x, h.y] : null), () => settle(null));
+    }
+    if (after) { lateAfter.current = after; lateDone(); }
   };
 
   /** where a dragged node goes: a snap near the pointer; else ortho (F8 / Shift) squares the edge off against a neighbour */
@@ -2290,6 +2365,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
       // on the wall being drawn: what is drawn so far is saved (the door needs a wall to sit on), and the
       // drawing goes on from the same point - finishing later saves the rest onto the same wall
       const P = pts.current, B = bul.current;
+      holdLate(...P);
+      lateFeet.current = [];
       if (resumeId.current) { pr.onReplace(resumeId.current, P, B); shape = resumeId.current; }
       else {
         const id = pr.onShape('line', P, B.some((x) => x) ? B : undefined);
@@ -2344,6 +2421,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     return true;
   };
   const clearRun = () => {
+    lateFeet.current = [];
     pts.current = [];
     bul.current = [];
     redoPts.current = [];
@@ -2477,6 +2555,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
    * `why` 'tool': not kept -> restorable as before (Ctrl+Z / Bring back).
    */
   const keepOrDrop = (why: 'esc' | 'tool') => {
+    flushLate();
     if (!pts.current.length) return;
     if (shapeValid()) {
       const lost = !!arcEnd.current;
@@ -2497,7 +2576,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const t = props.current.tool;
     if (!pts.current.length || arcWaits()) return;
     if ((t === 'line' && pts.current.length >= 2) || ((t === 'area' || t === 'hole') && pts.current.length >= 3) || t === 'measure') {
-      if (finish()) message(t === 'measure' ? 'Ruler ended — click to start again' : 'Run ended — click to start the next one (same take-off)', 2500);
+      if (finishSoon()) message(t === 'measure' ? 'Ruler ended — click to start again' : 'Run ended — click to start the next one (same take-off)', 2500);
       return;
     }
     // a single loose point: just drop it
@@ -2542,6 +2621,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const pr = props.current;
     if (pr.tool === 'rect') { placeSize(); return; }
     if (arcWaits()) return;
+    if (pts.current.length) cutLate(pts.current[pts.current.length - 1]);
     const L = parseTypedLength(typed.current);
     typed.current = '';
     const P = pts.current;
@@ -2667,6 +2747,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
   };
 
   const onDown = (e: React.PointerEvent) => {
+    flushLate();
     const pr = props.current;
     cv.current!.focus();
     setMenu(null);
@@ -2826,6 +2907,9 @@ export function SheetCanvas(p: SheetCanvasProps) {
         return;
       }
     }
+    // (the second press of a double-click, on a corner still looking for its line: measured from there it could be a point of its own)
+    const before = pts.current[pts.current.length - 1];
+    if (before && latePts.current.includes(before) && dist(toScreen(before), toScreen(raw)) < 3) return;
     // arcs: first click = where the arc ends, second = a point it passes through
     if (arcMode.current && ARC_TOOLS.includes(tool) && pts.current.length) {
       const last = pts.current[pts.current.length - 1];
@@ -2833,6 +2917,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       if (!e0) {
         if (dist(toScreen(last), toScreen(q)) < 3) return;
         const closing = (tool === 'area' || tool === 'hole') && pts.current.length >= 2 && dist(toScreen(pts.current[0]), toScreen(q)) < 12;
+        if (!closing) afterLate(last, q, raw);
         arcEnd.current = closing ? pts.current[0] : q;
         syncBar();
         live();
@@ -2843,8 +2928,9 @@ export function SheetCanvas(p: SheetCanvasProps) {
       const through = q;
       if (dist(toScreen(through), toScreen(last)) < 4 || dist(toScreen(through), toScreen(e0)) < 4) return;
       const b = bulgeThrough(last, e0, through);
+      cutLate(last); cutLate(e0);
       arcEnd.current = null;
-      if ((tool === 'area' || tool === 'hole') && e0 === pts.current[0]) { finish(b); return; }
+      if ((tool === 'area' || tool === 'hole') && e0 === pts.current[0]) { finishSoon(b); return; }
       addPoint(e0, b);
       live();
       redraw();
@@ -2854,33 +2940,39 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const tl0 = tail.current;
     // (an outline continued from its last node: the next one is its first)
     const next0 = tl0 ? (tl0.pts.length ? tl0.pts[0] : tl0.closed ? pts.current[0] : null) : null;
-    if (tl0 && next0 && pts.current.length > tl0.base && dist(toScreen(next0), toScreen(q)) < 12) { finish(); return; }
+    if (tl0 && next0 && pts.current.length > tl0.base && dist(toScreen(next0), toScreen(q)) < 12) { finishSoon(); return; }
     // closing a room by clicking its first point
     if ((tool === 'area' || tool === 'hole') && !tl0 && pts.current.length >= 3 && dist(toScreen(pts.current[0]), toScreen(q)) < 12) {
-      finish();
+      finishSoon();
       return;
     }
     if (tool === 'rect' || tool === 'circle') {
-      if (!pts.current.length) { addPoint(q); live(); redraw(); return; }
+      if (!pts.current.length) { addPoint(q); placeLate(q, raw); live(); redraw(); return; }
+      afterLate(before, q, raw);
       pts.current = [...pts.current, q];
-      tool === 'rect' ? finishRect() : finishCircle();
+      placeLate(q, raw, () => { if (props.current.tool === tool && pts.current.length === 2) tool === 'rect' ? finishRect() : finishCircle(); });
       return;
     }
     // ignore a second click on the same spot (half of a double-click: Windows' double-click box is 4 px,
     // so the second press can be up to ~2.8 px away - 2 px let some through as a spurious last corner)
     const last = pts.current[pts.current.length - 1];
     if (last && dist(toScreen(last), toScreen(q)) < 3) return;
+    afterLate(last, q, raw);
     addPoint(q);
     if (tool === 'scale' && pts.current.length === 2) {
-      const [a, b] = pts.current;
-      // everything about the run goes (the arc list too, or the next shape's arcs land a segment late)
-      clearRun();
-      pr.onCalibrate(a, b);
-      syncBar();
-      live();
-      redraw();
+      placeLate(q, raw, () => {
+        if (props.current.tool !== 'scale' || pts.current.length !== 2) return;
+        const [a, b] = pts.current;
+        // everything about the run goes (the arc list too, or the next shape's arcs land a segment late)
+        clearRun();
+        pr.onCalibrate(a, b);
+        syncBar();
+        live();
+        redraw();
+      });
       return;
     }
+    placeLate(q, raw);
     live();
     // (the shape being drawn is on the top layer: the take-offs under it stay as painted. The first point clears a finished ruler)
     if (pts.current.length > 1) redrawTop(); else redraw();
@@ -3191,7 +3283,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       return;
     }
     if (arcWaits()) return; // second click of an arc, not the end of the shape
-    if (t === 'area' || t === 'line' || t === 'hole' || t === 'measure') finish();
+    if (t === 'area' || t === 'line' || t === 'hole' || t === 'measure') finishSoon();
   };
 
   const onWheel = (e: WheelEvent) => {
@@ -3293,7 +3385,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       pr.stepBar?.onDone();
       return;
     }
-    if (k === 'Enter' && busy) { consume(); if (pr.tool === 'rect') message('Click the opposite corner, or type 8x5'); else finish(); return; }
+    if (k === 'Enter' && busy) { consume(); if (pr.tool === 'rect') message('Click the opposite corner, or type 8x5'); else finishSoon(); return; }
     // v0.16 Esc stops, it does not destroy - each press the next thing: (typed length, above) -> the end
     // grip waiting for one -> placing a door -> a drag under way -> the shape being drawn is kept when it is
     // complete (else its loose nodes go) -> the ruler -> the selection -> the take-off / tool (the app)
@@ -3305,7 +3397,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       if (drag.current) { drag.current = null; again.current = null; snapHit.current = null; redraw(); return; }
       if (imgSel.current && !pts.current.length) { imgSel.current = null; redraw(); return; }
       if (pr.edgeSel && pr.onEdgeSel && !pts.current.length) { pr.onEdgeSel(null); return; }
-      if (pts.current.length) keepOrDrop('esc');
+      if (pts.current.length) { if (latePts.current.length && !arcEnd.current && shapeValid()) finishSoon(); else keepOrDrop('esc'); }
       else if (measured.current) { measured.current = null; live(); redraw(); }
       else if (pr.selected.size) pr.onSelect([], false);
       else pr.onToolDone();
@@ -3357,7 +3449,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if ((k === 'Delete' || k === 'Backspace') && pr.edgeSel && pr.onEdgeDel && !pr.readOnly && pr.tool === 'select' && !listKeys) { consume(); pr.onEdgeDel(); return; }
     if ((k === 'Delete' || k === 'Backspace') && imgSel.current && !pr.selected.size && pr.onImageDel && !pr.readOnly && pr.tool === 'select' && !listKeys) { consume(); const id = imgSel.current; imgSel.current = null; pr.onImageDel(id); return; }
     if ((k === 'Delete' || k === 'Backspace') && pr.selected.size && !pr.readOnly && pr.tool === 'select' && !listKeys) { consume(); pr.onDelete(); return; }
-    if ((k === 'c' || k === 'C') && pts.current.length >= 3 && (pr.tool === 'area' || pr.tool === 'hole') && e.shiftKey) { consume(); finish(); return; }
+    if ((k === 'c' || k === 'C') && pts.current.length >= 3 && (pr.tool === 'area' || pr.tool === 'hole') && e.shiftKey) { consume(); finishSoon(); return; }
     if (k === '+' || k === '=') { consume(); zoomAt(size.current.w / 2, size.current.h / 2, 1.25); return; }
     if (k === '-') { consume(); zoomAt(size.current.w / 2, size.current.h / 2, 0.8); return; }
     if (k === 'Home') { consume(); fit(); return; }
@@ -3406,6 +3498,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
     cv.current!.addEventListener('wheel', wh, { passive: false });
     const kd = (e: KeyboardEvent) => {
       shiftDown.current = e.shiftKey;
+      // (a shape ended by this key is with the app before the key does its own: a second Esc lets go of the shape, not of the tool)
+      if (!e.repeat && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) { const ends = !!lateAfter.current; flushLate(); if (ends) flushSync(() => {}); }
       // ("8 x 5" typed on a rectangle: its spaces)
       if (e.key === ' ' && !(props.current.tool === 'rect' && typed.current) && (myDoc().activeElement === cv.current || pointerIn.current || pts.current.length) && !(myDoc().activeElement as HTMLElement)?.matches?.('input,textarea,select')) {
         e.preventDefault();
@@ -3428,6 +3522,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const kw = myWin();
     kw.addEventListener('keydown', kd, true);
     kw.addEventListener('keyup', ku, true);
+    const pd = () => flushLate();
+    kw.addEventListener('pointerdown', pd, true);
     // (a key let go in another program - Alt+Tab with Space held - never came back as a keyup: every click then
     // panned - 0.23.2, DeepSeek #41)
     const blur = () => { spaceDown.current = false; shiftDown.current = false; };
@@ -3444,6 +3540,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       cv.current?.removeEventListener('wheel', wh);
       kw.removeEventListener('keydown', kd, true);
       kw.removeEventListener('keyup', ku, true);
+      kw.removeEventListener('pointerdown', pd, true);
       kw.removeEventListener('blur', blur);
       // sharp renders are big: let them go now, not whenever the browser gets round to it
       unmounted.current = true;
@@ -3700,7 +3797,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
           {drawingTool && n > 0 && tool !== 'rect' && tool !== 'circle' && tool !== 'scale' && (
             <>
               <button className="bb" onClick={() => { undoPoint(); cv.current?.focus(); }} title="Undo node: Backspace or Ctrl+Z">↶ <span className="w">Undo node </span><kbd>⌫</kbd></button>
-              <button className="bb primary" disabled={!finishOk && tool !== 'measure'} onClick={() => { finish(); cv.current?.focus(); }} title="Enter, Esc or double-click">✓ Finish <kbd>↵</kbd></button>
+              <button className="bb primary" disabled={!finishOk && tool !== 'measure'} onClick={() => { finishSoon(); cv.current?.focus(); }} title="Enter, Esc or double-click">✓ Finish <kbd>↵</kbd></button>
               <button className="bb" onClick={() => { cancel('esc'); cv.current?.focus(); }} title="Throw this shape away — Bring back (or Ctrl+Z) for 15 s">✕ Cancel</button>
             </>
           )}
@@ -3727,8 +3824,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
       {menu && (
         <div className="rowmenu drawmenu" style={{ left: Math.min(menu.x, size.current.w - 240), top: Math.min(menu.y, size.current.h - 190) }} onPointerDown={(e) => e.stopPropagation()}>
           <div className="mh">{n} node{n === 1 ? '' : 's'}</div>
-          {(tool === 'area' || tool === 'hole') && <button className="mi" disabled={!finishOk} onClick={() => finish()}><span className="ck">✓</span><span className="lb">Close and finish</span><span className="kb">Enter / Esc</span></button>}
-          {(tool === 'line' || tool === 'measure') && <button className="mi" disabled={!finishOk && tool !== 'measure'} onClick={() => finish()}><span className="ck">✓</span><span className="lb">Finish</span><span className="kb">Enter / Esc</span></button>}
+          {(tool === 'area' || tool === 'hole') && <button className="mi" disabled={!finishOk} onClick={() => finishSoon()}><span className="ck">✓</span><span className="lb">Close and finish</span><span className="kb">Enter / Esc</span></button>}
+          {(tool === 'line' || tool === 'measure') && <button className="mi" disabled={!finishOk && tool !== 'measure'} onClick={() => finishSoon()}><span className="ck">✓</span><span className="lb">Finish</span><span className="kb">Enter / Esc</span></button>}
           {(tool === 'line' || tool === 'measure') && <button className="mi" onClick={() => { setMenu(null); breakRun(); }}><span className="ck">⏎</span><span className="lb">End this run, start the next</span><span className="kb">Space</span></button>}
           <button className="mi" onClick={() => { setMenu(null); undoPoint(); }}><span className="ck">↶</span><span className="lb">Undo last node</span><span className="kb">Backspace</span></button>
           {ARC_TOOLS.includes(tool) && (bar.arc

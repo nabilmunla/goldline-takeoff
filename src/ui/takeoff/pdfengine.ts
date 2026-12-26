@@ -306,7 +306,7 @@ export class PdfEngine {
   /** what each open drawing is read from */
   private srcs = new Map<string, FileSrc>();
   private agains = new Map<string, Again>();
-  private snapReady = new Map<string, { gen: number; p: Promise<number> }>();
+  private snapReady = new Map<string, { gen: number; p: Promise<number>; built?: boolean }>();
   /** opened most recently last; the oldest ones are closed to keep memory in check */
   private lru: string[] = [];
   /** drawings that were pictures, not PDFs (key -> kind) */
@@ -466,8 +466,9 @@ export class PdfEngine {
       await this.ensureGeo(key);
       return (await this.geo!.call('snapIndex', { key, pg })).n as number;
     });
-    const entry = { gen, p };
+    const entry: { gen: number; p: Promise<number>; built?: boolean } = { gen, p };
     this.snapReady.set(k, entry);
+    p.then(() => { entry.built = true; }, () => {});
     p.catch(() => { if (this.snapReady.get(k) === entry) this.snapReady.delete(k); });
     return p;
   }
@@ -475,6 +476,11 @@ export class PdfEngine {
   snapReadyNow(key: string, pg: number) {
     const e = this.snapReady.get(key + '#' + pg);
     return !!e && !!this.geo && e.gen === this.geo.gen;
+  }
+
+  /** v0.28.1 its index is there: a look-up is answered at once, not when a heavy sheet has been read */
+  snapBuilt(key: string, pg: number) {
+    return this.snapReadyNow(key, pg) && !!this.snapReady.get(key + '#' + pg)!.built;
   }
 
   async snap(key: string, pg: number, x: number, y: number, r: number): Promise<Snapped | null> {

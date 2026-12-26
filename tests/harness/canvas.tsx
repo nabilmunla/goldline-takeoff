@@ -30,6 +30,7 @@ const engine = {
   snapAt: (_x: number, _y: number, _r: number): Any => null,
   async render(k: string, _pg: number, _s: number, _x: number, _y: number, w: number, h: number) { engine.renders++; const c = new OffscreenCanvas(Math.max(1, w), Math.max(1, h)); const x = c.getContext('2d')!; x.fillStyle = k === 'o' ? '#000' : '#fff'; x.fillRect(0, 0, w, h); return { bmp: c.transferToImageBitmap() }; },
   snapReadyNow: () => false,
+  snapBuilt: () => true,
   prepareSnap: async () => engine.n,
   async snapNear(_k: string, _pg: number, x: number, y: number, r: number) {
     engine.asked.push([x, y]);

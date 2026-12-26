@@ -1,4 +1,10 @@
 {
+  "0.28.1": [
+    "Drawing quickly: a corner clicked before Goldline had found the line under it could stay beside that line. Your click still goes in at once, and the corner now moves onto the line just after. It works for areas, lines, cut-outs, rectangles, circles, the ruler and the scale.",
+    "Finishing a shape right at its last click (Enter, Esc, double-click, Space, Finish): the last corner goes onto its line first. If you take another tool in that moment, it stays where you clicked.",
+    "Not changed: Count points, corners squared off with Ortho (F8 or Shift), and the ends of arcs. If the line is not found within half a second, or the next point was already squared off, typed or drawn as an arc, the corner stays where you clicked.",
+    "What is already measured keeps its figures."
+  ],
   "0.28.0": [
     "Rooms: when you cut something out of a room, a dropdown says what it is. It starts at Column: its sides count as wall (skirting, wall finish and plaster go round it). The other choice is Void: no walls. Rooms measured before keep their figures.",
     "Wall finishes: one “+ Additional wall finish”, drawn along the walls or on an elevation. One dropdown says what happens to the main finish behind it; as before, its m² come off. A finish with nothing drawn says Not drawn yet.",
