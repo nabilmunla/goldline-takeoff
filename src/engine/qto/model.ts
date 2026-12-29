@@ -345,6 +345,10 @@ export interface Opening {
   sill?: number | null;
   /** v0.25.3 in a room: the opening of the wall beside it that it stands for. It goes when that one goes, and has its size */
   wo?: string;
+  /** v0.29 in a room: on the side of a cut-out, the first one = 1 (stored as `hl`: which one goes by its place). `seg` and `t` are
+   *  then on that cut-out's sides, and it is in openingsByShape under cutId, not under the room's outline. 0.28 puts it on the
+   *  outline's nearest edge: off the same finishes, unless they differ there */
+  cut?: number;
 }
 
 /** A heading in the take-off list (headings nest) */
@@ -1384,15 +1388,20 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     const was = k === 'door' && !door && w === null && h === null && typeof g('door') === 'string' ? store.ents.get(g('door') as string) : undefined;
     if (was?.get('del')?.v === true) { w = pos(was.get('sw')?.v) ?? pos(was.get('cw')?.v); h = pos(was.get('sh')?.v) ?? pos(was.get('ch')?.v); }
     const o: Opening = { id, sh: sh.id, x, y, k, door, tag, w, h, lint: g('lint') !== false, uns: k === 'door' && !door, seg: 0, t: 0 };
-    const at = nearestSeg(sh, [x, y]);
+    const inRoom = m.itemById.get(sh.ti)?.kind === 'room', cut = inRoom && g('hl') === true ? nearestCut(sh, [x, y]) : null;
+    // (v0.29 the cut-out it was on is gone, taken out on an older version: so is its wall)
+    if (inRoom && g('hl') === true && !cut) continue;
+    if (cut) o.cut = cut.cut;
+    const at = nearestSeg(cut ? cut.face : sh, [x, y]);
     o.seg = at.seg; o.t = at.t;
     // v0.16: in a room - its finishes only, never in the door schedule's counts or any total
-    if (m.itemById.get(sh.ti)?.kind === 'room') {
+    if (inRoom) {
       o.room = true;
       o.sill = k === 'door' ? 0 : Math.max(0, num(g('sill')) ?? 0);
       if (typeof g('wo') === 'string') { o.wo = g('wo') as string; ofWalls.push(o); continue; }
       m.roomOpenings.push(o);
-      (m.openingsByShape.get(sh.id) ?? m.openingsByShape.set(sh.id, []).get(sh.id)!).push(o);
+      const on = cutId(sh.id, o.cut);
+      (m.openingsByShape.get(on) ?? m.openingsByShape.set(on, []).get(on)!).push(o);
       continue;
     }
     // v0.18 on a plain length: off that length only - kept with the rooms' (no door count, no total)
@@ -1416,7 +1425,8 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
       // (not seen here and not deleted: on somebody's private wall, kept with its own size)
       else if ([o.wo!, sh, str(store.get(sh, 'ti'))].some((e) => store.get(e, 'del') === true)) continue;
       m.roomOpenings.push(o);
-      (m.openingsByShape.get(o.sh) ?? m.openingsByShape.set(o.sh, []).get(o.sh)!).push(o);
+      const on = cutId(o.sh, o.cut);
+      (m.openingsByShape.get(on) ?? m.openingsByShape.set(on, []).get(on)!).push(o);
     }
   }
   m.openings.sort(byId);
@@ -2096,6 +2106,28 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
   }
   return q;
 }
+
+/** v0.29 what the doors and openings on the sides of a cut-out (1 = the first) are kept under in openingsByShape; no cut-out: the shape itself */
+export const cutId = (shapeId: string, cut?: number) => (cut ? shapeId + '#' + cut : shapeId);
+/** a cut-out of a shape (0 = the first) as an outline of its own */
+export const cutFace = (s: Shape, i: number): Shape => ({ ...s, id: cutId(s.id, i + 1), pts: s.holes[i], b: [], flat: s.holes[i], holes: [], sg: [], box: bbox(s.holes[i]) });
+/** the cut-out whose sides are nearest p */
+export function nearestCut(s: Shape, p: Pt): { cut: number; face: Shape; d: number } | null {
+  let best: { cut: number; face: Shape; d: number } | null = null;
+  for (let i = 0; i < s.holes.length; i++) {
+    const d = nearestSeg({ k: 'poly', pts: s.holes[i] }, p).d;
+    if (!best || d < best.d) best = { cut: i + 1, face: cutFace(s, i), d };
+  }
+  return best;
+}
+/** the cut-out p is on the side of: nearer than the outline (what is on both is on the outline) */
+export function cutAt(s: Shape, p: Pt): { cut: number; face: Shape; d: number } | null {
+  const c = nearestCut(s, p);
+  return c && c.d < nearestSeg(s, p).d - 0.01 ? c : null;
+}
+/** the doors and openings of a shape, those on the sides of its cut-outs too */
+export const openingsOf = (by: Map<string, Opening[]> | undefined, s: Pick<Shape, 'id' | 'holes'>): Opening[] =>
+  [...(by?.get(s.id) ?? []), ...s.holes.flatMap((_, i) => by?.get(cutId(s.id, i + 1)) ?? [])];
 
 /** the segment of a shape's outline nearest to p, and how far along it (0..1) */
 export function nearestSeg(s: Pick<Shape, 'k' | 'pts'> & { b?: number[] }, p: Pt): { seg: number; t: number; d: number } {

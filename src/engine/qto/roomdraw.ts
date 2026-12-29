@@ -10,11 +10,11 @@
 // - the edge flags (open edge, shadow gap) toggled from the drawing (edgeToggleOps);
 // - what the eye toggles hide, with a room's own finishes (hiddenWithRooms).
 import type { Op } from '../types';
-import { nearestSeg, type QtoModel, type Shape } from './model';
+import { cutAt, cutFace, cutId, nearestSeg, openingsOf, type QtoModel, type Shape } from './model';
 import { arcPoints, dist, segDist, signedArea, type Pt } from './geometry';
 import { copyShapesOps, replacePointsOps } from './ops';
 import { attachedShapes, setEdgeOps, setShadowGapOps } from './roomops';
-import { arcAt, arcFrac, edgeFlags, EDGE_GAP, EDGE_OPEN } from './rooms';
+import { arcAt, arcFrac, cutSideRefusal, edgeFlags, EDGE_GAP, EDGE_OPEN } from './rooms';
 import { gapAlong } from './elsewhere';
 import type { Hidden } from './listops';
 
@@ -125,9 +125,11 @@ export type OutlineEdit =
  * along it keep their place on their edges - on the edges next to a node moved, the same fraction along
  * them; on the two edges a deleted node joins, the same fraction of the way along the new one. Inserting
  * a node changes no edge, so nothing follows. Returns the ops to commit WITH the outline's own.
+ * v0.29 `cut`: a cut-out is edited (1 = the first): the doors / openings on its sides.
  */
-export function outlineFollowOps(m: Pick<QtoModel, 'itemById' | 'shapesByItem' | 'roomParts' | 'openingsByShape'>, s: Shape, e: OutlineEdit): Op[] {
-  if (!isRoomOutline(m, s)) return [];
+export function outlineFollowOps(m: Pick<QtoModel, 'itemById' | 'shapesByItem' | 'roomParts' | 'openingsByShape'>, s0: Shape, e: OutlineEdit, cut = 0): Op[] {
+  if (!isRoomOutline(m, s0) || (cut && !s0.holes[cut - 1])) return [];
+  const s = cut ? cutFace(s0, cut - 1) : s0;
   const n = s.pts.length;
   if (n < 3) return [];
   const B = Array.from({ length: n }, (_, i) => s.b[i] || 0);
@@ -156,6 +158,7 @@ export function outlineFollowOps(m: Pick<QtoModel, 'itemById' | 'shapesByItem' |
     const q = at(o.seg, o.t, [o.x, o.y]);
     if (q && dist(q, [o.x, o.y]) > 0.005) ops.push([o.id, 'x', r2(q[0])], [o.id, 'y', r2(q[1])]);
   }
+  if (cut) return ops;
   // (only the nodes ON the outline follow: within half a point - a length drawn along it is exactly on it)
   for (const ln of attachedShapes(m as QtoModel, s)) {
     if (ln.k !== 'line') continue;
@@ -170,6 +173,10 @@ export function outlineFollowOps(m: Pick<QtoModel, 'itemById' | 'shapesByItem' |
   }
   return ops;
 }
+
+/** v0.29 the cut-outs of a shape taken out, with the doors and openings on their sides */
+export const removeCutsOps = (m: Pick<QtoModel, 'openingsByShape'>, s: Shape): Op[] =>
+  [[s.id, 'holes', null], ...s.holes.flatMap((_, i) => m.openingsByShape.get(cutId(s.id, i + 1)) ?? []).map((o): Op => [o.id, 'del', true])];
 
 /** shapes to move with these: the additional finishes / ceiling areas of each room outline in them */
 export function withAttached(m: QtoModel, shapes: Shape[]): Shape[] {
@@ -197,7 +204,7 @@ export function deleteShapesOps(m: QtoModel, ids: string[]): Op[] {
     if (done.has(s.id)) continue;
     done.add(s.id);
     ops.push([s.id, 'del', true]);
-    if (isRoomOutline(m, s)) for (const o of m.openingsByShape.get(s.id) ?? []) ops.push([o.id, 'del', true]);
+    if (isRoomOutline(m, s)) for (const o of openingsOf(m.openingsByShape, s)) ops.push([o.id, 'del', true]);
   }
   return ops;
 }
@@ -241,9 +248,11 @@ export function edgeToggleOps(m: QtoModel, s: Shape, seg: number, flag: 'open' |
 }
 
 /** a door / an opening clicked onto a room's outline at p: why it can't go there (an open edge), else null */
-export function roomDoorRefusal(m: Pick<QtoModel, 'shapes' | 'itemById'>, shapeId: string, p: Pt): string | null {
+export function roomDoorRefusal(m: QtoModel, shapeId: string, p: Pt): string | null {
   const s = m.shapes.find((x) => x.id === shapeId);
   if (!s || !isRoomOutline(m, s)) return null;
+  const cut = cutAt(s, p);
+  if (cut) return cutSideRefusal(m, s, cut.cut, p);
   return edgeFlags(s.sg[nearestSeg(s, p).seg]).open ? 'This edge is open (no wall): doors and openings go on wall edges only.' : null;
 }
 

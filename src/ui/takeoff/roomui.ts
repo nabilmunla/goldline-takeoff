@@ -178,6 +178,7 @@ const FLAG_TEXT: Record<string, string> = {
   over: 'Deductions are larger than a finish — it shows 0.',
   timesDiffer: 'A linked take-off has its own Times, not the room’s — it counts at face value.',
   doorOnOpen: 'A door or opening is on an open edge — not deducted.',
+  doorOnVoid: 'A door or opening is on a cut-out’s side that is no wall — not deducted.',
   noOpenHeight: 'A door or opening has no height: it comes off the skirting only.',
   noSize: 'A door or opening has no size — not deducted.',
   noOutline: 'No outline drawn yet.',

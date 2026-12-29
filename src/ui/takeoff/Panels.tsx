@@ -806,7 +806,7 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
           return (
             <div className="qd-sec" data-doorcounter>
               <h5>Doors not on walls</h5>
-              <p className="hint">Each point is a door of the door schedule: counted there (“Placed”), and it reaches the BOQ through the schedule row’s link - not linked here. Count tool, <kbd>D</kbd>.</p>
+              <p className="hint">Each point is a door of the door schedule: counted there (“Placed”), and it reaches the BOQ through the schedule row’s link - not linked here. More of them: the Door tool, <kbd>D</kbd>.</p>
               {rows.length ? <p>{rows.map(([t, n]) => <span key={t} className="pill" style={{ marginRight: 6 }}>{t} × {n}</span>)}</p> : <p className="hint">None counted yet.</p>}
             </div>
           );

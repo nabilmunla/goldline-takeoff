@@ -18,7 +18,7 @@
 // The changes (ops builders) are in roomops.ts.
 import type { Value } from '../types';
 import type { Store } from '../store';
-import { countsAs, nearestSeg, offLength, openingSize, segLensAt, shapeQtyAt, scaleAt, type ItemQty, type QtoModel, type Shape, type TItem, type Opening } from './model';
+import { countsAs, cutFace, cutId, nearestSeg, offLength, openingSize, segLensAt, shapeQtyAt, scaleAt, type ItemQty, type QtoModel, type Shape, type TItem, type Opening } from './model';
 import { arcCircle, arcPoints, bbox, dist, holesOk, pointInPoly, polyInside, polysOverlap, segDist } from './geometry';
 import { ownParts } from './openspots';
 import type { Pt } from './geometry';
@@ -194,6 +194,8 @@ export interface RoomOpeningQ {
   sill: number;
   /** on an open edge: not deducted (an open edge has no wall) */
   onOpen: boolean;
+  /** v0.29 on the side of a cut-out; `onOpen` then: that side is no wall (a void, or it lies on the room's edge) */
+  cut?: number;
 }
 
 export interface RoomQty {
@@ -216,7 +218,7 @@ export interface RoomQty {
   /** v0.18 a room with a Room height: its walls by the ceiling over them (lowest finish first); else empty */
   zones: WallZone[];
   /** 'over' (deductions larger than a finish), 'unscaled', 'mixed' (across a viewport edge), 'badHoles' (cut-outs
-   *  not deducted), 'noOutline', 'notArea' (a length drawn as the outline), 'doorOnOpen' (not deducted), 'noSize'
+   *  not deducted), 'noOutline', 'notArea' (a length drawn as the outline), 'doorOnOpen' (not deducted), 'doorOnVoid' (v0.29 on the side of a cut-out that is no wall: not deducted), 'noSize'
    *  (a door / opening without a size), 'noOpenHeight' (one with a width only), 'offOutline' (an additional length not along the outline), 'notDrawn',
    *  'noHeight', 'incompatible' (a linked take-off that can't go there), 'outsideRoom' (an area not inside the outline),
    *  'timesDiffer' (a linked take-off's own Times is not the room's: timesDiffer lists them), 'addOverlap' (deducted
@@ -502,7 +504,7 @@ function outlineOf(m: GeoModel, s: Shape): Outline {
     const sill = o.k === 'door' ? 0 : Math.max(0, o.sill ?? 0);
     const onOpen = !!open[o.seg];
     const tag = (o.k === 'door' ? (o.door ? m.doorById.get(o.door)?.tag : '') || o.tag || 'Door' : o.tag || 'Opening');
-    const q: RoomOpeningQ = { id: o.id, shape: s.id, seg: o.seg, k: o.k, tag, w: z.w, h: z.h, sill, onOpen };
+    const q: RoomOpeningQ = { id: o.id, shape: o.sh, seg: o.seg, k: o.k, tag, w: z.w, h: z.h, sill, onOpen, ...(o.cut ? { cut: o.cut } : {}) };
     const c = posOn(m, g, o.seg, o.t, [o.x, o.y]);
     g.placed.push({ o, q, iv: z.w ? cyc(c - z.w / 2, z.w, T) : [], w: z.w, h: z.h, sill });
   }
@@ -607,8 +609,9 @@ function coverOn(m: GeoModel, g: Outline, c: Shape): Iv[] {
 /** v0.25 the cut-outs of an outline (those that come off its area) as outlines of their own, their sides the walls. A side that
  *  lies on the outline's edge (a column in the wall) is no wall: `on` = the stretches of the outline behind them */
 function facesOf(m: GeoModel, g: Outline): { faces: Outline[]; on: Iv[] } {
-  const ok = holesOk(g.s.holes, g.s.flat), good = g.s.holes.filter((_, i) => ok[i]), on: Iv[] = [];
-  const faces = good.map((h, i): Outline => {
+  const ok = holesOk(g.s.holes, g.s.flat), good = g.s.holes.flatMap((_, i) => (ok[i] ? [i] : [])), on: Iv[] = [];
+  const faces = good.map((i): Outline => {
+    const h = g.s.holes[i];
     const sg = h.map((a, j) => {
       const b = h[(j + 1) % h.length];
       if (!(dist(a, b) > 0)) return null;
@@ -619,10 +622,21 @@ function facesOf(m: GeoModel, g: Outline): { faces: Outline[]; on: Iv[] } {
       on.push(...st.iv);
       return EDGE_OPEN;
     });
-    const f = outlineOf(m, { ...g.s, id: g.s.id + '#' + (i + 1), pts: h, b: [], flat: h, holes: [], sg, box: bbox(h) });
+    // (its id: the doors and openings on its sides are kept under it - cutId)
+    const f = outlineOf(m, { ...cutFace(g.s, i), sg });
     return { ...f, A: 0, openLen: 0, of: g };
   });
   return { faces: faces.filter((f) => f.P > EPS), on: merge(on) };
+}
+
+/** v0.29 why a door / an opening cannot go on this side of a cut-out (1 = the first), null: it can */
+export function cutSideRefusal(m: Pick<QtoModel, 'pages' | 'regions' | 'doorById' | 'openingsByShape' | 'fin'>, s: Shape, cut: number, p: Pt): string | null {
+  if (!m.fin.roomById.get(s.ti)?.cfw) return 'This cut-out is a void: it has no walls. Its sides have to count as wall first.';
+  const g = outlineOf(m, s);
+  if (!g.scaled) return null;
+  const f = facesOf(m, g).faces.find((x) => x.s.id === cutId(s.id, cut));
+  return !f ? 'This cut-out does not count: it lies over another one or across the outline.'
+    : f.open[nearestSeg(f.s, p).seg] ? 'This side of the cut-out is on the room’s edge: no wall there.' : null;
 }
 
 /** the outline a drawn length lies along: on its sheet, the nearest (summed over its nodes), then by id */
@@ -757,12 +771,14 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
   // v0.25 the faces of what is cut out: walls of the room when it is ticked so, an outline each (with no floor of their own)
   // (v0.25.1 `big`: more than 8 m round, so a core, a ramp or a shaft rather than a column: said apart in "Rooms to check")
   const cuts = { n: 0, len: 0, big: 0, bigLen: 0 };
+  const onVoid: RoomOpeningQ[] = [];
   for (const g of [...gs]) {
     if (!g.s.holes.length) continue;
     const { faces, on } = facesOf(m, g);
     cuts.n += faces.length;
     for (const f of faces) { cuts.len += f.P * f.rep; if (f.P > 8) { cuts.big++; cuts.bigLen += f.P * f.rep; } }
-    if (!room.cfw) continue;
+    // (v0.29 a door put on it while its sides were walls: shown, nothing comes off)
+    if (!room.cfw) { for (const f of faces) for (const x of f.placed) onVoid.push({ ...x.q, onOpen: true }); continue; }
     gs.push(...faces);
     if (on.length) { g.W = ivSub(g.W, on); g.P = ivLen(g.W); }
   }
@@ -790,10 +806,11 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
   const openings: RoomOpeningQ[] = [];
   for (const g of gs) for (const x of g.placed) {
     openings.push(x.q);
-    if (x.q.onOpen) flags.add('doorOnOpen');
+    if (x.q.onOpen) flags.add(x.q.cut ? 'doorOnVoid' : 'doorOnOpen');
     // (v0.25.0 a width alone does come off the skirting: said so - OpeningNote.tsx)
     else if (!x.w || !x.h) flags.add(x.w && !x.sill ? 'noOpenHeight' : 'noSize');
   }
+  for (const q of onVoid) { openings.push(q); flags.add('doorOnVoid'); }
   const counted = (x: OpenGeo) => !x.q.onOpen && !!x.w;
   const withArea = (x: OpenGeo) => counted(x) && !!x.h;
   const opName = (x: OpenGeo) => x.q.tag + (x.w ? ' ' + f2(x.w) + (x.h ? ' × ' + f2(x.h) : '') : '') + (x.q.k === 'open' && x.sill ? ' sill ' + f2(x.sill) : '');

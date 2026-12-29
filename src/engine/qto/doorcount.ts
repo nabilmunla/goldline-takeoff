@@ -1,11 +1,12 @@
-// v0.16.1 doors that are not on a wall (concrete cores, drywall / glass partitions): counted with the Count tool's
-// door mode into a DOOR COUNTER - a count take-off with `dc` whose points each carry `door` (the schedule row).
+// v0.16.1 doors that are not on a wall (concrete cores, drywall / glass partitions): counted with the Door tool (v0.29; the
+// Count tool's door mode before) into a DOOR COUNTER - a count take-off with `dc` whose points each carry `door` (the schedule row).
 // They count in the door schedule ("Placed") like doors on walls, so the schedule row's BOQ link takes them; the
 // counter itself has no BOQ link of its own (it would count them twice). No lintel. Its doors can be deducted from
 // an area / length take-off (Deduct openings from…) at each door's schedule size.
 import type { Op } from '../types';
-import { scaleAt, type QtoModel, type TItem } from './model';
+import { nearestSeg, pageKey, scaleAt, type QtoModel, type Shape, type TItem } from './model';
 import { newItemOps, shapeOps } from './ops';
+import { wallThick } from './openclash';
 import type { Pt } from './geometry';
 
 export const DOOR_COUNTER_NAME = 'Doors (not on walls)';
@@ -29,10 +30,11 @@ export function doorCountOps(ti: string, dwg: string, pg: number, p: Pt, door: s
   return r;
 }
 
-/** how close (sheet points) two marks of one door must be to be the same door: 0.5 m at the scale there, else 20 pt */
-export function sameDoorTol(m: QtoModel, dwg: string, pg: number, p: Pt): number {
-  const sc = scaleAt(m, dwg, pg, p);
-  return sc.sc ? 0.5 / sc.sc : 20;
+/** how far marks are from p, across and up-down each at its own scale; two of one door within `tol` are the same door: 0.5 m, or
+ *  20 sheet points where there is no scale */
+function measureAt(m: QtoModel, dwg: string, pg: number, p: Pt): { x: number; y: number; tol: number; m: boolean } {
+  const h = scaleAt(m, dwg, pg, p);
+  return h.sc ? { x: h.sc, y: h.scy ?? h.sc, tol: 0.5, m: true } : { x: 1, y: 1, tol: 20, m: false };
 }
 
 /**
@@ -40,19 +42,58 @@ export function sameDoorTol(m: QtoModel, dwg: string, pg: number, p: Pt): number
  * or counted with a door counter (a click twice, or Count by tag run twice).
  */
 export function doorCountRefusal(m: QtoModel, dwg: string, pg: number, p: Pt, door: string): string | null {
-  const tol = sameDoorTol(m, dwg, pg, p);
-  const tag = m.doorById.get(door)?.tag ?? 'That door';
-  const near = (q: Pt) => Math.hypot(q[0] - p[0], q[1] - p[1]) <= tol;
-  for (const o of m.openings) {
-    if (o.k !== 'door' || o.door !== door) continue;
-    const s = m.shapes.find((x) => x.id === o.sh);
-    if (s && s.dwg === dwg && s.pg === pg && near([o.x, o.y])) return `${tag} is already counted here, on the wall.`;
+  const tol = measureAt(m, dwg, pg, p).tol, tag = m.doorById.get(door)?.tag ?? 'That door';
+  const here = marksOf(m, dwg, pg, p, door).filter((x) => x.d <= tol);
+  return here.some((x) => x.wall) ? `${tag} is already counted here, on the wall.` : here.length ? `${tag} is already counted here.` : null;
+}
+
+interface DoorMark { id: string; d: number; wall: boolean; at: Shape }
+/** the marks of one door on a sheet, on walls and counted, the nearest to p first (d: as measureAt) */
+function marksOf(m: QtoModel, dwg: string, pg: number, p: Pt, door: string): DoorMark[] {
+  const out: DoorMark[] = [], u = measureAt(m, dwg, pg, p), far = (q: Pt) => Math.hypot((q[0] - p[0]) * u.x, (q[1] - p[1]) * u.y);
+  for (const s of m.shapesByPage.get(pageKey(dwg, pg)) ?? []) {
+    if (s.k === 'pt') { if (s.door === door) out.push({ id: s.id, d: far(s.pts[0]), wall: false, at: s }); continue; }
+    if (m.itemById.get(s.ti)?.kind !== 'wall') continue;
+    for (const o of m.openingsByShape.get(s.id) ?? []) if (o.k === 'door' && o.door === door) out.push({ id: o.id, d: far([o.x, o.y]), wall: true, at: s });
   }
-  for (const s of m.shapes) {
-    if (s.k !== 'pt' || s.door !== door || s.dwg !== dwg || s.pg !== pg) continue;
-    if (near(s.pts[0])) return `${tag} is already counted here.`;
+  return out.sort((a, b) => a.d - b.d);
+}
+
+/** v0.29 a door put on a wall where it was counted already, not on a wall: it would count twice. The mark it was counted with;
+ *  null: none, or one of the two is private (in no count) */
+export function countedByWall(m: QtoModel, wall: Shape, p: Pt, door: string): Shape | null {
+  return m.itemById.get(wall.ti)?.priv ? null : countedHere(m, wall.dwg, wall.pg, p, door);
+}
+/** …the same for a wall still being drawn: there is no shape of it yet */
+export function countedHere(m: QtoModel, dwg: string, pg: number, p: Pt, door: string): Shape | null {
+  const tol = measureAt(m, dwg, pg, p).tol;
+  return marksOf(m, dwg, pg, p, door).find((x) => !x.wall && x.d <= tol && !m.itemById.get(x.at.ti)?.priv)?.at ?? null;
+}
+/** the door `id` is the one at p (within "the same spot") */
+export const isDoorAt = (m: QtoModel, dwg: string, pg: number, p: Pt, door: string, id: string): boolean => marksOf(m, dwg, pg, p, door).some((x) => x.id === id && x.d <= measureAt(m, dwg, pg, p).tol);
+/** …that mark goes, and the door just put on the wall (`to`) stands for it: in the rooms beside it too */
+export const ontoWallOps = (m: QtoModel, mark: Shape, to: string): Op[] => [[mark.id, 'del', true], ...m.roomOpenings.filter((o) => o.wo === mark.id).map((o): Op => [o.id, 'wo', to])];
+
+/** v0.29 the same door a little further off (up to 1.5 m, or three times "the same spot" without a scale): perhaps the same one
+ *  counted twice - a mark of Count by tag stands on the text, not on the door. Said, not refused. Along a wall doors of
+ *  one type do stand side by side: for one put on a wall (`onWall`), another on a wall only within "the same spot" - the other leaf of a cavity wall */
+export function sameDoorNear(m: QtoModel, dwg: string, pg: number, p: Pt, door: string, onWall: boolean): { wall: boolean; m: number | null } | null {
+  const { tol, m: inM } = measureAt(m, dwg, pg, p);
+  const x = marksOf(m, dwg, pg, p, door).find((y) => (onWall && y.wall ? y.d <= tol : y.d > tol && y.d <= 3 * tol));
+  return x ? { wall: x.wall, m: inM ? x.d : null } : null;
+}
+
+/** v0.29 the measured wall nearest p, within half a metre of its face: how far it is (0: p is on it) */
+export function wallNear(m: QtoModel, dwg: string, pg: number, p: Pt): { shape: Shape; name: string; m: number } | null {
+  let best: { shape: Shape; name: string; m: number } | null = null;
+  const u = measureAt(m, dwg, pg, p), at = (q: Pt): Pt => [q[0] * u.x, q[1] * u.y];
+  if (u.m) for (const s of m.shapesByPage.get(pageKey(dwg, pg)) ?? []) {
+    const it = m.itemById.get(s.ti);
+    if (it?.kind !== 'wall' || s.k === 'pt') continue;
+    const n = nearestSeg({ k: s.k, pts: s.pts.map(at), b: s.b }, at(p)), d = Math.max(0, n.d - wallThick(m, it, s, n.seg) / 2);
+    if (d <= 0.5 && (!best || d < best.m)) best = { shape: s, name: it.name, m: d };
   }
-  return null;
+  return best;
 }
 
 /**

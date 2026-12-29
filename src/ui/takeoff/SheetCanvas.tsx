@@ -76,6 +76,9 @@ export interface OpeningMark {
  *  kept (true: one was being drawn). at: the point of the sheet under a point of the window */
 export interface SheetApi { keepShape: () => boolean; at: (clientX: number, clientY: number) => Pt; /** the keyboard back to the drawing */ focus: () => void }
 
+/** v0.29 a door / an opening before the click: what it does there, in full for the bar and short for the pointer. `near`: a
+ *  measured wall is close by, but it will not come off it; `edges`: the room edges it comes off */
+export interface PlaceHint { text: string; tip: string; near?: boolean; edges: { shape: string; seg: number; cut?: number }[] }
 export interface OtherCursor {
   w: string;
   name: string;
@@ -180,6 +183,22 @@ export interface SheetCanvasProps {
   /** v0.18 the Length tool (doors / openings go on plain lengths too: the bar says "line", not "wall") */
   plainLen?: boolean;
   onOpening?: (k: 'door' | 'open', at: { shape: string; p: Pt; client: [number, number]; drawing?: boolean }) => void;
+  // ---- v0.29 the Door tool: the place decides
+  /** a door clicked away from every wall is counted there (onOpening with shape '') */
+  countDoor?: boolean;
+  /** the bar's Door button, nothing being drawn: the Door tool */
+  onDoorTool?: () => void;
+  /** what the door / the opening does where the pointer is (`at`: the wall or edge it jumps onto): said before the click */
+  placeHint?: (k: 'door' | 'open', at: { shape: string | null; p: Pt } | null, raw: Pt) => PlaceHint | null;
+  /** v0.29 are the sides of this room's cut-outs walls? (doors and openings go on them) */
+  cutWalls?: (room: string) => boolean;
+  /** about the door just clicked, with what can be done about it */
+  doorNote?: { text: string; act?: { label: string; fn: () => void } } | null;
+  /** Esc: placing doors / openings stops */
+  onPlaceStop?: () => void;
+  /** "Also off the rooms beside it" */
+  alsoRooms?: { on: boolean; set: (on: boolean) => void } | null;
+  onFindTag?: () => void;
   /** doors and openings on the walls of this sheet: a gap across the wall from a to b, with its tag */
   openings?: OpeningMark[];
   /** segments picked in the segment table: highlighted */
@@ -408,6 +427,9 @@ export function SheetCanvas(p: SheetCanvasProps) {
   useEffect(() => () => clearTimeout(restoreT.current), []);
   /** walls: D / O pressed - the next click puts a door / another opening on a wall */
   const placing = useRef<'door' | 'open' | null>(null);
+  /** v0.29 what the bar says about the place under the pointer (written as the pointer moves, like `live`) */
+  const hereEl = useRef<HTMLSpanElement>(null);
+  const hereText = useRef('');
   // what the action bar shows (re-rendered only when the number of points / mode changes)
   const [bar, setBar] = useState<{ n: number; mode: string; msg: string | null; canRestore: boolean; resume: boolean; typed: string; arc: boolean; arcEnd: boolean; placing: 'door' | 'open' | null }>({ n: 0, mode: '', msg: null, canRestore: false, resume: false, typed: '', arc: false, arcEnd: false, placing: null });
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -1300,17 +1322,32 @@ export function SheetCanvas(p: SheetCanvasProps) {
       ctx.strokeRect(ax, ay, bx - ax, by - ay);
       ctx.restore();
     }
-    // D / O: where on which wall the door / opening would go
-    if (placing.current && hv) {
-      const at = wallAt(hv);
-      if (at) {
-        const [x, y] = toScreen(at.p);
-        ctx.save();
-        ctx.strokeStyle = placing.current === 'door' ? '#1864ab' : '#7a4fc4';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.stroke();
-        ctx.restore();
+    // D / O: where on which wall the door / opening would go (v0.29 a door on none: a dashed ring), and the room edges it comes off
+    const placeAt = placing.current && hv ? wallAt(hv) : null, hint = placing.current && hv ? pr.placeHint?.(placing.current, placeAt, hv) ?? null : null;
+    const placeColor = hint?.near ? '#b45309' : placing.current === 'door' ? '#1864ab' : '#7a4fc4';
+    if (placing.current) {
+      hereText.current = hint?.text ?? placeWords();
+      // (said by the note already, with what can be done about it)
+      if (hereText.current && pr.doorNote?.text.startsWith(hereText.current)) hereText.current = '';
+      if (hereEl.current) hereEl.current.textContent = hereText.current;
+      ctx.save();
+      ctx.strokeStyle = placeColor;
+      if (hint?.edges.length) {
+        ctx.beginPath();
+        for (const e of hint.edges) {
+          const s = pr.shapes.find((x) => x.id === e.shape), pts = e.cut ? s?.holes[e.cut - 1] : s?.pts;
+          if (s && pts?.[e.seg]) flatten([pts[e.seg], pts[(e.seg + 1) % pts.length]], [(!e.cut && s.b[e.seg]) || 0], false).map(toScreen).forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        }
+        ctx.globalAlpha = 0.45; ctx.lineWidth = 6; ctx.stroke();
+        ctx.globalAlpha = 1;
       }
+      if (placeAt || hint) {
+        const [x, y] = toScreen(placeAt?.p ?? hv!);
+        ctx.lineWidth = 2.5;
+        if (!placeAt) ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.arc(x, y, placeAt ? 7 : 10, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.restore();
     }
     // v0.16 picking edges (shadow gap / open edge): the edges with the flag now, and the one under the pointer
     const ep = pr.edgePick;
@@ -1461,7 +1498,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     }
     if (hv && placing.current && !lp) {
       const [x, y] = toScreen(hv);
-      label(ctx, `click on the ${placeOn()} where the ${placing.current === 'door' ? 'door' : 'opening'} is`, x + 16, y + 14, placing.current === 'door' ? '#1864ab' : '#7a4fc4', 'left');
+      label(ctx, hint?.tip ?? placeWords(), x + 16, y + 14, placeColor, 'left');
     }
     // other people's pointers on this sheet
     for (const o of pr.others) {
@@ -2276,6 +2313,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     const tol = 16 / view.current.s;
     // (how far outside the wall: on a band, anywhere across it counts as on it)
     let best = tol, hit: { shape: string | null; p: Pt } | null = null;
+    const voids: [Pt[], string][] = [];
     const near = (path: Pt[], closed: boolean, shape: string | null, band = 0) => {
       const n = path.length;
       for (let i = 0; i < (closed ? n : n - 1); i++) {
@@ -2298,7 +2336,10 @@ export function SheetCanvas(p: SheetCanvasProps) {
       const t = tol + band;
       if (s.box.x0 - t > raw[0] || s.box.x1 + t < raw[0] || s.box.y0 - t > raw[1] || s.box.y1 + t < raw[1]) continue;
       near(s.flat, s.k === 'poly', s.id, band);
+      // (v0.29 the sides of a cut-out; a void's only where no wall is near: said why not)
+      if (kind === 'room') for (const h of s.holes) if (pr.cutWalls?.(s.ti)) near(h, true, s.id); else voids.push([h, s.id]);
     }
+    if (!hit) for (const [h, id] of voids) near(h, true, id);
     return hit;
   };
   const openingAt = (raw: Pt): string | null => {
@@ -2346,6 +2387,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
   /** the bar's Door / Opening: a room outline being drawn is kept first (the door goes on it) */
   const togglePlace = (k: 'door' | 'open') => {
     const pr = props.current;
+    if (k === 'door' && pr.countDoor && !pts.current.length && placing.current !== k) { pr.onDoorTool?.(); return; }
     if (pr.roomDoor && !pr.wallMode && pts.current.length && placing.current !== k) {
       if (pr.tool !== 'area' || pts.current.length < 3) { message('Finish the outline first (3 nodes or more), then D / O'); return; }
       if (!finish()) return;
@@ -2353,14 +2395,15 @@ export function SheetCanvas(p: SheetCanvasProps) {
     setPlacing(placing.current === k ? null : k);
   };
   /** what a door goes on: a wall, or (v0.16) a room's edge */
-  const placeOn = () => (props.current.roomDoor && !props.current.wallMode ? 'room’s edge' : 'wall');
+  const placeOn = () => (props.current.roomDoor && !props.current.wallMode ? 'room’s edge' : props.current.plainLen ? 'length or the wall' : 'wall');
+  const placeWords = () => `Click ${placing.current === 'door' && props.current.countDoor ? '' : `on the ${placeOn()} `}where the ${placing.current === 'door' ? 'door' : 'opening'} is`;
   /** the click of D / O: the door / opening goes on that wall; a wall being drawn is saved first and goes on */
   const placeOpening = (raw: Pt, client: [number, number]) => {
     const pr = props.current;
     const k = placing.current!;
     const at = wallAt(raw);
-    if (!at) { message(`Click on ${placeOn() === 'wall' ? 'a wall' : 'an edge of the room'} to put the ${k === 'door' ? 'door' : 'opening'} on — Esc to stop`); return; }
-    let shape = at.shape;
+    if (!at && !(k === 'door' && pr.countDoor)) { message(`Click on ${pr.roomDoor && !pr.wallMode ? 'an edge of the room' : pr.plainLen ? 'a length or a wall' : 'a wall'} to put the ${k === 'door' ? 'door' : 'opening'} on — Esc to stop`); return; }
+    let shape = at ? at.shape : '';
     if (shape === null) {
       // on the wall being drawn: what is drawn so far is saved (the door needs a wall to sit on), and the
       // drawing goes on from the same point - finishing later saves the rest onto the same wall
@@ -2375,11 +2418,13 @@ export function SheetCanvas(p: SheetCanvasProps) {
         shape = id;
       }
       redoPts.current = [];
+      // (v0.29 the door is put on the wall as it is now: is it counted here already, which rooms are beside it)
+      flushSync(() => {});
     }
     // (v0.16.1 a wall / outline being drawn goes on after the door: the caller doesn't keep door placing on then)
     const drawingNow = pts.current.length > 0;
     setPlacing(null);
-    pr.onOpening?.(k, { shape, p: at.p, client, drawing: drawingNow });
+    props.current.onOpening?.(k, { shape, p: at?.p ?? raw, client, drawing: drawingNow });
   };
 
   // ---------- point editing while drawing ----------
@@ -3080,6 +3125,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       hoverGhost.current = !v && !hs && pr.onGhost ? ghostUnder(pr.ghosts, raw) : null;
       hoverSpot.current = !v && !hs && !hoverGhost.current ? spotUnder(fv(), raw) : null;
       if (hoverGhost.current || hoverSpot.current) c = 'pointer';
+      if (placing.current) c = 'crosshair';
       if (c !== cursor) setCursor(c);
       if ((hs?.id ?? null) !== hoverShape.current) { hoverShape.current = hs?.id ?? null; }
       const g = v && !v.mid ? { id: v.s.id, ring: v.ring, idx: v.idx } : null;
@@ -3393,7 +3439,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       consume();
       if (menuRef.current) { setMenu(null); return; }
       if (gripLen.current) { gripLen.current = null; syncBar(); redrawTop(); return; }
-      if (placing.current) { setPlacing(null); return; }
+      if (placing.current) { setPlacing(null); pr.onPlaceStop?.(); return; }
       if (drag.current) { drag.current = null; again.current = null; snapHit.current = null; redraw(); return; }
       if (imgSel.current && !pts.current.length) { imgSel.current = null; redraw(); return; }
       if (pr.edgeSel && pr.onEdgeSel && !pts.current.length) { pr.onEdgeSel(null); return; }
@@ -3404,7 +3450,10 @@ export function SheetCanvas(p: SheetCanvasProps) {
       return;
     }
     if ((k === 'Backspace' || k === 'Delete') && (pts.current.length || arcEnd.current)) { consume(); undoPoint(); return; }
-    // walls: D = a door, O = another opening (the next click on a wall puts it there)
+    // (v0.29 placing doors / openings: the last one back, as the Count tool does - never what is selected: the wall itself went)
+    if ((k === 'Backspace' || k === 'Delete') && placing.current) { consume(); pr.onUndoCount(); return; }
+    // walls: D = a door, O = another opening (the next click on a wall puts it there; v0.29 D with nothing being drawn is the
+    // Door tool, picked as the other tools are: by the app)
     // (v0.16 rooms: the same keys put one on a room's edge - while drawing its outline, or with one selected)
     const doorKey = !pr.readOnly && !e.altKey && !e.shiftKey && (k === 'd' || k === 'D' || k === 'o' || k === 'O');
     if (doorKey && pr.roomDoor && !pr.wallMode && ['area', 'select', 'rect', 'circle'].includes(pr.tool)) {
@@ -3423,9 +3472,9 @@ export function SheetCanvas(p: SheetCanvasProps) {
       return;
     }
     // (v0.18 the Length tool: D puts a door on the length; O stays its Circle shape - an opening: the bar's button)
-    if (pr.wallMode && doorKey && ['line', 'select', 'rect', 'circle'].includes(pr.tool) && !(pr.plainLen && (k === 'o' || k === 'O') && !placing.current)) {
+    const want = k === 'd' || k === 'D' ? 'door' : 'open';
+    if (pr.wallMode && doorKey && ['line', 'select', 'rect', 'circle'].includes(pr.tool) && (want === 'door' ? pr.plainLen || pts.current.length || placing.current === want : !pr.plainLen || placing.current)) {
       consume();
-      const want = k === 'd' || k === 'D' ? 'door' : 'open';
       const chip = want === 'door' ? pr.doorChip : pr.openChip;
       if (placing.current === want && chip) { chip.onChange(chooserAt()); return; }
       setPlacing(placing.current === want ? null : want);
@@ -3680,7 +3729,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
   }, [antsOn]);
   useEffect(() => { if (!p.wallMode && !p.roomDoor && placing.current) setPlacing(null); }, [p.wallMode, p.roomDoor]);
   // v0.16 rooms: placing asked for by a room step; picking edges started / ended
-  useEffect(() => { if (p.armPlace && !p.readOnly) setPlacing(p.armPlace.k); }, [p.armPlace?.token]);
+  useEffect(() => { if (p.armPlace) { if (!p.readOnly) setPlacing(p.armPlace.k); } else if (placing.current) setPlacing(null); }, [p.armPlace?.token]);
   useEffect(() => { hoverEdge.current = null; redraw(); }, [p.edgePick]);
   useEffect(() => { redraw(); }, [p.edgeSel?.shape, p.edgeSel?.seg]);
   // continue a line from its last point (v0.17: any line / outline from a node - new nodes after it, the rest kept)
@@ -3807,7 +3856,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
           {drawingTool && <MoreKeys tool={tool} back={() => cv.current?.focus()} />}
           {bar.resume && <span className="tip">{p.wallMode && !p.plainLen ? 'continuing the wall' : 'continuing the line'}</span>}
           {/* (v0.16.1 placing doors from Select - on walls already drawn: the bar says which door, ▾ = another) */}
-          {bar.placing === 'door' && p.doorChip && tool === 'select' && <button data-doorchip className="doorchip" title="The door each click puts on a wall - click to choose another" onClick={(e) => p.doorChip!.onChange([e.clientX - 40, e.clientY - 300])}>{p.doorChip.tag} ▾</button>}
+          {bar.placing === 'door' && p.doorChip && tool === 'select' && <button data-doorchip className="doorchip" title="The door each click places - click to choose another" onClick={(e) => p.doorChip!.onChange([e.clientX - 40, e.clientY - 300])}>{p.doorChip.tag} ▾</button>}
           {bar.placing === 'open' && p.openChip && tool === 'select' && <button data-openchip className="doorchip" title="The opening each click puts on a wall - click for another size" onClick={(e) => p.openChip!.onChange([e.clientX - 40, e.clientY - 300])}>{p.openChip.tag} ▾</button>}
           {((p.wallMode && (tool === 'line' || tool === 'rect' || tool === 'circle')) || (p.roomDoor && !p.wallMode && (tool === 'area' || tool === 'rect' || tool === 'circle'))) && (
             <span className="segmode" title="Doors and other openings on the wall: press the key, then click on the wall">
@@ -3818,7 +3867,17 @@ export function SheetCanvas(p: SheetCanvasProps) {
               {p.onOpenEdges && p.roomDoor && !p.wallMode && <button data-place="edge" title="Click the room’s edges that have no wall (an open kitchen…)" onClick={() => { keepOrDrop('tool'); p.onOpenEdges?.(); }}>Open edge (no wall)</button>}
             </span>
           )}
-          {bar.placing && !bar.msg && <span className="msg" title="Esc = back">Click on the {placeOn()} where the {bar.placing === 'door' ? 'door' : 'opening'} is · Esc = back</span>}
+          {bar.placing && p.alsoRooms && !(p.roomDoor && !p.wallMode) && (
+            <label className="check tp" data-alsorooms title="Off the finishes of the rooms on both sides too. It is counted once.">
+              <input type="checkbox" checked={p.alsoRooms.on} onChange={(e) => { p.alsoRooms!.set(e.target.checked); cv.current?.focus(); }} /> Also off the rooms beside it
+            </label>
+          )}
+          {bar.placing === 'door' && p.onFindTag && <button className="bb" data-findtag onClick={() => p.onFindTag!()} title="Find a door’s tag written on this sheet and count every one, after a look">Find all by tag <kbd>T</kbd></button>}
+          {bar.placing && !bar.msg && <span className="tip">Esc = back</span>}
+          {bar.placing && !bar.msg && <span className="msg here" data-placehint ref={hereEl}>{hereText.current}</span>}
+          {p.doorNote && (bar.placing || n > 0) && (
+            <span className="msg here" data-doornote>{p.doorNote.text} {p.doorNote.act && <button className="bb" onClick={() => { p.doorNote!.act!.fn(); cv.current?.focus(); }}>{p.doorNote.act.label}</button>}</span>
+          )}
         </div>
       )}
       {menu && (

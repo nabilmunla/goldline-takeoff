@@ -522,7 +522,7 @@ export function DoorScheduleDialog({ model, readOnly, noLink, onCommit, onLink, 
   const sub = (l: DoorRow[]) => l.reduce((n, d) => n + subframeTotal(model, d.id), 0);
 
   return (
-    <Modal wide cls="doorsched" title="Door schedule" onClose={onClose} sub={<>Each door placed on a wall (<kbd>D</kbd> while measuring a wall) - or counted where there is no wall with the Count tool's <kbd>D</kbd> - takes its size from here: the structural opening comes off the wall and carries the lintel; without one, the clear opening is used. Change a size here and every door with that tag follows.</>}>
+    <Modal wide cls="doorsched" title="Door schedule" onClose={onClose} sub={<>Each door placed with <kbd>D</kbd> - on a wall, or counted where there is none - takes its size from here: the structural opening comes off the wall and carries the lintel; without one, the clear opening is used. Change a size here and every door with that tag follows.</>}>
       <SchedTabs tab="doors" onTab={onTab} />
       <div className="dsched-bar">
         <input className="input sm" placeholder="Find a door" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -799,7 +799,7 @@ function DoorImport({ model, files, onBack, onCommit }: { model: QtoModel; files
  * Where a door / an opening was clicked on a wall: pick the door's tag (type to find it, or a new tag
  * to add it to the schedule), or give an opening's size. Opens at the click.
  */
-export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, room, counter, conc, next, sizes = [], also = [] }: {
+export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, room, counter, conc, next, sizes = [], also = [], alsoOn = false }: {
   /** v0.25 on a concrete wall: no lintel over it */
   conc?: boolean;
   k: 'door' | 'open';
@@ -815,9 +815,10 @@ export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, 
   next?: boolean;
   /** v0.25.0 (S1) the sizes used last: a click takes one */
   sizes?: OpenSize[];
-  /** v0.25.0 (S2) the rooms beside the wall here: ticked, the door / opening corrects their finishes too */
+  /** v0.25.0 (S2) the rooms beside it here: ticked, the door / opening corrects their finishes too. `alsoOn`: as ticked on the bar */
   also?: { shape: string; name: string }[];
-  /** v0.16.1 a door counted with the Count tool (not on a wall): counted in the schedule, no lintel */
+  alsoOn?: boolean;
+  /** v0.16.1 a door that is on no wall: counted in the schedule, no lintel */
   counter?: boolean;
   /** v0.16: in a room - it corrects the room's finishes only (no lintel); an opening has a sill */
   room?: boolean;
@@ -830,7 +831,7 @@ export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, 
   const [nh, setNh] = useState(mmOf(current?.h));
   const [ns, setNs] = useState(mmOf(current?.sill));
   // (v0.25.3 off until ticked: a door on a wall is the wall's alone, as in 0.24)
-  const [alsoIn, setAlsoIn] = useState<string[]>([]);
+  const [alsoIn, setAlsoIn] = useState<string[]>(() => (alsoOn ? also.map((r) => r.shape) : []));
   const box = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLInputElement>(null);
   // opened by a click on the drawing: the click's own mousedown gives the drawing the keyboard after
@@ -944,12 +945,12 @@ export function OpeningPicker({ k, at, model, current, onClose, onDoor, onOpen, 
           </>
         )}
         {also.length > 0 && (
-          <div className="opick-also" data-alsoin title="It corrects the finishes of these rooms. It is counted once, on the wall.">
+          <div className="opick-also" data-alsoin title="It corrects the finishes of these rooms. It is counted once.">
             <span>Also in</span>
             {also.map((r) => <label key={r.shape} className="check tp"><input type="checkbox" checked={alsoIn.includes(r.shape)} onChange={(e) => setAlsoIn(e.target.checked ? [...alsoIn, r.shape] : alsoIn.filter((x) => x !== r.shape))} /> {r.name}</label>)}
           </div>
         )}
-        {counter ? <p className="hint">Not on a wall (core, partition): counted in the door schedule, no lintel. The next clicks count the same door.</p> : room ? (k === 'door' ? <p className="hint">In a room: it corrects the room’s finishes only, never a door count.</p> : null) : conc ? null : <label className="check tp"><input type="checkbox" checked={lint} onChange={(e) => setLint(e.target.checked)} /> Lintel over it</label>}
+        {counter ? <p className="hint">Not on a wall: counted in the door schedule, nothing comes off a wall, no lintel.</p> : room ? (k === 'door' ? <p className="hint">In a room: it corrects the room’s finishes only, never a door count.</p> : null) : conc ? null : <label className="check tp"><input type="checkbox" checked={lint} onChange={(e) => setLint(e.target.checked)} /> Lintel over it</label>}
         <div className="opick-act">
           <button className="btn sm" onClick={onClose}>Cancel <kbd>Esc</kbd></button>
           {k === 'open' && <button className="btn sm primary" disabled={!okSize} onClick={doOpen}>{current ? 'Save' : next ? 'Use it' : 'Put it here'} <kbd>↵</kbd></button>}

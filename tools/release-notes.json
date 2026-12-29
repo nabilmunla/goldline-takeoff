@@ -1,4 +1,15 @@
 {
+  "0.29.0": [
+    "One Door tool: press D from any tool, or Door on the tool bar, and click where the door is. On or near a measured wall it jumps onto the wall, is counted and comes off it. Anywhere else it is just counted.",
+    "The bar says before the click what the door will do, and how far the nearest wall is when you are just beside it. The first time it asks which door; after that each click places the door named on the bar, and D again picks another.",
+    "“Also off the rooms beside it”, on the bar: the door comes off the finishes of the rooms on both sides too. Off until you tick it.",
+    "No door twice without a word: the same door within about half a metre is refused, or the bar offers to move it onto the wall (unless it is not yours to change or has another Repeat ×N). One up to 1.5 m away is placed, and the bar asks if it is the same door, unless both are on walls.",
+    "The Door button on the Count bar is gone: D does it now. Find all by tag is on the door bar. Doors already placed stay as they are, and so do their figures.",
+    "With the Room tool or a room selected, D still means that room's finishes only, not counted. With the Length tool it comes off the length, not counted.",
+    "Doors and openings now go on the sides of a cut-out too, where those count as wall, and come off that room's finishes. A void has no wall: a door on it is refused, and the bar says why. A PC still on 0.28.1 or older shows such a door on the room's nearest outer wall, so update every PC.",
+    "The question \"This needs version 0.25 on every PC\" is gone. It came back at every room until Go on was pressed. As before, a PC on 0.24 or older can only look at a project that uses something it would count wrongly, such as the sides of a column, until it is updated.",
+    "Backspace while placing doors or openings takes back the last one placed. With a wall selected it deleted the wall before."
+  ],
   "0.28.1": [
     "Drawing quickly: a corner clicked before Goldline had found the line under it could stay beside that line. Your click still goes in at once, and the corner now moves onto the line just after. It works for areas, lines, cut-outs, rectangles, circles, the ruler and the scale.",
     "Finishing a shape right at its last click (Enter, Esc, double-click, Space, Finish): the last corner goes onto its line first. If you take another tool in that moment, it stays where you clicked.",

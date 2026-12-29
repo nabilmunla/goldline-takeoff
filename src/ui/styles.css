@@ -2299,6 +2299,10 @@ table.qtbl.bytag td, table.qtbl.bytag th { padding: 3px 5px; }
 
 /* v0.16.1 the door the next click places / counts (bar under the drawing) */
 .doorchip { font-weight: 650; color: #1864ab; border: 1px solid color-mix(in srgb, #1864ab 45%, transparent); border-radius: 6px; background: color-mix(in srgb, #1864ab 8%, var(--paper)); padding: 0 7px; height: 24px; cursor: pointer; white-space: nowrap; }
+/* v0.29 what the click will do, and the question about the last one: a line of its own, so the bar doesn't jump as the pointer moves */
+.sheetcanvas .qto-bar .msg.here { flex: none; width: 0; min-width: 100%; text-align: center; padding: 0 8px; }
+.sheetcanvas .qto-bar .msg.here:empty { display: none; }
+.sheetcanvas .qto-bar.on .check { color: inherit; }
 .doorchip:hover { background: color-mix(in srgb, #1864ab 16%, var(--paper)); }
 :root[data-theme='dark'] .doorchip { color: #74c0fc; border-color: color-mix(in srgb, #74c0fc 45%, transparent); }
 /* (the sheet bar on a narrow centre - 1366 px with both panels: the long labels go first, every button stays) */

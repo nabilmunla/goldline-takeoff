@@ -72,7 +72,7 @@ export function filterView(x: CanvasFilter | null | undefined): FilterView | nul
     markShown: (id) => {
       if (f.what) return f.what.has('door');
       // (People, Show only this, Headings: with the wall or the room it is on)
-      if (!onShape) { onShape = new Map(); for (const [sh, l] of m.openingsByShape) for (const o of l) onShape.set(o.id, sh); for (const s of m.shapes) byId.set(s.id, s); }
+      if (!onShape) { onShape = new Map(); for (const l of m.openingsByShape.values()) for (const o of l) onShape.set(o.id, o.sh); for (const s of m.shapes) byId.set(s.id, s); }
       const s = byId.get(onShape.get(id) ?? '');
       return !s || shown(s);
     },

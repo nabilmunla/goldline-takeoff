@@ -18,15 +18,19 @@ export function stretches(m: M, s: Shape): { of: number[]; at: number[]; len: nu
   const lens = raw as number[], n = lens.length, N = s.pts.length;
   const isOpen = (i: number) => edgeFlags(s.sg[i]).open;
   const dir = (i: number): Pt => { const a = s.pts[i], b = s.pts[(i + 1) % N], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; };
+  // (v0.29 a round cut-out is kept as short sides: a door goes on past their corners)
+  const straight = s.id.includes('#') ? 0.94 : 0.9999;
   const goesOn = (i: number) => {
     const j = i ? i - 1 : s.k === 'poly' ? n - 1 : -1;
     if (j < 0 || s.b[i] || s.b[j] || isOpen(i) !== isOpen(j)) return false;
     const p = dir(j), q = dir(i);
-    return p[0] * q[0] + p[1] * q[1] > 0.9999;
+    return p[0] * q[0] + p[1] * q[1] > straight;
   };
   const of = new Array<number>(n).fill(-1), at = new Array<number>(n).fill(0), len: number[] = [];
+  // (round all the way: from its first corner)
+  const round = lens.every((_, i) => goesOn(i));
   for (let i0 = 0; i0 < n; i0++) {
-    if (goesOn(i0)) continue;
+    if (round ? i0 > 0 : goesOn(i0)) continue;
     let i = i0, T = 0;
     do { of[i] = len.length; at[i] = T; T += lens[i]; i = (i + 1) % n; } while (of[i] < 0 && goesOn(i));
     len.push(T);

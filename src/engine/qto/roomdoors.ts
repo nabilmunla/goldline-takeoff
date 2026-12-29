@@ -3,10 +3,11 @@
 // click. What is taken over is an opening of the room: it corrects the room's finishes and counts nowhere (model.ts keeps it in
 // `roomOpenings`: no door count, no lintel, no subframe). Pure; every change is the caller's one commit.
 import type { Op } from '../types';
-import { doorTagKey, isConcWall, nearestSeg, openingSize, pageKey, scaleAt, wallTypeOf, type Opening, type QtoModel, type Shape, type TItem } from './model';
+import { cutFace, doorTagKey, isConcWall, nearestSeg, openingSize, openingsOf, pageKey, scaleAt, wallTypeOf, type Opening, type QtoModel, type Shape, type TItem } from './model';
 import { dist, segDist, type Pt } from './geometry';
 import { edgeFlags } from './rooms';
 import { roomOpeningOps } from './roomops';
+import { roomDoorRefusal } from './roomdraw';
 
 export interface BesideOpening {
   /** the door / opening on the wall */
@@ -90,6 +91,12 @@ export function openingsBeside(m: QtoModel, roomId: string): BesideOpening[] {
   const priv = !!m.itemById.get(roomId)?.priv;
   const outlines = (m.shapesByItem.get(roomId) ?? []).filter((s) => s.k === 'poly');
   if (!outlines.length) return [];
+  /** v0.29 the side of a cut-out it is beside, where those are walls */
+  const cutEdge = (s: Shape, p: Pt, dir: Pt, tol: number, past: number) => {
+    if (!m.fin.roomById.get(roomId)!.cfw) return null;
+    const l = s.holes.flatMap((_, i) => onEdge(cutFace(s, i), p, dir, tol, past) ?? []).filter((e) => !roomDoorRefusal(m, s.id, e.at));
+    return l.sort((a, b) => a.d - b.d)[0] ?? null;
+  };
   const linked = new Set((m.fin.partsByRoom.get(roomId) ?? []).filter((p) => p.rk === 'link').map((p) => p.id));
   const found: (BesideOpening & { sc: number })[] = [];
   const add = (o: Opening, s: Shape, at: Pt, sc: number) => {
@@ -110,7 +117,7 @@ export function openingsBeside(m: QtoModel, roomId: string): BesideOpening[] {
       const tol = (widthOf(m, it, w, o.seg) / 2 + BESIDE) / sc;
       let beside = false;
       for (const s of rooms) {
-        const e = onEdge(s, p.p, p.dir, tol, PAST / sc);
+        const e = onEdge(s, p.p, p.dir, tol, PAST / sc) ?? cutEdge(s, p.p, p.dir, tol, PAST / sc);
         if (e) { beside = true; add(o, s, e.at, sc); }
       }
       // (linked to the room but drawn away from its edges: its door is the room's all the same, on the nearest edge)
@@ -124,7 +131,9 @@ export function openingsBeside(m: QtoModel, roomId: string): BesideOpening[] {
   const same = (a: { at: Pt; w: number | null }, b: { at: Pt; w: number | null }, sc: number) => dist(a.at, b.at) * sc < Math.max(a.w ?? 0, b.w ?? 0, 0.2) / 2;
   // (a door of the schedule before a plain opening at its place; then as they were placed)
   found.sort((a, b) => Number(b.o.k === 'door') - Number(a.o.k === 'door') || Number(!!b.o.door) - Number(!!a.o.door) || (a.o.id < b.o.id ? -1 : 1));
-  const has = outlines.flatMap((s) => (m.openingsByShape.get(s.id) ?? []).filter((o) => o.room).map((o) => ({ o, shape: s.id, at: [o.x, o.y] as Pt, ...openingSize(m, o), used: false })));
+  const has = outlines.flatMap((s) => openingsOf(m.openingsByShape, s).filter((o) => o.room).map((o) => ({ o, shape: s.id, at: [o.x, o.y] as Pt, ...openingSize(m, o),
+    // (v0.29 it stands for a door counted beside the room, not for one of a wall)
+    used: !!o.wo?.startsWith('sh:') })));
   const one: typeof found = [];
   for (const x of found) {
     if (one.some((y) => y.shape === x.shape && same(x, y, x.sc))) continue;

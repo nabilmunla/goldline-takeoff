@@ -685,7 +685,7 @@ export function RoomProps(p: RoomPropsP) {
               {o.k === 'open' ? (
                 <label className="rf-sill">sill <input className="input xs num" disabled={ro} defaultValue={f2(o.sill)} key={o.id + o.sill} onBlur={(e) => { const n = sillIn(e.target.value), own = model.roomOpenings.find((x) => x.id === o.id); if (n === undefined) e.target.value = f2(o.sill); else if ((n ?? 0) !== o.sill) p.onCommit([...(own ? ownOpeningOps(own) : []), ...setOpeningSillOps(o.id, n)], 'Opening sill'); }} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} /></label>
               ) : <span className="faint">door</span>}
-              {o.onOpen && <span className="bad" title="An open edge has no wall: not deducted">on an open edge</span>}
+              {o.onOpen && (o.cut ? <span className="bad" title="This side of the cut-out does not count as wall: not deducted">no wall there</span> : <span className="bad" title="An open edge has no wall: not deducted">on an open edge</span>)}
               {!ro && <button className="x" title="Remove" onClick={() => p.onCommit(removeRoomOpeningOps(o.id), 'Removed ' + (o.k === 'door' ? 'door' : 'opening') + ' from room')}>×</button>}
             </div>
           ))}

@@ -2,7 +2,7 @@
 // no rectangle then, and its corners go free). Areas, cut-outs, and rectangles measured as a length (a closed line).
 import type { Op } from '../types';
 import type { Pt } from './geometry';
-import type { QtoModel, Shape } from './model';
+import { cutId, type QtoModel, type Shape } from './model';
 import { replacePointsOps, vertexOps } from './ops';
 import { attachedShapes } from './roomops';
 
@@ -45,8 +45,7 @@ export function rectOps(m: QtoModel, s: Shape, ring: number, idx: number, p: Pt)
   if (!rectRing(s, ring)) return [];
   const old = ring === 0 ? s.pts : s.holes[ring - 1];
   const now = rectMove(old, idx, p);
-  if (ring > 0) return vertexOps({ ...s, holes: s.holes.map((h, i) => (i === ring - 1 ? now : h)) }, ring, idx, p);
-  const ops = vertexOps({ ...s, pts: now }, 0, idx, p);
+  const ops = ring > 0 ? vertexOps({ ...s, holes: s.holes.map((h, i) => (i === ring - 1 ? now : h)) }, ring, idx, p) : vertexOps({ ...s, pts: now }, 0, idx, p);
   // (a rectangle to a rectangle: everything on its sides goes the same way, across and up-down each in proportion)
   const a = old[idx % 4], c = old[(idx + 2) % 4];
   const to = (q: Pt): Pt => [c[0] + ((q[0] - c[0]) * (p[0] - c[0])) / (a[0] - c[0]), c[1] + ((q[1] - c[1]) * (p[1] - c[1])) / (a[1] - c[1])];
@@ -56,8 +55,8 @@ export function rectOps(m: QtoModel, s: Shape, ring: number, idx: number, p: Pt)
     return Math.min(Math.abs(q[0] - x0), Math.abs(q[0] - x1), Math.abs(q[1] - y0), Math.abs(q[1] - y1)) <= tol;
   };
   const r2 = (x: number) => Math.round(x * 100) / 100;
-  for (const o of m.openingsByShape.get(s.id) ?? []) { const q = to([o.x, o.y]); ops.push([o.id, 'x', r2(q[0])], [o.id, 'y', r2(q[1])]); }
-  if (m.itemById.get(s.ti)?.kind === 'room') for (const ln of attachedShapes(m, s)) {
+  for (const o of m.openingsByShape.get(cutId(s.id, ring)) ?? []) { const q = to([o.x, o.y]); ops.push([o.id, 'x', r2(q[0])], [o.id, 'y', r2(q[1])]); }
+  if (!ring && m.itemById.get(s.ti)?.kind === 'room') for (const ln of attachedShapes(m, s)) {
     if (ln.k !== 'line' || !ln.pts.some((q) => on(q, 0.5))) continue;
     ops.push(...replacePointsOps(ln, ln.pts.map((q) => (on(q, 0.5) ? to(q) : q)), ln.b));
   }

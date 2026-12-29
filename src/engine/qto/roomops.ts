@@ -4,13 +4,13 @@
 import { generateKeyBetween } from 'fractional-indexing';
 import { randomId } from '../ids';
 import type { Op } from '../types';
-import { nearestSeg, type Opening, type QtoModel, type Shape, type TItem } from './model';
+import { cutAt, nearestSeg, openingsOf, type Opening, type QtoModel, type Shape, type TItem } from './model';
 import { withRoomDefaults } from './defaults';
 import { pieceSetOps } from './pieces';
 import type { Pt } from './geometry';
 import { addHoleOps, copyShapesOps, newItemOps, geomTagsOps, tagsOf, nextColor, openingOps, shapeOps } from './ops';
 import { outlinesOfRoom, repeatsWithRoom } from './elsewhere';
-import { ROOM_SETTING_FIELDS, CODE_FIELDS, LEN_FIELDS, FIN_CATS, EDGE_OPEN, EDGE_GAP, edgeFlags, withEdgeFlag, type FinCat, type RoomPart, type Room, type RoomSettings } from './rooms';
+import { ROOM_SETTING_FIELDS, CODE_FIELDS, LEN_FIELDS, FIN_CATS, EDGE_OPEN, EDGE_GAP, edgeFlags, withEdgeFlag, cutSideRefusal, type FinCat, type RoomPart, type Room, type RoomSettings } from './rooms';
 
 const lenVal = (v: unknown): number | null => {
   if (v === null || v === undefined || v === '') return null;
@@ -188,13 +188,14 @@ export function setEdgeOps(s: Shape, segs: number[], flag: 'open' | 'gap', on: b
   return changed ? geomTagsOps(s, sg) : [];
 }
 
-/** a door (from the schedule) or an opening placed in a room - refused on an open edge */
+/** a door (from the schedule) or an opening placed in a room - on its outline, or (v0.29) on the side of a cut-out; refused where there is no wall */
 export function roomOpeningOps(m: QtoModel, shapeId: string, o: { k: 'door' | 'open'; x: number; y: number; door?: string | null; tag?: string; w?: number | null; h?: number | null; sill?: number | null; wo?: string }): { id: string; ops: Op[] } | { error: string } {
   const s = m.shapes.find((x) => x.id === shapeId);
   if (!s || m.itemById.get(s.ti)?.kind !== 'room' || s.k !== 'poly') return { error: 'Place it on a room’s outline.' };
-  const seg = nearestSeg(s, [o.x, o.y]).seg;
-  if (edgeFlags(s.sg[seg]).open) return { error: 'This edge is open (no wall): doors and openings go on wall edges only.' };
-  const r = openingOps({ sh: shapeId, x: o.x, y: o.y, k: o.k, door: o.door ?? null, tag: o.tag ?? '', w: o.w ?? null, h: o.h ?? null, lint: true, sill: o.k === 'open' ? lenVal(o.sill) : null });
+  const cut = cutAt(s, [o.x, o.y])?.cut, why = cut ? cutSideRefusal(m, s, cut, [o.x, o.y]) : null;
+  if (why) return { error: why };
+  if (!cut && edgeFlags(s.sg[nearestSeg(s, [o.x, o.y]).seg]).open) return { error: 'This edge is open (no wall): doors and openings go on wall edges only.' };
+  const r = openingOps({ sh: shapeId, x: o.x, y: o.y, k: o.k, door: o.door ?? null, tag: o.tag ?? '', w: o.w ?? null, h: o.h ?? null, lint: true, sill: o.k === 'open' ? lenVal(o.sill) : null, cut });
   return o.wo ? { ...r, ops: [...r.ops, [r.id, 'wo', o.wo]] } : r;
 }
 export const setOpeningSillOps = (id: string, sill: number | null): Op[] => [[id, 'sill', lenVal(sill)]];
@@ -551,7 +552,7 @@ export function deleteRoomOps(m: QtoModel, roomId: string): Op[] {
   const ops: Op[] = [[roomId, 'del', true]];
   for (const s of m.shapesByItem.get(roomId) ?? []) {
     ops.push([s.id, 'del', true]);
-    for (const o of m.openingsByShape.get(s.id) ?? []) ops.push([o.id, 'del', true]);
+    for (const o of openingsOf(m.openingsByShape, s)) ops.push([o.id, 'del', true]);
   }
   for (const pid of m.roomParts.get(roomId) ?? []) {
     ops.push([pid, 'del', true]);

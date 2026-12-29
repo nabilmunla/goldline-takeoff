@@ -5,7 +5,7 @@ import { crc32hex } from '../crc32';
 import { ID_SALT } from '../legacy';
 import type { Op } from '../types';
 import { toFlat, hasArcs, splitArc, dist, type Pt } from './geometry';
-import { ITEM_COLORS, nearestSeg, doorTagKey, SK_KIND, tagOwn, withTagOwn, type SegOwn, type StructKind, type Kind, type QtoModel, type Shape, type ShapeKind, type Measure, type Opening, type TItem } from './model';
+import { ITEM_COLORS, nearestSeg, openingsOf, doorTagKey, SK_KIND, tagOwn, withTagOwn, type SegOwn, type StructKind, type Kind, type QtoModel, type Shape, type ShapeKind, type Measure, type Opening, type TItem } from './model';
 import type { Template } from './templates';
 import { layText, pieceSetOps } from './pieces';
 import { endOf, headingForGroup } from './headings';
@@ -160,7 +160,7 @@ export function moveShapesOps(shapes: Shape[], dx: number, dy: number, openings?
     ops.push(...geomOps(s, { moved: true, pts: shift(s.pts, dx, dy), holes: s.holes.map((h) => shift(h, dx, dy)) }));
     // (v0.25 a column placed from its mark and dragged on its own: put in its place by hand)
     if (s.mk && shapes.length === 1) ops.push([s.id, 'mk', false]);
-    for (const o of openings?.get(s.id) ?? []) ops.push([o.id, 'x', r2(o.x + dx)], [o.id, 'y', r2(o.y + dy)]);
+    for (const o of openingsOf(openings, s)) ops.push([o.id, 'x', r2(o.x + dx)], [o.id, 'y', r2(o.y + dy)]);
   }
   return ops;
 }
@@ -188,7 +188,7 @@ export function copyShapesOps(shapes: Shape[], to: { dwg: string; pg: number; rv
     if (s.xo) r.ops.push([r.id, 'xo', made?.get(s.xo) ?? s.xo]);
     made?.set(s.id, r.id);
     ops.push(...r.ops);
-    for (const o of openings?.get(s.id) ?? []) ops.push(...openingOps({ ...o, sh: r.id, x: o.x + dx, y: o.y + dy }).ops);
+    for (const o of openingsOf(openings, s)) ops.push(...openingOps({ ...o, sh: r.id, x: o.x + dx, y: o.y + dy }).ops);
     ids.push(r.id);
   }
   return { ids, ops };
@@ -404,7 +404,7 @@ export function deleteItemOps(m: QtoModel, ti: string): Op[] {
 }
 
 // ---- walls: doors and openings placed on them (v0.15)
-export function openingOps(o: Pick<Opening, 'sh' | 'x' | 'y' | 'k' | 'door' | 'tag' | 'w' | 'h' | 'lint'> & { sill?: number | null; ln?: boolean }): { id: string; ops: Op[] } {
+export function openingOps(o: Pick<Opening, 'sh' | 'x' | 'y' | 'k' | 'door' | 'tag' | 'w' | 'h' | 'lint'> & { sill?: number | null; ln?: boolean; cut?: number }): { id: string; ops: Op[] } {
   const id = 'op:' + randomId(10);
   return {
     id,
@@ -415,6 +415,8 @@ export function openingOps(o: Pick<Opening, 'sh' | 'x' | 'y' | 'k' | 'door' | 't
       ...(o.ln ? [[id, 'ln', true] as Op] : []),
       // (v0.16: an opening in a room has a sill - copies keep it)
       ...(o.sill ? [[id, 'sill', o.sill] as Op] : []),
+      // (v0.29 on the side of a cut-out)
+      ...(o.cut ? [[id, 'hl', true] as Op] : []),
     ],
   };
 }
