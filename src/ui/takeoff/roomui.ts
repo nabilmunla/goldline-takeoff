@@ -179,6 +179,7 @@ const FLAG_TEXT: Record<string, string> = {
   timesDiffer: 'A linked take-off has its own Times, not the room’s — it counts at face value.',
   doorOnOpen: 'A door or opening is on an open edge — not deducted.',
   doorOnVoid: 'A door or opening is on a cut-out’s side that is no wall — not deducted.',
+  doorAway: 'A door or opening counted beside this room was moved away. It still comes off here: remove it below if it is gone.',
   noOpenHeight: 'A door or opening has no height: it comes off the skirting only.',
   noSize: 'A door or opening has no size — not deducted.',
   noOutline: 'No outline drawn yet.',

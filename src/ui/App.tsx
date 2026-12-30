@@ -4,6 +4,7 @@ import { StartScreen, type HomeTab } from './StartScreen';
 import { TotalHead } from './FilledCopy';
 import { LoginScreen } from './LoginScreen';
 import { UserMenu, ChangePassword } from './Account';
+import { WhatsNew } from './WhatsNew';
 import { ProjectSession } from '../engine/session';
 import { accountsDir, adminSet, adminAtFn, getAccount, signInOps, rootsOf, totalHeadOf, setTotalHeadOps, trustedGet, loadAccountStore, CFG, type Account, type Roots } from '../engine/accounts';
 import { backupDirOf } from '../engine/backups';
@@ -524,6 +525,7 @@ function Shell(props: {
       {flash && !moved && <div className="verlock movebar ok" onClick={() => setFlash(null)}>{flash}</div>}
       <ProblemReports info={info} who={auth.account.username} dir={reportDir} redact={reportDir === auth.roots.team || reportDir === auth.roots.qto} />
       <WebReport words={[auth.account.name, auth.account.username, info.lastUsername ?? '', info.dataRoot ?? '', auth.roots.team, auth.roots.qto]} />
+      <WhatsNew own={info.version} />
       <CountAsk />
     </div>
     </TotalHead.Provider>

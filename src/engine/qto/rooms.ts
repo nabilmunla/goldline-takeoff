@@ -194,6 +194,8 @@ export interface RoomOpeningQ {
   sill: number;
   /** on an open edge: not deducted (an open edge has no wall) */
   onOpen: boolean;
+  /** v0.29.2 the counted door it stands for was moved away from it (or it from that one): it still comes off here */
+  away?: true;
   /** v0.29 on the side of a cut-out; `onOpen` then: that side is no wall (a void, or it lies on the room's edge) */
   cut?: number;
 }
@@ -218,7 +220,7 @@ export interface RoomQty {
   /** v0.18 a room with a Room height: its walls by the ceiling over them (lowest finish first); else empty */
   zones: WallZone[];
   /** 'over' (deductions larger than a finish), 'unscaled', 'mixed' (across a viewport edge), 'badHoles' (cut-outs
-   *  not deducted), 'noOutline', 'notArea' (a length drawn as the outline), 'doorOnOpen' (not deducted), 'doorOnVoid' (v0.29 on the side of a cut-out that is no wall: not deducted), 'noSize'
+   *  not deducted), 'noOutline', 'notArea' (a length drawn as the outline), 'doorOnOpen' (not deducted), 'doorOnVoid' (v0.29 on the side of a cut-out that is no wall: not deducted), 'doorAway' (v0.29.2 its counted door is somewhere else now: still deducted), 'noSize'
    *  (a door / opening without a size), 'noOpenHeight' (one with a width only), 'offOutline' (an additional length not along the outline), 'notDrawn',
    *  'noHeight', 'incompatible' (a linked take-off that can't go there), 'outsideRoom' (an area not inside the outline),
    *  'timesDiffer' (a linked take-off's own Times is not the room's: timesDiffer lists them), 'addOverlap' (deducted
@@ -515,7 +517,7 @@ function outlineOf(m: GeoModel, s: Shape): Outline {
     const sill = o.k === 'door' ? 0 : Math.max(0, o.sill ?? 0);
     const onOpen = !!open[o.seg];
     const tag = (o.k === 'door' ? (o.door ? m.doorById.get(o.door)?.tag : '') || o.tag || 'Door' : o.tag || 'Opening');
-    const q: RoomOpeningQ = { id: o.id, shape: o.sh, seg: o.seg, k: o.k, tag, w: z.w, h: z.h, sill, onOpen, ...(o.cut ? { cut: o.cut } : {}) };
+    const q: RoomOpeningQ = { id: o.id, shape: o.sh, seg: o.seg, k: o.k, tag, w: z.w, h: z.h, sill, onOpen, ...(o.cut ? { cut: o.cut } : {}), ...(o.away ? { away: true } : {}) };
     const c = posOn(m, g, o.seg, o.t, [o.x, o.y]);
     g.placed.push({ o, q, iv: z.w ? cyc(c - z.w / 2, z.w, T) : [], w: z.w, h: z.h, sill });
   }
@@ -845,6 +847,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
     else if (!x.w || !x.h) flags.add(x.w && !x.sill ? 'noOpenHeight' : 'noSize');
   }
   for (const q of onVoid) { openings.push(q); flags.add('doorOnVoid'); }
+  if (openings.some((q) => q.away)) flags.add('doorAway');
   const counted = (x: OpenGeo) => !x.q.onOpen && !!x.w;
   const withArea = (x: OpenGeo) => counted(x) && !!x.h;
   const opName = (x: OpenGeo) => x.q.tag + (x.w ? ' ' + f2(x.w) + (x.h ? ' × ' + f2(x.h) : '') : '') + (x.q.k === 'open' && x.sill ? ' sill ' + f2(x.sill) : '');

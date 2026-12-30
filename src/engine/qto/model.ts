@@ -316,6 +316,8 @@ export interface DoorRow {
   app: boolean;
 }
 
+/** how far from its counted door a room's door may be and still be the same one (m): across a thick wall, clicked a little off */
+const AWAY = 1;
 /** An opening placed on a wall shape */
 export interface Opening {
   id: string;
@@ -349,6 +351,9 @@ export interface Opening {
    *  then on that cut-out's sides, and it is in openingsByShape under cutId, not under the room's outline. 0.28 puts it on the
    *  outline's nearest edge: off the same finishes, unless they differ there */
   cut?: number;
+  /** v0.29.2 in a room, with `wo`: the counted door / opening and this one are no longer at one place (one of them was moved).
+   *  Said, not changed (Nabil, 30 Dec 2026) */
+  away?: true;
 }
 
 /** A heading in the take-off list (headings nest) */
@@ -1419,6 +1424,17 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
   // v0.25.3 a room's door that stands for one of the wall beside it: read from that one, so there is no copy to go out of date
   if (ofWalls.length) {
     const by = new Map([...m.openings, ...m.roomOpenings].map((o) => [o.id, o]));
+    const at = (id: string, f: string) => store.cell(id, f)?.s ?? '';
+    /** one of the two was moved since the room was given its door, and they are more than AWAY apart. (Not a wall linked to the room:
+     *  that one may be drawn anywhere) */
+    const movedAway = (o: Opening, w: Opening | undefined) => {
+      const mark = w ? undefined : shapeById.get(o.wo!), src = w ? shapeById.get(w.sh) : mark, room = shapeById.get(o.sh);
+      const p: Pt | undefined = w ? [w.x, w.y] : mark?.pts[0], born = at(o.id, 'sh');
+      if (!src || !room || !p || m.itemById.get(src.ti)?.rm === room.ti) return false;
+      if (!(at(o.wo!, w ? 'x' : 'p') > born || at(o.id, 'x') > born)) return false;
+      const sc = src.dwg === room.dwg && src.pg === room.pg ? scaleAt(m, room.dwg, room.pg, p).sc : null;
+      return !!sc && Math.hypot(p[0] - o.x, p[1] - o.y) * sc > AWAY;
+    };
     for (const o of ofWalls) {
       const w = by.get(o.wo!), sh = str(store.get(o.wo!, 'sh'));
       // (the wall's sill taken off since the room's was given: none; never given on the wall: the room's)
@@ -1426,6 +1442,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
       if (w) { o.k = w.k; o.door = w.door; o.tag = w.tag; o.w = w.w; o.h = w.h; o.uns = w.uns; o.sill = w.k === 'door' ? 0 : w.sill || (off ? 0 : o.sill); }
       // (not seen here and not deleted: on somebody's private wall, kept with its own size)
       else if ([o.wo!, sh, str(store.get(sh, 'ti'))].some((e) => store.get(e, 'del') === true)) continue;
+      if (movedAway(o, w)) o.away = true;
       m.roomOpenings.push(o);
       const on = cutId(o.sh, o.cut);
       (m.openingsByShape.get(on) ?? m.openingsByShape.set(on, []).get(on)!).push(o);

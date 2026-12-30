@@ -1,4 +1,8 @@
 {
+  "0.29.2": [
+    "After an update, a line at the bottom says so: “Updated to 0.29.2 · What’s new”. It opens the notes, goes by itself and comes once. What’s new is also in the menu under your name.",
+    "A door that is counted beside a room and also comes off it: when one of the two is moved more than 1 m from the other, the room’s door is marked “moved away” in the room’s panel. It still comes off the room until you remove it there."
+  ],
   "0.29.1": [
     "Fixes only, after a full bug hunt. Nothing new to learn, no button moved.",
     "Structure: a slab with its own steel ratio no longer counts steel in its listed openings. Openings listed for a raft or slab on grade also come off its waterproofing, blinding and polythene.",

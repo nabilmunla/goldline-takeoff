@@ -680,12 +680,13 @@ export function RoomProps(p: RoomPropsP) {
           <h5>Doors and openings{q && q.openings.length ? ` (${q.openings.length})` : ''}</h5>
           {q && q.openings.length === 0 && <p className="hint">They correct the room’s finishes only (never counted as doors). Doors come from the door schedule.</p>}
           {q?.openings.map((o) => (
-            <div key={o.id} className={'rf-door' + (o.onOpen ? ' bad' : '')} data-opening={o.id}>
+            <div key={o.id} className={'rf-door' + (o.onOpen || o.away ? ' bad' : '')} data-opening={o.id}>
               <span className="fn"><b>{o.tag}</b> {o.w ? f2(o.w) : '?'} × {o.h ? f2(o.h) : '?'}</span>
               {o.k === 'open' ? (
                 <label className="rf-sill">sill <input className="input xs num" disabled={ro} defaultValue={f2(o.sill)} key={o.id + o.sill} onBlur={(e) => { const n = sillIn(e.target.value), own = model.roomOpenings.find((x) => x.id === o.id); if (n === undefined) e.target.value = f2(o.sill); else if ((n ?? 0) !== o.sill) p.onCommit([...(own ? ownOpeningOps(own) : []), ...setOpeningSillOps(o.id, n)], 'Opening sill'); }} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} /></label>
               ) : <span className="faint">door</span>}
               {o.onOpen && (o.cut ? <span className="bad" title="This side of the cut-out does not count as wall: not deducted">no wall there</span> : <span className="bad" title="An open edge has no wall: not deducted">on an open edge</span>)}
+              {o.away && <span className="bad" title="The counted door or opening it stands for is somewhere else now. It still comes off this room">moved away</span>}
               {!ro && <button className="x" title="Remove" onClick={() => p.onCommit(removeRoomOpeningOps(o.id), 'Removed ' + (o.k === 'door' ? 'door' : 'opening') + ' from room')}>×</button>}
             </div>
           ))}

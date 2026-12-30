@@ -5,6 +5,7 @@ import { colorFor } from '../engine/ids';
 import { getAccount, userId, verifySecret, hashSecret, MIN_PASSWORD, ROLE_LABEL } from '../engine/accounts';
 import { initials } from './format';
 import { IUsers } from './icons';
+import { openWhatsNew } from './WhatsNew';
 import { askProblemReport, UpdateMenuItem, UpdateMenuLine } from './Update';
 import { useEscClose } from './escape';
 import { back } from './resume';
@@ -42,6 +43,7 @@ export function UserMenu({ auth, onSignOut, onManageUsers, onChangePassword }: {
           <button onClick={() => { setOpen(false); onChangePassword(); }}>Change password</button>
           <button onClick={() => { setOpen(false); askProblemReport(); }} title="Something not working? This copies what is needed to look into it (app version, recent errors, the log) — no prices, no BOQ">Copy a problem report</button>
           {(priv.count || priv.report) && <button onClick={() => { setOpen(false); setSettings(true); }}>Settings</button>}
+          <button data-menunew onClick={() => { setOpen(false); openWhatsNew(); }}>What’s new</button>
           <UpdateMenuItem />
           <button onClick={() => { setOpen(false); onSignOut(); }}>Sign out</button>
           <UpdateMenuLine />
