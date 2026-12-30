@@ -5,6 +5,7 @@
 // of a last name that has no extension (a folder at the end of a line).
 const DIRS = String.raw`(?:[^\n"'|<>]*[\\/])?`;
 const END = String.raw`(?:[^\n"'|<>\\/]*?\.[A-Za-z0-9]{1,5}(?=[\s"'|<>:),;]|$)|[^\s"'|<>]*)`;
+const BESIDE = String.raw`(?:[^\n"'|<>:\\/]*\\|(?:[^\s"'|<>:),;.\\/][^\n"'|<>:\\/]*)?\/)`;
 const WIN = new RegExp(String.raw`\b[A-Za-z]:[\\/]` + DIRS + END, 'gm');
 const UNC = new RegExp(String.raw`\\\\` + DIRS + END, 'gm');
 const NIX = new RegExp(String.raw`(^|[\s"'(=])\/[^\s"'|<>\/]+\/` + DIRS + END, 'gm');
@@ -13,7 +14,8 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** folder paths out of a problem report's text */
 export function scrubPaths(t: string, known: (string | null | undefined)[] = []): string {
   for (const k of known.filter((x): x is string => !!x && x.length > 3).sort((a, b) => b.length - a.length)) {
-    t = t.replace(new RegExp(esc(k) + String.raw`(?:[\\/]` + DIRS + END + ')?', 'gm'), '<path>');
+    // (a folder beside it whose name only starts the same - "Tenders 2" beside "Tenders" - goes whole too)
+    t = t.replace(new RegExp(esc(k) + '(?:' + BESIDE + DIRS + END + String.raw`|[^\s"'|<>:),;.\\/][^\s"'|<>\\/]*)?`, 'gm'), '<path>');
   }
   return t.replace(UNC, '<path>').replace(WIN, '<path>').replace(NIX, '$1<path>');
 }

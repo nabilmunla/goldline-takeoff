@@ -3,7 +3,7 @@
 // them is painting, not hiding shapes. For the screen only, like the filter it is made from: it computes no quantity.
 import { arcAngle, pointInPoly, type Pt } from './geometry';
 import { openingSize, scaleAt, segLensAt, type QtoModel, type Shape } from './model';
-import { arcAt, arcFrac, edgeFlags, type Room, type RoomFinish, type RoomPart, type RoomQty } from './rooms';
+import { arcAt, arcFrac, cutWalls, edgeFlags, type Room, type RoomFinish, type RoomPart, type RoomQty } from './rooms';
 import { shownFor } from './owners';
 import { toOutline } from './crosssheet';
 import { itemPasses, linePasses, whatOfFinish, type ShowFilter, type WhatKey } from './showfilter';
@@ -92,7 +92,12 @@ function paint(m: QtoModel, room: Room, parts: RoomPart[], lines: RoomFinish[], 
   const areas = (what: WhatKey, id: string) => { for (const { s, ghost } of drawn(id, 'poly')) if (shownFor(m, s, f.people)) out.fill.push({ what, item: id, ring: s.flat, holes: s.holes, ghost }); };
   const lengths = (what: WhatKey, id: string) => { for (const { s, ghost } of drawn(id, 'line')) if (shownFor(m, s, f.people)) out.stroke.push({ what, item: id, pts: s.flat, ghost }); };
   const whole = (what: WhatKey, item: string, holes: Pt[][] = []) => { for (const s of mine) out.fill.push({ what, item, ring: s.flat, holes: [...s.holes, ...holes], ghost: false }); };
-  const walls = (what: WhatKey, item: string, cut: (g: Edges) => Iv[]) => { for (const s of mine) { const g = edgesOf(m, s); for (const iv of cut(g)) out.stroke.push({ what, item, pts: along(g, iv), ghost: false }); } };
+  // (the sides of the cut-outs too where they count as wall, and not what is behind them: as rooms.ts measures)
+  const rounds = mine.flatMap((s): { g: Edges; off: Iv[]; face: boolean }[] => {
+    const c = room.cfw && s.holes.length ? cutWalls(m, s) : null;
+    return [{ g: edgesOf(m, s), off: c?.on ?? [], face: false }, ...(c?.faces ?? []).map((f) => ({ g: edgesOf(m, f), off: [], face: true }))];
+  });
+  const walls = (what: WhatKey, item: string, cut: (g: Edges, face: boolean) => Iv[]) => { for (const { g, off, face } of rounds) for (const iv of less(cut(g, face), off)) out.stroke.push({ what, item, pts: along(g, iv), ghost: false }); };
   const noDoors = (g: Edges) => less(g.walls, g.doors);
   /** (wall finish, plaster, the wall above a ceiling: the same walls, painted once) */
   const did = new Set<WhatKey>();
@@ -120,7 +125,7 @@ function paint(m: QtoModel, room: Room, parts: RoomPart[], lines: RoomFinish[], 
             for (const iv of g.gaps) out.stroke.push({ what, item: p.id, pts: along(g, iv), ghost });
           }
         } else if (own || over.some((p) => p.full)) walls(what, room.id, (g) => g.walls);
-        else { const rings = over.flatMap((p) => drawn(p.id, 'poly').map((r) => r.s)); walls(what, room.id, (g) => beside(m, g, rings)); }
+        else { const rings = over.flatMap((p) => drawn(p.id, 'poly').map((r) => r.s)); walls(what, room.id, (g, face) => beside(m, g, rings, face)); }
       } else if (what === 'floor' || x.type === 'Horizontal WP') whole(what, room.id);
       else once(what);
       continue;
@@ -187,8 +192,8 @@ function along(g: Edges, [a, b]: Iv): Pt[] {
   });
   return pts;
 }
-/** the walls these ceilings meet, for painting: every 0.1 m, is there ceiling 0.12 m in from the wall (as rooms.ts coverOn) */
-function beside(m: QtoModel, g: Edges, rings: Shape[]): Iv[] {
+/** the walls these ceilings meet, for painting: every 0.1 m, is there ceiling 0.12 m in from the wall (as rooms.ts coverOn; `face`: a cut-out's, the room is outside it) */
+function beside(m: QtoModel, g: Edges, rings: Shape[], face: boolean): Iv[] {
   const sc = scaleAt(m, g.s.dwg, g.s.pg, g.s.pts[0]).sc;
   if (!sc || !rings.length) return [];
   const off = 0.12 / sc, got: Iv[] = [];
@@ -199,7 +204,7 @@ function beside(m: QtoModel, g: Edges, rings: Shape[]): Iv[] {
       const a = g.cum[i] + (l * k) / n, b = g.cum[i] + (l * (k + 1)) / n, p = at(g, i, a), q = at(g, i, b), d = Math.hypot(q[0] - p[0], q[1] - p[1]);
       if (!d) continue;
       const mid: Pt = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], nx = (-(q[1] - p[1]) / d) * off, ny = ((q[0] - p[0]) / d) * off;
-      const inn = [[mid[0] + nx, mid[1] + ny], [mid[0] - nx, mid[1] - ny]].find((z) => pointInPoly(z as Pt, g.s.flat)) as Pt | undefined;
+      const inn = [[mid[0] + nx, mid[1] + ny], [mid[0] - nx, mid[1] - ny]].find((z) => pointInPoly(z as Pt, g.s.flat) !== face) as Pt | undefined;
       if (inn && rings.some((r) => pointInPoly(inn, r.flat) && !r.holes.some((h) => pointInPoly(inn, h)))) got.push([a, b]);
     }
   });

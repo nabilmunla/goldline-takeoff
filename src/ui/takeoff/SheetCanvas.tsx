@@ -236,6 +236,9 @@ export interface SheetCanvasProps {
   onUndo: () => void;
   /** take back the last count of this run (not whatever else was done last) */
   onUndoCount: () => void;
+  /** take back the door / opening put by the last click (after it, when no shape is being drawn, the one before it, as
+   *  onUndoCount): false when that click put none */
+  onDoorBack?: (drawing: boolean) => boolean;
   onDelete: () => void;
   onToolDone: () => void;
   onSnapState: (s: 'off' | 'preparing' | 'ready' | 'failed') => void;
@@ -397,7 +400,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
     mat: pageMat(), s: view.current.s, pick: props.current.ghostPick, name: (id) => props.current.items.get(id)?.name ?? '',
     onScreen: (b) => { const q = boxOnScreen(b); return q.x1 >= 0 && q.x0 <= w && q.y1 >= 0 && q.y0 <= h; },
   });
-  const snapHit = useRef<(Snapped & { own?: boolean }) | null>(null);
+  /** `at`: the spot it was looked up for (a line of the drawing) */
+  const snapHit = useRef<(Snapped & { own?: boolean; at?: Pt }) | null>(null);
   const drag = useRef<Drag | null>(null);
   const spaceDown = useRef(false);
   const shiftDown = useRef(false);
@@ -427,6 +431,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
   useEffect(() => () => clearTimeout(restoreT.current), []);
   /** walls: D / O pressed - the next click puts a door / another opening on a wall */
   const placing = useRef<'door' | 'open' | null>(null);
+  /** a door / an opening was the last thing put on the drawing: what was selected then (another selection: no more) */
+  const doorPut = useRef<ReadonlySet<string> | null>(null);
   /** v0.29 what the bar says about the place under the pointer (written as the pointer moves, like `live`) */
   const hereEl = useRef<HTMLSpanElement>(null);
   const hereText = useRef('');
@@ -2202,7 +2208,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
       nearSegs.current = ns;
       snapSeen.current = h ? null : { p: raw, on: key + '#' + pg };
       const cur = hover.current;
-      if (cur && h && dist(cur, raw) < r) snapHit.current = h;
+      if (cur && h && dist(cur, raw) < r) snapHit.current = { ...h, at: raw };
       else if (!h) snapHit.current = null;
       // a corner being dragged: the snap found after the pointer stopped is where it goes (it used to
       // wait for the next move - let go meanwhile and the corner landed off the line the marker showed)
@@ -2219,6 +2225,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
   /** v0.28.1 points placed before the lines under them were known: the click never waits (Nabil, 25 Dec 2026), the point goes onto its
    *  line when the answer comes. `after`: what a last corner brings with it (a rectangle done, a scale set) - then, or at once with the next click */
   const latePts = useRef<Pt[]>([]);
+  /** where the last of them was clicked */
+  const lateRaw = useRef<Pt>([0, 0]);
   const lateAfter = useRef<(() => void) | null>(null);
   /** `after` is the end of a run (Enter, a double-click...), not a shape of two corners */
   const lateFin = useRef(false);
@@ -2261,10 +2269,12 @@ export function SheetCanvas(p: SheetCanvasProps) {
     return true;
   };
   const placeLate = (p: Pt, raw: Pt, after?: () => void) => {
-    const pr = props.current, seen = snapSeen.current, r = 11 / view.current.s;
+    const pr = props.current, seen = snapSeen.current, sh = snapHit.current, r = 11 / view.current.s;
+    // (on the line found for where the pointer was a moment ago, still being looked up for here: as without one)
+    const old = p !== raw && !!sh?.at && p[0] === sh.x && p[1] === sh.y && dist(sh.at, raw) >= 0.75 / view.current.s;
     // (squared off, on a rail, on a corner of a take-off: placed already. Looked up here: there is no line. The sheet's lines not
     //  read yet: nothing to wait for)
-    if (p === raw && pr.snapOn && pr.engine?.snapBuilt(pr.dkey, pr.pg) && !(seen && seen.on === pr.dkey + '#' + pr.pg && dist(seen.p, raw) < 0.75 / view.current.s)) {
+    if ((p === raw || old) && pr.snapOn && pr.engine?.snapBuilt(pr.dkey, pr.pg) && !(seen && seen.on === pr.dkey + '#' + pr.pg && dist(seen.p, raw) < 0.75 / view.current.s)) {
       const settle = (to: Pt | null) => {
         if (!latePts.current.includes(p)) return;
         latePts.current = latePts.current.filter((x) => x !== p);
@@ -2281,8 +2291,9 @@ export function SheetCanvas(p: SheetCanvasProps) {
       // (3 px as it was clicked: the view may be another when the answer comes. With ortho "on a line" is not used, as in nextPoint)
       const key = pr.dkey, pg = pr.pg, near = 3 / view.current.s, square = orthoNow() && pts.current[0] !== p;
       latePts.current = [...latePts.current, p];
+      lateRaw.current = raw;
       setTimeout(() => settle(null), 400);
-      pr.engine.snapNear(key, pg, raw[0], raw[1], r).then(({ hit: h }) => settle(h && !(square && h.k === 'on') && dist([h.x, h.y], raw) < r ? [h.x, h.y] : null), () => settle(null));
+      pr.engine.snapNear(key, pg, raw[0], raw[1], r).then(({ hit: h }) => settle(h && !(square && h.k === 'on') && dist([h.x, h.y], raw) < r ? [h.x, h.y] : old && !h && !square && !props.current.rail ? raw : null), () => settle(null));
     }
     if (after) { lateAfter.current = after; lateDone(); }
   };
@@ -2371,6 +2382,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
     return id;
   };
   const setPlacing = (k: 'door' | 'open' | null) => {
+    // (a box or a circle is saved whole: nothing to put a door on yet)
+    if (k && pts.current.length && (props.current.tool === 'rect' || props.current.tool === 'circle')) { message(`Finish the ${props.current.tool === 'rect' ? 'rectangle' : 'circle'} first, then D / O`); return; }
     const was = placing.current;
     placing.current = k;
     setCursor(k ? 'crosshair' : props.current.tool === 'select' ? 'default' : 'none');
@@ -2424,6 +2437,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     // (v0.16.1 a wall / outline being drawn goes on after the door: the caller doesn't keep door placing on then)
     const drawingNow = pts.current.length > 0;
     setPlacing(null);
+    doorPut.current = props.current.selected;
     props.current.onOpening?.(k, { shape, p: at?.p ?? raw, client, drawing: drawingNow });
   };
 
@@ -2431,6 +2445,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const addPoint = (q: Pt, b = 0) => {
     if (pts.current.length) bul.current = [...bul.current, b];
     pts.current = [...pts.current, q];
+    doorPut.current = null;
     redoPts.current = [];
     cancelled.current = null;
     aim();
@@ -2439,6 +2454,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
   const undoPoint = () => {
     if (arcEnd.current) { arcEnd.current = null; syncBar(); live(); redraw(); return true; }
     if (!pts.current.length) return false;
+    doorPut.current = null;
     const b = bul.current[bul.current.length - 1] ?? 0;
     const first = pts.current.length === 1;
     redoPts.current = [...redoPts.current, { p: pts.current[pts.current.length - 1], b, ...(first ? { resume: resumeId.current, tail: tail.current } : {}) }];
@@ -2813,6 +2829,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     if (ask === 'box') { drag.current = { k: 'region', a: raw, b: raw, ask: true }; cv.current!.setPointerCapture(e.pointerId); return; }
     if (ask || gf) { if (gf) pr.onGhost?.(gf); else message('Click inside a dashed room · Esc to stop'); return; }
     if (placing.current && !pr.readOnly) { placeOpening(raw, [e.clientX, e.clientY]); return; }
+    doorPut.current = null;
     // v0.26 placing tiles: nothing else is picked or moved meanwhile
     if (pr.laying) {
       const s = layingAt(raw), from = s && pr.pieces?.(s);
@@ -2954,7 +2971,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     }
     // (the second press of a double-click, on a corner still looking for its line: measured from there it could be a point of its own)
     const before = pts.current[pts.current.length - 1];
-    if (before && latePts.current.includes(before) && dist(toScreen(before), toScreen(raw)) < 3) return;
+    if (before && latePts.current.includes(before) && dist(toScreen(lateRaw.current), toScreen(raw)) < 3) return;
     // arcs: first click = where the arc ends, second = a point it passes through
     if (arcMode.current && ARC_TOOLS.includes(tool) && pts.current.length) {
       const last = pts.current[pts.current.length - 1];
@@ -3366,7 +3383,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     // the pointer back on the sheet the drawing takes the keyboard back (Backspace / Ctrl+Z undo a point)
     // (a new take-off's name, offered and not touched: over the sheet R, P, D are the shapes' - 0.24.0)
     if (typing && !(pointerIn.current && (busy || el.hasAttribute('data-offered')))) return;
-    if (!busy && !pointerIn.current && el !== cv.current && !(e.key === 'Escape' && asking())) return;
+    if (!busy && !pointerIn.current && el !== cv.current && !(e.key === 'Escape' && (asking() || placing.current))) return;
     if (qsAny('.scrim:not(.clear)') || pr.keyFirst?.(e)) return; // a dialog is open (in either window)
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key;
@@ -3449,6 +3466,8 @@ export function SheetCanvas(p: SheetCanvasProps) {
       else pr.onToolDone();
       return;
     }
+    // (right after a door / an opening: that one back - not the wall's last node, nor the room or wall selected)
+    if ((k === 'Backspace' || k === 'Delete') && doorPut.current && doorPut.current === pr.selected && !arcEnd.current && !pr.readOnly && pr.onDoorBack?.(pts.current.length > 0)) { consume(); return; }
     if ((k === 'Backspace' || k === 'Delete') && (pts.current.length || arcEnd.current)) { consume(); undoPoint(); return; }
     // (v0.29 placing doors / openings: the last one back, as the Count tool does - never what is selected: the wall itself went)
     if ((k === 'Backspace' || k === 'Delete') && placing.current) { consume(); pr.onUndoCount(); return; }
@@ -3712,6 +3731,7 @@ export function SheetCanvas(p: SheetCanvasProps) {
     hoverGrip.current = null;
     setMenu(null);
     placing.current = null;
+    doorPut.current = null;
     syncBar(lasting.current);
     live();
     setCursor(p.tool === 'select' ? 'default' : 'none');

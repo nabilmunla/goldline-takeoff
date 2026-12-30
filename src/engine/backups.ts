@@ -252,6 +252,8 @@ export interface WriteBackupOpts {
   prune?: boolean;
   /** accounts: the journal lines as they are (see BackupFile.lines) */
   lines?: string[];
+  /** some of the project could not be read here: only written when the day has no backup yet */
+  partial?: boolean;
   /** the project's own project.json (its format id says how the backup's is written: makeBackup) */
   like?: { format?: unknown } | null;
 }
@@ -309,6 +311,7 @@ export async function writeBackup(o: WriteBackupOpts): Promise<{ file: string; b
   const existing = await listBackupDays(fs, dir);
   const clock = clockCheck(existing.map((d) => d.day), dayOf(at));
   if (!clock.write) throw new Error('not written: ' + clock.why);
+  if (o.partial && existing.some((d) => d.day === dayOf(at))) throw new Error('not written: some of the project could not be read here, and today has a backup already');
   const b = makeBackup(o.store, { kind: o.kind, projectId: o.projectId, projectName: o.projectName, folder: o.folder, dir: o.projectDir, at, by: o.by, host: o.host, app: o.app }, o.admins, o.like);
   if (o.lines?.length) b.lines = o.lines;
   const bytes = await encodeBackupAsync(b);
@@ -542,8 +545,8 @@ export class BackupKeeper {
   lastError: string | null = null;
   written = 0;
 
-  constructor(private o: Omit<WriteBackupOpts, 'store' | 'now' | 'prune' | 'lines'> & {
-    session: { store: Store; readOnly?: boolean; newerApp?: string | null; meta?: { format?: unknown } };
+  constructor(private o: Omit<WriteBackupOpts, 'store' | 'now' | 'prune' | 'lines' | 'partial'> & {
+    session: { store: Store; readOnly?: boolean; newerApp?: string | null; meta?: { format?: unknown }; getStatus?: () => { unread?: number; pending: number } };
     /** the backups folder as it is now (an administrator may change it while the project is open) */
     baseOf?: () => string | null | undefined;
     /** accounts: the journal lines to keep as they are */
@@ -573,8 +576,11 @@ export class BackupKeeper {
         const live = this.o.session.store.get('project', 'name');
         const projectName = typeof live === 'string' && live.trim() ? live : this.o.projectName;
         const count = this.o.session.store.batchCount;
+        const st = this.o.session.getStatus?.();
+        // (accounts are put back from their journal lines: a change not in the journals yet would be missing. The next look tries again)
+        if (this.o.lines && st?.pending) throw new Error('not written: changes are still on their way to the shared folder');
         const lines = this.o.lines ? await this.o.lines() : undefined;
-        const r = await writeBackup({ ...this.o, base: this.base(), projectName, store: this.o.session.store, now, prune: this.prunedDay !== day, lines, like: this.o.like ?? this.o.session.meta });
+        const r = await writeBackup({ ...this.o, partial: !!st?.unread, base: this.base(), projectName, store: this.o.session.store, now, prune: this.prunedDay !== day, lines, like: this.o.like ?? this.o.session.meta });
         this.prunedDay = day;
         this.lastCount = count;
         this.lastDay = day;

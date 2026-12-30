@@ -1421,7 +1421,9 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     const by = new Map([...m.openings, ...m.roomOpenings].map((o) => [o.id, o]));
     for (const o of ofWalls) {
       const w = by.get(o.wo!), sh = str(store.get(o.wo!, 'sh'));
-      if (w) { o.k = w.k; o.door = w.door; o.tag = w.tag; o.w = w.w; o.h = w.h; o.uns = w.uns; o.sill = w.k === 'door' ? 0 : w.sill || o.sill; }
+      // (the wall's sill taken off since the room's was given: none; never given on the wall: the room's)
+      const off = (store.cell(o.wo!, 'sill')?.s ?? '') > (store.cell(o.id, 'sill')?.s ?? '');
+      if (w) { o.k = w.k; o.door = w.door; o.tag = w.tag; o.w = w.w; o.h = w.h; o.uns = w.uns; o.sill = w.k === 'door' ? 0 : w.sill || (off ? 0 : o.sill); }
       // (not seen here and not deleted: on somebody's private wall, kept with its own size)
       else if ([o.wo!, sh, str(store.get(sh, 'ti'))].some((e) => store.get(e, 'del') === true)) continue;
       m.roomOpenings.push(o);
@@ -2010,11 +2012,12 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
         for (const s of m.shapesByItem.get(o.id) ?? []) {
           const d = s.door ? m.doorById?.get(s.door) : undefined;
           const w = d ? d.sw ?? d.cw : null, h = d ? d.sh ?? d.ch : null;
-          if (!w || !h) continue;
+          if (!w) continue;
+          if (it.kind === 'line' && !it.h) q.dedLen += w * s.m;
+          if (!h) continue;
           const each = w * h;
           if (it.dmin === null || each > it.dmin + 1e-9) q.dedArea += each * s.m;
           else q.keptOpenings += s.m;
-          if (it.kind === 'line' && !it.h) q.dedLen += w * s.m;
         }
       } else if (o.kind === 'count') {
         const each = o.ow && o.oh ? o.ow * o.oh : 0;
@@ -2083,12 +2086,21 @@ export function itemQty(m: QtyModel, it: TItem, depth = 0, noWaste = false): Ite
       q.form = Math.max(0, q.form - q.soffitOff);
     }
     // v0.18 a raft / a footing drawn as an area: on the ground - formwork to its sides only (v0.18.1 a slab on grade too)
-    if (it.sk === 'raft' || it.sk === 'sog') { q.form = q.perim * (it.d ?? 0); q.kg = q.vol * (it.sr ?? 0); }
+    if (it.sk === 'raft' || it.sk === 'sog') {
+      q.form = q.perim * (it.d ?? 0); q.kg = q.vol * (it.sr ?? 0);
+      // (what is under it: less the openings listed too, as a cut-out drawn in it)
+      if (q.dedArea && !asWall) {
+        if (it.bln) q.blv = Math.max(0, q.blv - q.dedArea * (it.blt ?? BLIND_T));
+        q.wph = Math.max(0, q.wph - q.dedArea); q.pea = Math.max(0, q.pea - q.dedArea);
+      }
+    }
     // v0.18 an area with a steel ratio of its own (an override on the shape): the difference on its concrete
     if ((it.sk === 'slab' || it.sk === 'drop' || it.sk === 'raft' || it.sk === 'sog') && it.d) {
+      const net = q.dedArea && !asWall && q.gross ? q.area / q.gross : 1;
       for (const s of m.shapesByItem.get(it.id) ?? []) {
         if (s.xr === undefined || s.k !== 'poly') continue;
-        q.kg += shapeQtyAt(m, s, it.dmin).area * s.m * x * it.d * (s.xr - (it.sr ?? 0));
+        // (openings listed for the whole take-off are not on one shape: each shape gives its share of them)
+        q.kg += shapeQtyAt(m, s, it.dmin).area * s.m * x * it.d * (s.xr - (it.sr ?? 0)) * net;
       }
     }
   }

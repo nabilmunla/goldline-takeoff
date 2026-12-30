@@ -59,6 +59,8 @@ export function useHub(o: { session: ProjectSession | null; project: OpenProject
   const [est, setEst] = useState<string | null>(null);
   const [state, setState] = useState<HubState>({ status: 'opening', hub: null, hubId: null, ver: 0 });
   const roRef = useRef(readOnly); roRef.current = readOnly;
+  /** brings the BOQ and the take-off up to date with each other, both ways */
+  const catchUp = useRef<(() => void) | null>(null);
   const nameRef = useRef(project.name); nameRef.current = project.name;
 
   // which hub (the take-off says it; a take-off from before attaches itself once its group's hub exists)
@@ -85,7 +87,7 @@ export function useHub(o: { session: ProjectSession | null; project: OpenProject
       if (ops.length) { session.needFormat(FORMAT_HUB); session.commit(ops, 'BOQ made updatable', { recordUndo: false }); }
     }).catch(() => {});
     return () => { alive = false; };
-  }, [session, hubId, est]);
+  }, [session, hubId, est, readOnly]);
 
   // the hub session
   useEffect(() => {
@@ -145,6 +147,7 @@ export function useHub(o: { session: ProjectSession | null; project: OpenProject
       }));
       pull();
       push();
+      catchUp.current = () => { pull(); push(); };
       fails.current = 0;
       setState({ status: 'ready', hub: h, hubId, ver: 0 });
       if (o.closer) o.closer.current = async () => { if (pushT) { clearTimeout(pushT); push(); } await closeWithBackup(h, keeper); };
@@ -162,6 +165,7 @@ export function useHub(o: { session: ProjectSession | null; project: OpenProject
       if (retryT) clearTimeout(retryT);
       if (pushT) { clearTimeout(pushT); push(); }
       for (const f of offs) f();
+      catchUp.current = null;
       if (o.closer) o.closer.current = null;
       if (hub) void closeWithBackup(hub, keeper);
     };
@@ -177,6 +181,9 @@ export function useHub(o: { session: ProjectSession | null; project: OpenProject
 
   // view only changes while open: the hub follows the take-off
   useEffect(() => { state.hub?.setReadOnly(readOnly); }, [readOnly, state.hub]);
+  // (what changed in the BOQ while this was view only reached no copy here: now it may)
+  const wasRo = useRef(readOnly);
+  useEffect(() => { if (wasRo.current && !readOnly) catchUp.current?.(); wasRo.current = readOnly; }, [readOnly]);
   return { ...state, retry: () => setTries((n) => n + 1) };
 }
 

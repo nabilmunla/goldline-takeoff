@@ -488,7 +488,7 @@ function BoqPicker({ model, pred, label, qty, shown, unit, projectId, me, onClos
   const [refused, setRefused] = useState<{ to: string; unit: string; label: string; extra: Op[] } | null>(null);
   const [addNew, setAddNew] = useState(false);
   const [newLine, setNewLine] = useState(false);
-  const [nd, setNd] = useState({ ref: '', desc: label, unit: unit === 'm' ? 'm' : 'm2' });
+  const [nd, setNd] = useState({ ref: '', desc: label, unit: unit === 'm³' ? 'm3' : ['m', 'nr', 'kg'].includes(unit) ? unit : 'm2' });
   const boqHere = hasBoq(model);
   const rows = useMemo(() => (model.boqById.size ? flattenMirror(model, q).filter((r) => r.bt === 'item' || !q.trim()).slice(0, 400) : []), [model, q]);
   const dms = model.dummies.filter((d) => !q.trim() || d.desc.toLowerCase().includes(q.trim().toLowerCase()));

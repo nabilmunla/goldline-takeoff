@@ -151,7 +151,7 @@ export function pageBreaks(sh: XSheet): PageBreaks {
     const cw = contentWidth(pr, sh);
     const sW = pr.fitW > 0 && cw > 0 ? Math.min(1, (pw * pr.fitW) / cw) : 1;
     const total = body(r1, r2);
-    const sH = pr.fitH > 0 && total > 0 ? Math.min(1, (ph * pr.fitH - titlesH * (pr.fitH - 1)) / total) : 1;
+    const sH = pr.fitH > 0 && total > 0 ? Math.min(1, (ph * pr.fitH) / (total + titlesH * pr.fitH)) : 1;
     scale = Math.min(sW, sH);
   }
   let capacity = Math.max(100, ph / Math.max(0.1, scale) - titlesH);
@@ -177,7 +177,7 @@ export function pageBreaks(sh: XSheet): PageBreaks {
     for (let r = a; r <= b; r++) {
       if (isTitle(r)) continue;
       const hr = H(r);
-      if (acc > 0 && acc + hr > capacity) {
+      if (acc > 0 && acc + hr > capacity + 0.01) {
         starts.push(r);
         est.push(true);
         acc = hr;

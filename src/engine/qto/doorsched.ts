@@ -536,6 +536,8 @@ export function unitOfHeading(h: string): Unit {
 const isDoor = (d: DoorIn | 'off' | 'two' | null): d is DoorIn => !!d && typeof d === 'object';
 /** "1900 1900": two rows of the table run into one */
 const TWO_ROWS = /^\d[\d.,]*(\s+\d[\d.,]*)+$/;
+/** a size and nothing else: "900 x 2100", "900W x 2100H mm" */
+const BARE_PAIR = /^\d[\d.,]*\s*(mm|cm|m)?\s*[wh]?\s*[x×*]\s*\d[\d.,]*\s*(mm|cm|m)?\s*[wh]?\s*(mm|cm|m)?$/i;
 /** the sizes' cells of a row that does not line up with the headings (a table converted from PDF): words under one of the
  *  two and a number under the other ("METAL | 1200 | 1800" under Width | Height is not a door 1.2 m high). Such a row is
  *  not read, and is named (doorSheet) */
@@ -553,6 +555,12 @@ function offHeadings(row: { v: unknown }[], cols: DoorCols): 'off' | 'two' | nul
     if (offSizes(a, b)) return 'off';
     if (TWO_ROWS.test(norm(a)) && TWO_ROWS.test(norm(b))) return 'two';
   }
+  // (a cell missing before the sizes: each stands a column to the left, the first under the description and the last empty -
+  // the clear opening was read as the structural one)
+  const words = cols.desc !== undefined ? norm(row[cols.desc]?.v) : '';
+  const st = (k: DoorCol) => cellStat(row[cols[k]!]?.v).kind;
+  if (cols.sw !== undefined && cols.cw !== undefined && cols.ch !== undefined && st('ch') === 'empty' && st('cw') === 'num' && plainNum(words) > 20 && doorSize(plainNum(words) / 1000)) return 'off';
+  if (cols.sw === undefined && cols.ssz !== undefined && cols.csz !== undefined && st('csz') === 'empty' && st('ssz') === 'pair' && BARE_PAIR.test(words)) return 'off';
   // (both sizes in one cell: something else there, and the sizes a column or two away)
   const c = cols.ssz ?? cols.csz;
   return c !== undefined && cols.sw === undefined && !['pair', 'empty'].includes(cellStat(row[c]?.v).kind)
@@ -626,13 +634,13 @@ export const doorRows = (wb: XWorkbook, plan: Pick<DoorSheetPlan, 'sheet' | 'hea
 
 /** the doors, and the numbers of the rows left out: `off` do not line up with the headings, `two` hold two rows run into
  *  one ("1900 1900"), which no choice of columns can read; `odd` are read, with a size no door has (oddSize). `only`: of
- *  these rows */
-export function doorSheet(wb: XWorkbook, plan: Pick<DoorSheetPlan, 'sheet' | 'header' | 'cols'>, only?: ReadonlySet<number>): { rows: DoorIn[]; off: number[]; two: number[]; odd: number[] } {
+ *  these rows; `named`: the columns whose headings name the units, when these rows stand off them (colsForOff) */
+export function doorSheet(wb: XWorkbook, plan: Pick<DoorSheetPlan, 'sheet' | 'header' | 'cols'>, only?: ReadonlySet<number>, named: DoorCols = plan.cols): { rows: DoorIn[]; off: number[]; two: number[]; odd: number[] } {
   const sh = wb.sheet(plan.sheet);
   const out: DoorIn[] = [], off: number[] = [], two: number[] = [], odd: number[] = [];
   if (plan.cols.tag === undefined) return { rows: out, off, two, odd };
   const heads = headsAt(sh, plan.header);
-  const head = (k: DoorCol) => (plan.cols[k] !== undefined ? heads.get(plan.cols[k]!) ?? '' : '');
+  const head = (k: DoorCol) => heads.get(named[k] ?? plan.cols[k] ?? -1) ?? '';
   const units: RowRead['units'] = {}, lent: RowRead['lent'] = {};
   for (const k of SIZE_COLS) units[k] = unitOfHeading(head(k));
   for (const [w, h] of [['sw', 'sh'], ['cw', 'ch']] as const) { if (!units[w]) lent[w] = units[h]; if (!units[h]) lent[h] = units[w]; }
@@ -649,15 +657,15 @@ export function doorSheet(wb: XWorkbook, plan: Pick<DoorSheetPlan, 'sheet' | 'he
 }
 
 /** columns for the rows that are off the headings: the same ones, as many columns to the side as most of them are (a table
- *  converted from PDF gains or loses a column part of the way down). The location stays: it stands before the gap */
+ *  converted from PDF gains or loses a column part of the way down). A location before the mark stays: it stands before the gap */
 export function colsForOff(wb: XWorkbook, plan: Pick<DoorSheetPlan, 'sheet' | 'header' | 'cols'>, off: readonly number[]): DoorCols {
   const only = new Set(off);
   let best = plan.cols, most = 0;
   for (const by of [1, -1, 2, -2, 3, -3]) {
     const cols: DoorCols = { ...plan.cols };
-    for (const k of Object.keys(cols) as DoorCol[]) if (k !== 'loc') cols[k] = cols[k]! + by;
+    for (const k of Object.keys(cols) as DoorCol[]) if (k !== 'loc' || cols.loc! > plan.cols.tag!) cols[k] = cols[k]! + by;
     if (Object.values(cols).some((c) => c! < 1)) continue;
-    const n = doorSheet(wb, { ...plan, cols }, only).rows.filter((d) => /[a-z]/i.test(d.tag) && ((d.sw && d.sh) || (d.cw && d.ch))).length;
+    const n = doorSheet(wb, { ...plan, cols }, only, plan.cols).rows.filter((d) => /[a-z]/i.test(d.tag) && ((d.sw && d.sh) || (d.cw && d.ch))).length;
     if (n > most) { best = cols; most = n; }
   }
   return best;

@@ -60,6 +60,9 @@ export function ChangePassword({ auth, onClose }: { auth: Auth; onClose: () => v
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const esc = useEscClose(onClose, busy);
+  // (cancelled while the password is being checked: nothing is changed)
+  const gone = useRef(false);
+  useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
   const save = async () => {
     setMsg(null);
     const me = getAccount(auth.accounts.store, auth.account.username);
@@ -68,7 +71,9 @@ export function ChangePassword({ auth, onClose }: { auth: Auth; onClose: () => v
     if (p1 !== p2) return setMsg('The two new passwords are different.');
     if (auth.accounts.newerApp) return setMsg(`A newer Goldline Takeoff (${auth.accounts.newerApp}) is in use: update this copy to change your password.`);
     setBusy(true);
-    const ok = auth.accounts.commit([[userId(me.username), 'pw', await hashSecret(p1)]], 'Password changed');
+    const pw = await hashSecret(p1);
+    if (gone.current) return;
+    const ok = auth.accounts.commit([[userId(me.username), 'pw', pw]], 'Password changed');
     setBusy(false);
     if (!ok) return setMsg('The password could not be changed here.');
     back.passwordChanged(getAccount(auth.accounts.store, me.username));

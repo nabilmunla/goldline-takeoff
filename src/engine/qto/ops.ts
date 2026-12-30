@@ -180,7 +180,7 @@ export function copyShapesOps(shapes: Shape[], to: { dwg: string; pg: number; rv
     // (v0.25 and whether it stands at its mark's text)
     if (s.mk !== undefined) r.ops.push([r.id, 'mk', s.mk]);
     // (v0.18 its own figures, a stair's landing)
-    for (const f of ['xw', 'xd', 'xt', 'xh', 'xr', 'xn'] as const) if (s[f] !== undefined) r.ops.push([r.id, f, s[f]!]);
+    for (const f of OWN_FIGURES) if (s[f] !== undefined) r.ops.push([r.id, f, s[f]!]);
     if (s.sp) r.ops.push([r.id, 'sp', s.sp]);
     // (v0.18.3 a door counter's point keeps its door: the copy counts the doors it shows - BUG-002)
     if (s.door) r.ops.push([r.id, 'door', s.door]);
@@ -265,10 +265,13 @@ export function setBulgeOps(s: Shape, seg: number, bulge: number): Op[] {
 // Each new part says which shape(s) it was made from ('of'): if someone else deletes the original
 // at the same time (or it is brought back), the parts give way to that instead of bringing the
 // whole length back as parts (see buildQtoModel).
+const OWN_FIGURES = ['xw', 'xd', 'xt', 'xh', 'xr', 'xn'] as const;
 const pieceOps = (s: Shape, pts: Pt[], b: number[], by: string, rv = s.rv, of: string[] = [s.id], sg?: (string | null)[]) => {
   const r = shapeOps(s.ti, s.dwg, s.pg, 'line', pts, s.by || by, s.m, rv, b, sg);
   r.ops.push([r.id, 'of', J(of)]);
   if (s.xo) r.ops.push([r.id, 'xo', s.xo]);
+  // (its own sizes and steel, as a copy's)
+  for (const f of OWN_FIGURES) if (s[f] !== undefined) r.ops.push([r.id, f, s[f]!]);
   return r;
 };
 
@@ -319,6 +322,8 @@ export function joinLinesOps(a: Shape, c: Shape, tol = 0.5, stale?: (s: Shape) =
   if (a.k !== 'line' || c.k !== 'line' || a.id === c.id) return null;
   // one repeated ×3 and the other ×1 can't become one length without changing the quantity
   if ((a.m || 1) !== (c.m || 1)) return null;
+  // (nor two with other sizes or steel of their own)
+  if (OWN_FIGURES.some((f) => a[f] !== c[f])) return null;
   const rev = (s: Shape) => ({ pts: [...s.pts].reverse(), b: bulgesOf(s).reverse().map((x) => -x), sg: tagsOf(s).reverse() });
   const fw = (s: Shape) => ({ pts: s.pts, b: bulgesOf(s), sg: tagsOf(s) });
   const A0 = a.pts[0], A1 = a.pts[a.pts.length - 1], C0 = c.pts[0], C1 = c.pts[c.pts.length - 1];
@@ -545,7 +550,7 @@ function firstByTag<T>(m: Pick<QtoModel, 'doors'>, val: (d: QtoModel['doors'][nu
   return out;
 }
 
-export function planDoorImport(m: Pick<QtoModel, 'doors' | 'doorsGone' | 'openings'>, rows: DoorIn[], picks?: ReadonlyMap<string, string>): DoorPlan {
+export function planDoorImport(m: Pick<QtoModel, 'doors' | 'doorsGone' | 'openings' | 'shapes'>, rows: DoorIn[], picks?: ReadonlyMap<string, string>): DoorPlan {
   const byTag = firstByTag(m, (d) => d);
   const seen = new Set<string>();
   const out: DoorDiff[] = [];
@@ -578,6 +583,8 @@ export function planDoorImport(m: Pick<QtoModel, 'doors' | 'doorsGone' | 'openin
   }
   const placed = new Map<string, number>();
   for (const o of m.openings) if (o.k === 'door' && o.door) placed.set(o.door, (placed.get(o.door) ?? 0) + 1);
+  // (and counted where there is no wall: their marks have no size of their own to keep)
+  for (const s of m.shapes) if (s.k === 'pt' && s.door) placed.set(s.door, (placed.get(s.door) ?? 0) + 1);
   const missing = m.doors.filter((d) => !seen.has(normTag(d.tag))).map((d) => ({ id: d.id, tag: d.tag, placed: placed.get(d.id) ?? 0, app: d.app }));
   return { rows: out, missing, several, descs: [...said.values()].filter((s) => s.by.size > 1).map((s) => s.tag) };
 }
@@ -729,6 +736,14 @@ export function duplicateItemOps(m: QtoModel, ti: string, owner: string, opts: {
     }
   }
   return { id, ops };
+}
+
+/** "Move to another take-off": a new one for a part of `from`, measured as it is (all its settings as a copy has them). Not the
+ *  take-offs whose openings come off it: they would come off both; nor the code of a room's own finish: it leaves the room */
+export function newFromPartOps(m: QtoModel, from: TItem, owner: string, name: string): { id: string; ops: Op[] } {
+  const r = newItemOps(m, owner, from.kind, undefined, from.par), like = duplicateItemOps(m, from.id, owner, { links: false, shapes: false });
+  const not = new Set(['name', 'color', 'ord', 'ded', ...(from.rk === 'add' || from.rk === 'ceil' ? ['fcode'] : [])]);
+  return { id: r.id, ops: [...r.ops.map((o): Op => (o[1] === 'name' ? [o[0], 'name', name] : o)), ...(like?.ops ?? []).filter((o) => o[0] === like!.id && !not.has(o[1])).map((o): Op => [r.id, o[1], o[2]])] };
 }
 
 /** v0.18 (Feedback 3, 7) figures of their own on the elements picked - or back to their type's / take-off's (null).

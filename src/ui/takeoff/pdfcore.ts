@@ -500,7 +500,7 @@ export function openDoc(key: string, src: ArrayBuffer | Reader): { pages: { w: n
       doc = Q.FPDF_LoadMemDocument(ptr, bytes.length, '');
     } else {
       // (positions are read unsigned, the size is written as its 32 bits: up to 4 GB less a byte)
-      if (src.size > 0xffffffff) throw new Error('Drawings of 4 GB or more can\'t be opened.');
+      if (src.size > 0xffffffff) { src.close(); throw new Error('Drawings of 4 GB or more can\'t be opened.'); }
       slot = slotSeq++;
       readers.set(slot, src);
       fa = malloc(12);

@@ -6,7 +6,7 @@
 import { readBackup, restoreOps, type BackupFile, type BackupFs } from './backups';
 import { createProject } from './projects';
 import { FORMAT, formatFor } from './legacy';
-import { newProjectAclOps, projId, setEveryoneOps } from './access';
+import { newProjectAclOps, projId, setEveryoneOps, setPersonAccessOps } from './access';
 import { trustedGet } from './accounts';
 import { folderOf, listFolders, placeProjectOps } from './folders';
 import type { Store } from './store';
@@ -42,16 +42,16 @@ export async function restoreTakeoff(o: {
   // the same people can open it as could open the original (you own it); same folder of the list
   const acl: Op[] = [...newProjectAclOps(meta, o.me.username, 'qto')];
   const orig = o.accounts.store.ents.get(projId(b.projectId));
-  let shared = false;
   if (orig) {
     // only what the app honours on the original (set by its owner or an administrator)
     for (const f of orig.keys()) {
       if (f !== 'everyone' && !f.startsWith('u:')) continue;
       const v = trustedGet(o.accounts.store, projId(b.projectId), f);
-      if (v) { acl.push([projId(meta.id), f, v]); shared = true; }
+      if (v) acl.push([projId(meta.id), f, v]);
     }
-  }
-  if (!shared) acl.push(...setEveryoneOps(meta.id, 'edit'));
+    const owner = trustedGet(o.accounts.store, projId(b.projectId), 'owner');
+    if (typeof owner === 'string' && owner !== o.me.username) acl.push(...setPersonAccessOps(meta.id, owner, 'edit'));
+  } else acl.push(...setEveryoneOps(meta.id, 'edit')); // the accounts know nothing of the original: shared as a new project is
   const fld = folderOf(o.accounts.store, b.projectId, listFolders(o.accounts.store, 'qto'), 'qto');
   acl.push(...placeProjectOps(meta.id, fld));
   if (!o.accounts.commit(acl, `Restored ${b.projectName} from the backup of ${b.day} as ${o.name}`)) {

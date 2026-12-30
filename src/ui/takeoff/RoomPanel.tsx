@@ -40,7 +40,7 @@ export { RoomIcon } from './RoomIcon';
 // ------------------------------------------------------------------ drawing steps (roommode bus)
 export function useRoomMode(projectId: string) {
   const [mode, setMode] = useState<RoomMode | null>(null);
-  useEffect(() => onRoomModeDone(projectId, (m) => setMode((cur) => (!cur || !m || (cur.k === m.k && cur.room === m.room) ? null : cur))), [projectId]);
+  useEffect(() => onRoomModeDone(projectId, (m) => setMode((cur) => (!cur || !m || cur === m ? null : cur))), [projectId]);
   return {
     mode,
     start: (m: RoomMode) => { setMode(m); startRoomMode(projectId, m); },
@@ -934,7 +934,9 @@ export function LinkRoomDialog({ model, ids, room0, to0, onClose, onCommit }: {
   const pick = choices.find((c) => c.to === to) ?? null;
   const lens = items.filter((it) => it.kind === 'line' || it.kind === 'wall');
   const needH = !!pick && pick.cat === 'wall' && lens.length > 0;
-  const [h, setH] = useState<string>(() => (lens[0]?.h ? String(lens[0].h) : ''));
+  // (of different heights: left empty, each keeps its own)
+  const own = [...new Set(lens.flatMap((it) => (it.h ? [it.h] : [])))];
+  const [h, setH] = useState<string>(() => (own.length === 1 ? String(own[0]) : ''));
   const [ded, setDed] = useState(true);
   const [err, setErr] = useState('');
   const f = q.trim().toLowerCase();
@@ -984,7 +986,7 @@ export function LinkRoomDialog({ model, ids, room0, to0, onClose, onCommit }: {
               {needH && (
                 <div className="field" style={{ maxWidth: 160 }}>
                   <label>Height</label>
-                  <div className="sfx"><input className="input" data-linkh value={h} placeholder="3.6 or 3600" onChange={(e) => setH(e.target.value)} /><span>{readSize(h) ? `= ${f2(readSize(h)!)} m` : 'm'}</span></div>
+                  <div className="sfx"><input className="input" data-linkh value={h} placeholder={own.length > 1 && lens.every((it) => it.h) ? 'each its own' : '3.6 or 3600'} onChange={(e) => setH(e.target.value)} /><span>{readSize(h) ? `= ${f2(readSize(h)!)} m` : 'm'}</span></div>
                 </div>
               )}
               <label className="check tp"><input type="checkbox" data-linkded checked={ded} onChange={(e) => setDed(e.target.checked)} /> Deduct from main finish <span className="faint">(off: added on top)</span></label>

@@ -79,6 +79,7 @@ function opaqueStates(po: mupdf.PDFObject): boolean {
   if (!gs.isDictionary()) return true;
   let ok = true;
   gs.forEach((v: mupdf.PDFObject) => {
+    if (v.isNull()) return; // (as above: MuPDF's null object can't be asked further)
     const g = v.resolve();
     if (!g.isDictionary()) return;
     for (const k of ['CA', 'ca']) { const a = g.get(k); if (a.isNumber() && a.asNumber() < 1) ok = false; }
@@ -112,9 +113,10 @@ function mergePage(doc: mupdf.PDFDocument, i: number, force: boolean, done: Map<
     if (!force && total <= HEAVY_RAW) return false;
     // pages sharing their content (one stream for several pages): merged once
     const key = list.map((s) => (s.isIndirect() ? s.asIndirect() : -1)).join(',');
+    // (each page by its own resources: the same content can be see-through on one and not on the other)
+    if (!opaqueStates(po)) return false;
     if (done.has(key)) { po.put('Contents', done.get(key)!); notePage(po, ch); return true; }
     if (list.some((s) => !s.isStream() || isMerged(s))) return false;
-    if (!opaqueStates(po)) return false;
     // every part Flate-compressed (as such files are); the parts are one content together - a path
     // can begin in one and be stroked in the next, so they are merged as one
     const flate = (s: mupdf.PDFObject) => { const f = s.get('Filter'); const nm = f.isName() ? f.asName() : f.isArray() && f.length === 1 && f.get(0).isName() ? f.get(0).asName() : ''; return nm === 'FlateDecode' && s.get('DecodeParms').isNull(); };
@@ -398,7 +400,7 @@ export function simplify(src: FileSrc, outBase: string, mode: 'check' | 'force',
             const c = po.get('Contents');
             const key = (c.isArray() ? [...Array(c.length).keys()].map((k) => c.get(k)) : [c]).map((x) => (x.isIndirect() ? x.asIndirect() : -1)).join(',');
             const r = done.get(key);
-            if (r) { po.put('Contents', r); notePage(po, ch); pages.push(i); }
+            if (r && opaqueStates(po)) { po.put('Contents', r); notePage(po, ch); pages.push(i); }
           } catch { /* left as it is */ }
         }
       }

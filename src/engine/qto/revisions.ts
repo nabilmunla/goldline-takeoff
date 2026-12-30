@@ -14,7 +14,7 @@ import type { Op } from '../types';
 import type { Store } from '../store';
 import type { Drawing, QtoModel, Revision, Shape } from './model';
 import { overAlignId } from './model';
-import { bareNumber, drawingNo, drawingNoBare, normName, noZeros, numberTail, sizeKey } from './pairkeys';
+import { DATE_FRONT, bareNumber, drawingNo, drawingNoBare, normName, noZeros, numberTail, sizeKey } from './pairkeys';
 import { tokensOfWords, sheetIndex, type PageToks } from './sheetset';
 
 export interface FoundFile {
@@ -41,6 +41,8 @@ export function sheetFromFile(file: string): { sheet: string; title: string } {
  * and "P04-B2-AR-1001" were one sheet - one left out of an issue, B2's file taken as B1's new revision.
  */
 function sheetParts(file: string): { sheet: string; title: string; pre: string[] } {
+  // (an issue date in front is not one of its codes)
+  file = file.replace(DATE_FRONT, '');
   const r = sheetByLastCode(file);
   // the rule above finds nothing ("A-101_C02", "AR-1001 Ground floor", "100101"), or takes codes for
   // the title ("F111.1-AE7-DWG-AR-GA-L04" read as sheet F111.1-AE7, title DWG-AR-GA-L04 - every GA

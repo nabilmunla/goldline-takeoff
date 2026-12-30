@@ -19,6 +19,7 @@ import { keepBackedUp, closeWithBackup } from '../backup';
 import type { BackupKeeper } from '../../engine/backups';
 import { DATA_FORMAT, BASE_FORMAT } from '../../engine/version';
 import { useHub, HubBox } from './HubBox';
+import { pointsInProgress } from '../closeGuards';
 import { takeoffsOn } from '../../engine/hub';
 import { ProjectBackupsDialog } from '../ProjectBackups';
 
@@ -165,7 +166,7 @@ export function TakeoffProjectView(props: {
         <div className="topbar">
           <Brand />
           <div className="crumb">
-            <button onClick={props.onExit} title="Back to the take-off projects"><IBack /> Take-off</button>
+            <button onClick={() => { if (pointsInProgress() > 0) toast('Finish or cancel the shape you are drawing first (Enter / Esc).'); else props.onExit(); }} title="Back to the take-off projects"><IBack /> Take-off</button>
             <span className="sep">/</span>
             <span className="pname">{project.name}</span>
             {ro && !(canWrite && selfLock) && <span className="ro-badge" title={binned ? 'This project was deleted: you can look and copy, not change' : session?.newerApp ? `Goldline Takeoff ${session.newerApp} has worked in this take-off; this copy is ${info.version}. Update the app to work in it.` : 'You can look but not change this take-off'}>View only</span>}

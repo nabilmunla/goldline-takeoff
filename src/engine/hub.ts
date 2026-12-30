@@ -44,8 +44,9 @@ export const HUB_ROLLBACK_SKIP = ['qx_', 'qa_', 'qto:'];
 const str = (v: Value | undefined) => (typeof v === 'string' ? v : null);
 const num = (v: Value | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
-/** the hub a take-off pulls its BOQ from (null: none - frozen, or not made yet) */
-export const hubOf = (qto: Store): string | null => str(qto.get('project', 'hub'));
+/** the hub a take-off pulls its BOQ from (null: none - frozen, or not made yet; an id with a path in it, which would
+ *  lead into another folder, is none) */
+export const hubOf = (qto: Store): string | null => { const id = str(qto.get('project', 'hub')); return id && !/[\\/]/.test(id) ? id : null; };
 /** the estimate a take-off from before was linked to (its group, for the legacy hub) */
 export const legacyEstOf = (qto: Store): string | null => str(qto.get('project', 'est'));
 
@@ -148,8 +149,9 @@ export function pullOps(hub: Store, qto: Store, admins?: PurgeCheck): Op[] {
   const brev = num(qto.get('project', 'brev'));
   if (rev < brev) return [];
   // a line is marked deleted in the copy only when the hub says so (deleted or emptied from the bin there) - never
-  // because this PC's view of the hub doesn't know it (yet)
-  const ops = mirrorOps(buildModel(hub, admins), qto).filter(([e, f, v]) => !(f === 'del' && v === true && e.startsWith('b:') && !hub.ents.has(e.slice(2))));
+  // because this PC's view of the hub doesn't know it (yet), or only a later change of it (no type: the journal that
+  // made the line could not be read)
+  const ops = mirrorOps(buildModel(hub, admins), qto).filter(([e, f, v]) => !(f === 'del' && v === true && e.startsWith('b:') && hub.get(e.slice(2), 'type') === undefined));
   if (rev !== brev) ops.push(['project', 'brev', rev]);
   return ops;
 }
@@ -186,10 +188,17 @@ export async function readTakeoffsOn(fs: FsApi, projectsDir: string, hub: Store,
   const { live, binned } = takeoffsOn(hub, accounts);
   const read = async (x: { id: string; folder: string }): Promise<Store | null> => {
     if (own && x.id === own.id) return own.store;
+    // (a folder of the projects folder itself, never a path out of it)
+    if (!x.folder || /[\\/]|^\.+$/.test(x.folder)) return null;
     const dir = fs.join(projectsDir, x.folder);
     try {
       // (a folder that isn't there lists as empty: that is "could not be read", never "measured nothing")
-      if (!(await fs.exists(fs.join(dir, 'project.json')))) return null;
+      const meta = await fs.readText(fs.join(dir, 'project.json'));
+      if (!meta) return null;
+      // (another project under that folder name now: its figures are not this take-off's)
+      let id: unknown;
+      try { id = JSON.parse(meta)?.id; } catch { /* damaged: the journals still say what was measured */ }
+      if (typeof id === 'string' && id !== x.id) return null;
       const s = await readProjectStore(fs, dir, { whole: true });
       // (written by a newer version: this one would leave out what it doesn't know, and the total would be short in silence)
       return newerFormat(s) ? null : s;

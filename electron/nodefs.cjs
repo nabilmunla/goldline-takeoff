@@ -180,6 +180,21 @@ module.exports = {
   async listPdfs(root, max = 20000, maxDepth = 24) {
     const out = [];
     let deep = 0, unreadable = 0;
+    // folders reached through a link (a junction, a folder of a DFS share): looked into too, each once. Not one that
+    // is in this folder anyway, nor one this folder is in (round in circles)
+    const real = (p) => fsp.realpath(p).catch(() => '');
+    const holds = (a, b) => { const r = path.relative(a, b); return r !== '..' && !r.startsWith('..' + path.sep) && !path.isAbsolute(r); };
+    let top = '';
+    const linked = [];
+    const newLink = async (p) => {
+      if (!(await fsp.stat(p).catch(() => null))?.isDirectory()) return false;
+      top = top || await real(root);
+      const to = await real(p);
+      if (!top || !to) { unreadable++; return false; }
+      if (holds(to, top) || [top, ...linked].some((d) => holds(d, to))) return false;
+      linked.push(to);
+      return true;
+    };
     const walk = async (dir, depth) => {
       if (out.length >= max) return;
       if (depth > maxDepth) { deep++; return; }
@@ -190,7 +205,7 @@ module.exports = {
         if (out.length >= max) return;
         if (e.name.startsWith('.') || e.name.startsWith('~$') || e.name === '$RECYCLE.BIN') continue;
         const full = path.join(dir, e.name);
-        if (e.isDirectory()) await walk(full, depth + 1);
+        if (e.isDirectory() || (e.isSymbolicLink() && !/\.pdf$/i.test(e.name) && await newLink(full))) await walk(full, depth + 1);
         else if (/\.pdf$/i.test(e.name)) {
           try {
             const st = await fsp.stat(full);

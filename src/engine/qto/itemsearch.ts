@@ -1,7 +1,7 @@
 // v0.27.2 "Find a take-off" finds what a take-off carries, not only its name (Nabil, 25 Dec 2026: "if i search for a tag i placed, it does
 // not filter"): the finish codes of a room and of its additional finishes, the description, the beam / column type, the door numbers on it.
 import { ROOM_CODE_FIELDS } from './finishes';
-import type { QtoModel, TItem } from './model';
+import { tagBase, type QtoModel, type TItem } from './model';
 
 type M = Pick<QtoModel, 'fin' | 'headingById' | 'shapesByItem' | 'openings' | 'roomOpenings' | 'doorById' | 'beamTypeById' | 'colTypeById' | 'wallTypeById' | 'swTypeById' | 'rwTypeById' | 'stairTypeById' | 'ftgTypeById'>;
 
@@ -13,7 +13,9 @@ function doorsOn(m: M): Map<string, string> {
   return r;
 }
 /** a type's name, a tag as it is typed; marks of the app itself ("~o") are none */
-function typeName(m: M, t: string | null | undefined): string {
+function typeName(m: M, tag: string | null | undefined): string {
+  // (a segment's tag may carry figures of its own after its type)
+  const t = tagBase(tag);
   if (!t || t.startsWith('~')) return '';
   for (const by of [m.beamTypeById, m.colTypeById, m.wallTypeById, m.swTypeById, m.rwTypeById, m.stairTypeById, m.ftgTypeById]) { const x = by.get(t); if (x) return x.name; }
   return /^[a-z]{2}:/.test(t) ? '' : t;

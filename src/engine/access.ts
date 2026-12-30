@@ -13,7 +13,7 @@
 import type { Store } from './store';
 import { FORMAT, formatOf } from './legacy';
 import type { Op, PresenceInfo, Value } from './types';
-import { listAccounts, trustedGet, ROLE_LABEL, type Account, type Role } from './accounts';
+import { listAccounts, trustedGet, trustedHistory, isGuarded, ROLE_LABEL, type Account, type Role } from './accounts';
 
 export type Access = 'none' | 'view' | 'edit';
 export const ACCESS_LABEL: Record<Access, string> = { none: 'No access', view: 'View', edit: 'Edit' };
@@ -156,6 +156,7 @@ export interface ActivityEvent {
  */
 export function activityLog(store: Store, limit = 500): ActivityEvent[] {
   const accounts = listAccounts(store);
+  const counted = trustedHistory(store);
   const nameOf = (u: string) => accounts.find((a) => a.username === u)?.name ?? u;
   const groups = new Map<string, { t: number; a?: string; u: string; m?: string; ops: { e: string; f: string; v: Value }[] }>();
   for (const [eid, h] of store.hist) {
@@ -196,6 +197,9 @@ export function activityLog(store: Store, limit = 500): ActivityEvent[] {
         if (g.ops.some((o) => o.e.startsWith('proj:') || o.e.startsWith('ql:'))) kind = 'access';
         text = g.m ? g.m.charAt(0).toLowerCase() + g.m.slice(1) : text;
     }
+    // (a change of rights by someone who had no right to make it: nobody's access follows it)
+    const rights = g.ops.filter((o) => isGuarded(o.e, o.f));
+    if (rights.length && !rights.some((o) => counted.has(s + '\u0000' + o.e + '\u0000' + o.f))) text += ' (did not count: they had no right to)';
     out.push({ s, t: g.t, by, byName, text, kind });
   }
   out.sort((x, y) => (x.s < y.s ? 1 : x.s > y.s ? -1 : 0));

@@ -78,7 +78,7 @@ export function ReplaceDialog(p: {
         let k = keep ?? true;
         let r = planReplace(p.hub, t.live, plans, p.admins, { keepOther: k });
         // (one bill's new issue leaves the others alone; files that go with no bill at all are another BOQ)
-        if (keep === null && r.otherBills.length && !r.update.pairs.some((x) => x.bill)) r = planReplace(p.hub, t.live, plans, p.admins, { keepOther: (k = false) });
+        if (keep === null && r.otherBills.length && !r.update.pairs.some((x) => x.bill && model.byId.has(x.bill.id))) r = planReplace(p.hub, t.live, plans, p.admins, { keepOther: (k = false) });
         if (keep === null) setKeep(k);
         setPlan(r);
         // (what needs a decision, and all of it: a changed unit was behind the lost links - 0.24.0)
@@ -143,7 +143,7 @@ export function ReplaceDialog(p: {
               {plan.update.pairs.map((x, k) => (
                 <div key={k} className={'is-pair' + (x.bill ? '' : ' none')}>
                   <span className="is-sheet" title={x.file}>{x.sheet}</span><span className="faint">→</span>
-                  <span>{x.bill ? billName(x.bill) : 'a new bill'}</span><span className="faint r">{some(x.lines, 'line')}</span>
+                  <span>{!x.bill ? 'a new bill' : billName(x.bill) + (model.byId.has(x.bill.id) ? '' : ' (deleted before, comes back)')}</span><span className="faint r">{some(x.lines, 'line')}</span>
                 </div>
               ))}
             </div>

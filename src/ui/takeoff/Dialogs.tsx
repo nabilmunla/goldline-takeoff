@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode, useEffect, useRef } from 'react';
 import type { Op } from '../../engine/types';
 import { typedRatio, type ScaleScope } from '../../engine/qto/pagescale';
 import { dist, ratioOf, scaleFromRatio, STANDARD_SCALES, type Pt } from '../../engine/qto/geometry';
-import { alreadyLinked, MEASURE_LABEL, MEASURE_UNIT, measuresFor, measureOf, mainMeasure, flattenMirror, mirrorPath, pageKey, emptyQty, type QtoModel, type Shape, type TItem, type Measure, headingPath, doorQty } from '../../engine/qto/model';
+import { alreadyLinked, MEASURE_BASE, MEASURE_LABEL, MEASURE_UNIT, measuresFor, measureOf, mainMeasure, flattenMirror, mirrorPath, pageKey, emptyQty, type QtoModel, type Shape, type TItem, type Measure, headingPath, doorQty } from '../../engine/qto/model';
 import { linkOps, dummyOps } from '../../engine/qto/ops';
 import { measureForUnit, unitMismatch } from '../../engine/qto/units';
 import { fmtQty, parseNum } from '../format';
@@ -387,7 +387,9 @@ export function LinkDialog({ model, item, readOnly, onClose, onCommit, toast, by
   const [ms, setMs] = useState<Measure | null>(measure ?? null);
   const [factor, setFactor] = useState('1');
   const [newLine, setNewLine] = useState(false);
-  const [nd, setNd] = useState({ ref: '', desc: item.name, unit: unitFor(mainMeasure(item)) });
+  const [ndIn, setNd] = useState<{ ref: string; desc: string; unit: string | null }>({ ref: '', desc: item.name, unit: null });
+  // (the unit of what is being linked, until another is picked)
+  const nd = { ...ndIn, unit: ndIn.unit ?? unitFor(ms ?? mainMeasure(item)) };
   // a door of the door schedule: its number (doors placed on walls)
   const isDoor = item.id.startsWith('ds:');
   const qty = isDoor ? doorQty(model, item.id) : model.qty.get(item.id) ?? emptyQty();
@@ -464,8 +466,8 @@ export function LinkDialog({ model, item, readOnly, onClose, onCommit, toast, by
         <button className="btn sm ghost lk-addnew" style={{ marginTop: 10 }} onClick={() => setAddNew(true)}><TIcon k="plus" /> Not in the BOQ? Add an additional item…</button>
       ) : !readOnly && (newLine ? (
         <div className="dmadd" style={{ marginTop: 10 }}>
-          <input className="input sm ref" placeholder="Ref" value={nd.ref} onChange={(e) => setNd({ ...nd, ref: e.target.value })} />
-          <input className="input sm" placeholder="Description" value={nd.desc} onChange={(e) => setNd({ ...nd, desc: e.target.value })} />
+          <input className="input sm ref" placeholder="Ref" value={nd.ref} onChange={(e) => setNd({ ...ndIn, ref: e.target.value })} />
+          <input className="input sm" placeholder="Description" value={nd.desc} onChange={(e) => setNd({ ...ndIn, desc: e.target.value })} />
           <select className="input sm unit" value={nd.unit} onChange={(e) => setNd({ ...nd, unit: e.target.value })}>{['m2', 'm', 'm3', 'nr', 'kg', 'item'].map((u) => <option key={u}>{u}</option>)}</select>
           <button className="btn sm primary" disabled={!nd.desc.trim() || !(f > 0)} title={f > 0 ? '' : 'The factor must be a number above 0'} onClick={() => {
             const d = dummyOps(model, nd);
@@ -494,6 +496,6 @@ export function LinkDialog({ model, item, readOnly, onClose, onCommit, toast, by
   );
 }
 
-const unitFor = (m: Measure) => (m === 'area' || m === 'warea' ? 'm2' : m === 'vol' ? 'm3' : m === 'cnt' ? 'nr' : 'm');
+const unitFor = (m: Measure) => ({ area: 'm2', len: 'm', vol: 'm3', cnt: 'nr', kg: 'kg' })[MEASURE_BASE[m]];
 
 // HUB: the dialog that attaches the BOQ source to a take-off goes here (it replaces the old "Link to an estimate" picker).

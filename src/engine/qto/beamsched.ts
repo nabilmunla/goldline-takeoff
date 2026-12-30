@@ -168,7 +168,9 @@ function beamFromRow(row: { v: unknown }[], cols: BeamCols, units: Partial<Recor
   // (v0.17 review: "250 THK", "300mm thk" - a thickness written as one)
   const thk = noThk;
   const inUnit = (k: BeamCol, v0: unknown) => {
-    const v = thk(v0);
+    const v = thk(v0), cm = (units[k] || (TOGETHER[cat].includes(k) && TOGETHER[cat].map((x) => units[x]).find((u) => u))) === 'cm';
+    // (5 to 10 under "(cm)" is a thickness of that many centimetres, never metres; a shear wall's length, a footing's sides: metres)
+    if (cm && num(v) >= 5 && num(v) <= 10 && !(cat === 'swall' && k === 'w') && !(cat === 'ftg' && k !== 't')) return num(v) / 100;
     if (!units[k] && TOGETHER[cat].includes(k)) {
       const lent = TOGETHER[cat].map((x) => units[x]).find((u) => u);
       if (lent) return inLentUnit(v, lent, sideOf(cat));
@@ -279,7 +281,7 @@ export function startBeamsAt(wb: XWorkbook, sheet: string, cat: MemberCat): { he
 function rowOptions(heads: Map<number, string>, cols: BeamCols, cat: MemberCat): [boolean, boolean] {
   const head = (k: BeamCol) => (cols[k] !== undefined ? (heads.get(cols[k]!) ?? '').toLowerCase() : '');
   const w = head('w'), sz = head('sz');
-  return [cat === 'col' && /diam|\bdia\b|[ø⌀φ]/.test(w) && !/width|breadth|size|\bw\b|\bb\b/.test(w),
+  return [cat === 'col' && /diam|\bdia\b|[ø⌀φ]/.test(w) && !/width|breadth|\bw\b|\bb\b/.test(w) && !(/size/.test(w) && /[x×*\/]|\bor\b/.test(w)),
     cat === 'stair' && /riser|\brise\b/.test(sz) && /tread|going/.test(sz) && sz.search(/riser|\brise\b/) < sz.search(/tread|going/)];
 }
 

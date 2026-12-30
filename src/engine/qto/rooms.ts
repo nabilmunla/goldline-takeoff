@@ -420,6 +420,8 @@ interface Outline {
   placed: OpenGeo[];
   /** the faces of a cut-out: the outline it is cut out of (the room is on the other side of these edges) */
   of?: Outline;
+  /** the stretches of it behind a cut-out that lies on its edge: no wall (facesOf `on`) */
+  behind?: Iv[];
 }
 
 type GeoModel = Pick<QtoModel, 'pages' | 'regions' | 'doorById' | 'openingsByShape'>;
@@ -467,10 +469,19 @@ function apart(list: OpenGeo[]): OpenGeo[] {
   const meet = (x: OpenGeo, y: OpenGeo) => x !== y && ivLen(ivAnd(x.iv, y.iv)) > 0.001 && Math.min(topOf(x), topOf(y)) - Math.max(x.sill, y.sill) > 0.001;
   const over = new Set(on.filter((x) => on.some((y) => meet(x, y))));
   if (!over.size) return list;
+  // (one with no height takes no area off: last, so what it is over keeps its own, and only its width that is not off the floor line yet)
   const out: OpenGeo[] = [];
   const done: OpenGeo[] = [];
-  for (const x of [...over].sort((a, b) => a.sill - b.sill || (a.o.id < b.o.id ? -1 : 1))) {
+  for (const x of [...over].sort((a, b) => Number(!a.h) - Number(!b.h) || a.sill - b.sill || (a.o.id < b.o.id ? -1 : 1))) {
     const near = done.filter((y) => meet(x, y));
+    if (!x.h) {
+      let iv = x.iv;
+      for (const y of near) if (y.sill <= x.sill + EPS) iv = ivSub(iv, y.iv);
+      const w = ivLen(iv);
+      if (w > 0.001) out.push({ ...x, iv, w });
+      done.push(x);
+      continue;
+    }
     // the heights where something changes: each band of it, less the stretches taken already there
     const zs = [...new Set([x.sill, topOf(x), ...near.flatMap((y) => [y.sill, topOf(y)])])].filter((z) => z >= x.sill && z <= topOf(x)).sort((a, b) => a - b);
     for (let i = 0; i + 1 < zs.length; i++) {
@@ -478,7 +489,7 @@ function apart(list: OpenGeo[]): OpenGeo[] {
       let iv = x.iv;
       for (const y of near) if (y.sill < z1 - EPS && topOf(y) > z0 + EPS) iv = ivSub(iv, y.iv);
       const w = ivLen(iv);
-      if (w > 0.001) out.push({ ...x, iv, w, sill: z0, h: z1 === Infinity ? null : z1 - z0 });
+      if (w > 0.001) out.push({ ...x, iv, w, sill: z0, h: z1 - z0 });
     }
     done.push(x);
   }
@@ -629,6 +640,12 @@ function facesOf(m: GeoModel, g: Outline): { faces: Outline[]; on: Iv[] } {
   return { faces: faces.filter((f) => f.P > EPS), on: merge(on) };
 }
 
+/** the sides of an outline's cut-outs that are walls, and the stretches of the outline behind them (coverage.ts) */
+export function cutWalls(m: GeoModel, s: Shape): { faces: Shape[]; on: [number, number][] } {
+  const { faces, on } = facesOf(m, outlineOf(m, s));
+  return { faces: faces.map((f) => f.s), on };
+}
+
 /** v0.29 why a door / an opening cannot go on this side of a cut-out (1 = the first), null: it can */
 export function cutSideRefusal(m: Pick<QtoModel, 'pages' | 'regions' | 'doorById' | 'openingsByShape' | 'fin'>, s: Shape, cut: number, p: Pt): string | null {
   if (!m.fin.roomById.get(s.ti)?.cfw) return 'This cut-out is a void: it has no walls. Its sides have to count as wall first.';
@@ -637,6 +654,18 @@ export function cutSideRefusal(m: Pick<QtoModel, 'pages' | 'regions' | 'doorById
   const f = facesOf(m, g).faces.find((x) => x.s.id === cutId(s.id, cut));
   return !f ? 'This cut-out does not count: it lies over another one or across the outline.'
     : f.open[nearestSeg(f.s, p).seg] ? 'This side of the cut-out is on the room’s edge: no wall there.' : null;
+}
+
+/** the point of the outline nearest p is on a stretch (metres along it) */
+const isOn = (m: GeoModel, g: Outline, on: Iv[], seg: number, t: number, p: Pt): boolean => { const c = posOn(m, g, seg, t, p); return on.some(([a, b]) => c > a + 0.001 && c < b - 0.001); };
+
+/** why a door / an opening cannot go on the outline here, null: it can */
+export function edgeRefusal(m: Pick<QtoModel, 'pages' | 'regions' | 'doorById' | 'openingsByShape' | 'fin'>, s: Shape, p: Pt): string | null {
+  const at = nearestSeg(s, p);
+  if (edgeFlags(s.sg[at.seg]).open) return 'This edge is open (no wall): doors and openings go on wall edges only.';
+  if (!s.holes.length || !m.fin.roomById.get(s.ti)?.cfw) return null;
+  const g = outlineOf(m, s);
+  return g.scaled && isOn(m, g, facesOf(m, g).on, at.seg, at.t, p) ? 'A cut-out is against the room’s edge here: no wall there.' : null;
 }
 
 /** the outline a drawn length lies along: on its sheet, the nearest (summed over its nodes), then by id */
@@ -780,7 +809,12 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
     // (v0.29 a door put on it while its sides were walls: shown, nothing comes off)
     if (!room.cfw) { for (const f of faces) for (const x of f.placed) onVoid.push({ ...x.q, onOpen: true }); continue; }
     gs.push(...faces);
-    if (on.length) { g.W = ivSub(g.W, on); g.P = ivLen(g.W); }
+    if (on.length) {
+      g.W = ivSub(g.W, on); g.P = ivLen(g.W); g.behind = on;
+      // (a door where the cut-out is against the edge: no wall there, nothing comes off)
+      const none = g.placed.filter((x) => isOn(m, g, on, x.o.seg, x.o.t, [x.o.x, x.o.y]));
+      if (none.length) { for (const x of none) x.q.onOpen = true; g.ops = apart(g.placed); }
+    }
   }
   if (!shapes.length) flags.add('noOutline');
   const Hs = room.hs ?? 0;
@@ -1394,7 +1428,7 @@ export function roomQty(ctx: RoomCtx, work?: string[]): RoomQty {
           L += ivLen(ivAnd(merge(cov), g.W)) * g.rep;
         }
       } else {
-        for (const g of gs) g.lens.forEach((l, i) => { if (g.gap[i]) L += l * g.rep; });
+        for (const g of gs) g.lens.forEach((l, i) => { if (g.gap[i]) L += (g.behind ? ivLen(ivSub([[g.cum[i], g.cum[i] + l]], g.behind)) : l) * g.rep; });
         // ceiling edges: the manual ceiling areas and the additional ceilings
         for (const p of [...ceils, ...adds('ceiling')]) for (const s of m.shapesByItem.get(p.id) ?? []) {
           if (s.k !== 'poly' || !s.sg.some((t) => edgeFlags(t).gap)) continue;

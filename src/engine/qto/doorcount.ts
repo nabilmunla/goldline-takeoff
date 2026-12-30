@@ -39,20 +39,22 @@ function measureAt(m: QtoModel, dwg: string, pg: number, p: Pt): { x: number; y:
 
 /**
  * null when that door can be counted at p; else why not: the same door is already there - placed on a wall,
- * or counted with a door counter (a click twice, or Count by tag run twice).
+ * or counted with a door counter (a click twice, or Count by tag run twice). What is private is in no count: only the private
+ * marks are in the way of a private counter (`priv`), only the shared ones of a shared one. `but`: shapes left out (those being moved)
  */
-export function doorCountRefusal(m: QtoModel, dwg: string, pg: number, p: Pt, door: string): string | null {
+export function doorCountRefusal(m: QtoModel, dwg: string, pg: number, p: Pt, door: string, priv = false, but?: ReadonlySet<string>): string | null {
   const tol = measureAt(m, dwg, pg, p).tol, tag = m.doorById.get(door)?.tag ?? 'That door';
-  const here = marksOf(m, dwg, pg, p, door).filter((x) => x.d <= tol);
+  const here = marksOf(m, dwg, pg, p, door).filter((x) => x.d <= tol && isPriv(m, x) === priv && !but?.has(x.at.id));
   return here.some((x) => x.wall) ? `${tag} is already counted here, on the wall.` : here.length ? `${tag} is already counted here.` : null;
 }
 
 interface DoorMark { id: string; d: number; wall: boolean; at: Shape }
-/** the marks of one door on a sheet, on walls and counted, the nearest to p first (d: as measureAt) */
+const isPriv = (m: QtoModel, x: DoorMark): boolean => !!m.itemById.get(x.at.ti)?.priv;
+/** the marks of one door on a sheet, on walls and in a door counter (moved to a plain count, it is a door of the schedule no more), the nearest to p first (d: as measureAt) */
 function marksOf(m: QtoModel, dwg: string, pg: number, p: Pt, door: string): DoorMark[] {
   const out: DoorMark[] = [], u = measureAt(m, dwg, pg, p), far = (q: Pt) => Math.hypot((q[0] - p[0]) * u.x, (q[1] - p[1]) * u.y);
   for (const s of m.shapesByPage.get(pageKey(dwg, pg)) ?? []) {
-    if (s.k === 'pt') { if (s.door === door) out.push({ id: s.id, d: far(s.pts[0]), wall: false, at: s }); continue; }
+    if (s.k === 'pt') { if (s.door === door && m.itemById.get(s.ti)?.dc) out.push({ id: s.id, d: far(s.pts[0]), wall: false, at: s }); continue; }
     if (m.itemById.get(s.ti)?.kind !== 'wall') continue;
     for (const o of m.openingsByShape.get(s.id) ?? []) if (o.k === 'door' && o.door === door) out.push({ id: o.id, d: far([o.x, o.y]), wall: true, at: s });
   }
@@ -67,7 +69,7 @@ export function countedByWall(m: QtoModel, wall: Shape, p: Pt, door: string): Sh
 /** …the same for a wall still being drawn: there is no shape of it yet */
 export function countedHere(m: QtoModel, dwg: string, pg: number, p: Pt, door: string): Shape | null {
   const tol = measureAt(m, dwg, pg, p).tol;
-  return marksOf(m, dwg, pg, p, door).find((x) => !x.wall && x.d <= tol && !m.itemById.get(x.at.ti)?.priv)?.at ?? null;
+  return marksOf(m, dwg, pg, p, door).find((x) => !x.wall && x.d <= tol && !isPriv(m, x))?.at ?? null;
 }
 /** the door `id` is the one at p (within "the same spot") */
 export const isDoorAt = (m: QtoModel, dwg: string, pg: number, p: Pt, door: string, id: string): boolean => marksOf(m, dwg, pg, p, door).some((x) => x.id === id && x.d <= measureAt(m, dwg, pg, p).tol);
@@ -77,9 +79,9 @@ export const ontoWallOps = (m: QtoModel, mark: Shape, to: string): Op[] => [[mar
 /** v0.29 the same door a little further off (up to 1.5 m, or three times "the same spot" without a scale): perhaps the same one
  *  counted twice - a mark of Count by tag stands on the text, not on the door. Said, not refused. Along a wall doors of
  *  one type do stand side by side: for one put on a wall (`onWall`), another on a wall only within "the same spot" - the other leaf of a cavity wall */
-export function sameDoorNear(m: QtoModel, dwg: string, pg: number, p: Pt, door: string, onWall: boolean): { wall: boolean; m: number | null } | null {
+export function sameDoorNear(m: QtoModel, dwg: string, pg: number, p: Pt, door: string, onWall: boolean, priv = false): { wall: boolean; m: number | null } | null {
   const { tol, m: inM } = measureAt(m, dwg, pg, p);
-  const x = marksOf(m, dwg, pg, p, door).find((y) => (onWall && y.wall ? y.d <= tol : y.d > tol && y.d <= 3 * tol));
+  const x = marksOf(m, dwg, pg, p, door).find((y) => isPriv(m, y) === priv && (onWall && y.wall ? y.d <= tol : y.d > tol && y.d <= 3 * tol));
   return x ? { wall: x.wall, m: inM ? x.d : null } : null;
 }
 

@@ -91,6 +91,7 @@ test('tidy: keeps the running copy, the one before, newer ones and the pinned on
   fs.mkdirSync(path.join(store, 'downloads'), { recursive: true });
   fs.writeFileSync(path.join(store, 'downloads', 'app-v0.24.0.zip'), 'x');
   fs.writeFileSync(path.join(store, 'downloads', 'app-v0.26.0.zip.part'), 'x');
+  fs.utimesSync(path.join(store, 'downloads', 'app-v0.26.0.zip.part'), 1, 1); // (left by an earlier run)
   V.pin(store, '0.22.9');
   V.tidy(store, '0.24.0');
   assert.deepEqual(fs.readdirSync(store).filter((n) => V.VERSION_NAME.test(n)).sort(), ['0.22.9', '0.23.1', '0.24.0', '0.25.0']);

@@ -2,7 +2,7 @@
 // the accounts folder next to who may open which project. A project sits in one folder (field
 // `fld` on its access record `proj:<id>`); everyone sees the same folders but only the projects
 // they may open. Entities: `pf:<id>` {name, par, ord, kind 'qto', del} (folders of the earlier estimation app, kind 'est' or none, are not listed).
-import { generateKeyBetween } from 'fractional-indexing';
+import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 import type { Store } from './store';
 import type { Op } from './types';
 import { randomId } from './ids';
@@ -102,7 +102,12 @@ export function deleteFolderOps(store: Store, kind: FolderKind, id: string, proj
   const f = folders.find((x) => x.id === id);
   const up = f?.par ?? null;
   const ops: Op[] = [[id, 'del', true]];
-  for (const k of folders) if (k.par === id) ops.push([k.id, 'par', up]);
+  const kids = folders.filter((k) => k.par === id);
+  // (in the deleted folder's place: after it, before the next one)
+  const next = folders.filter((x) => x.par === up && f && x.ord > f.ord).map((x) => x.ord).sort()[0] ?? null;
+  let ords: string[] = [];
+  try { ords = generateNKeysBetween(f?.ord || null, next, kids.length); } catch { /* an order that can't be read: they keep theirs */ }
+  kids.forEach((k, i) => { ops.push([k.id, 'par', up]); if (ords[i]) ops.push([k.id, 'ord', ords[i]]); });
   for (const pid of projectIds) if (store.get('proj:' + pid, 'fld') === id) ops.push(['proj:' + pid, 'fld', up]);
   return ops;
 }

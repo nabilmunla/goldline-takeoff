@@ -10,8 +10,9 @@ export function againOps(m: QtoModel, l: LostLink, row: Pick<MirrorRow, 'id' | '
   if (l.link.startsWith('dm:')) return [[l.link, 'map', row.id]];
   const to = 'b:' + row.id;
   if (l.link.startsWith('fl:')) return [[l.link, 'to', to]];
-  if (alreadyLinked(m, l.item, to)) return dropLinkOps(l);
   const it = m.itemById.get(l.item), q = it ? measureForUnit(row.unit, it) : null;
+  // (a door's subframe is not its number: one linked there leaves the other)
+  if (alreadyLinked(m, l.item, to, q ?? m.links.find((x) => x.id === l.link)?.q)) return dropLinkOps(l);
   return [[l.link, 'to', to], ...(q ? [[l.link, 'q', q] as Op] : [])];
 }
 /** the take-off, the portion or the temporary line stays; only the link goes */

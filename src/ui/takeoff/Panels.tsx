@@ -991,8 +991,9 @@ function Dummies({ model, readOnly, hasBoq, onCommit, onMatch, active, toast, me
                       <button className="btn sm dm-keep" title="Not in the BOQ: keep it as an additional item (pick its bill and location)" onClick={() => setKeep(d.id)}>Keep…</button>
                     </>
                   ) : null)}
-                  {!readOnly && active && (
-                    <button className="btn icon ghost sm" title={`Link “${active.name}” to this line`} onClick={() => { if (alreadyLinked(model, active.id, d.id)) { toast(<span><b>{active.name}</b> is already linked to this line{d.map ? ' (or to the BOQ line it is matched to)' : ''}.</span>); return; } const q = measureForUnit(d.unit) ?? mainMeasure(active); if (onCommit(linkOps(active.id, d.id, q).ops, 'Linked to temporary line')) toast(<span>Linked <b>{active.name}</b> to “{d.desc}”.</span>); }}><TIcon k="link" /></button>
+                  {/* (a room's quantities reach the BOQ through the Finishes Summary, counted doors through the door schedule) */}
+                  {!readOnly && active && active.kind !== 'room' && active.rk !== 'add' && active.rk !== 'ceil' && !active.dc && (
+                    <button className="btn icon ghost sm" title={`Link “${active.name}” to this line`} onClick={() => { if (alreadyLinked(model, active.id, d.id)) { toast(<span><b>{active.name}</b> is already linked to this line{d.map ? ' (or to the BOQ line it is matched to)' : ''}.</span>); return; } const q = measureForUnit(d.unit, active) ?? mainMeasure(active); if (onCommit(linkOps(active.id, d.id, q).ops, 'Linked to temporary line')) toast(<span>Linked <b>{active.name}</b> to “{d.desc}”.</span>); }}><TIcon k="link" /></button>
                   )}
                   {!readOnly && <button className="x" title={real ? 'Remove the temporary line (its take-offs stay linked to the BOQ line it is matched to)' : 'Remove the temporary line and its links'} onClick={() => {
                     const r = removeDummyOps(model, d.id);

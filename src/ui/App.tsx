@@ -122,12 +122,14 @@ export function App() {
       // what is queued gets a moment to reach the shared folder
       for (let i = 0; i < 25 && pendingTotal() > 0; i++) await new Promise((r) => setTimeout(r, 100));
       // changes left on this PC by a project closed while the folder was away: sent now if they can be
-      let left = leftoverRef.current ? await leftoverRef.current.count().catch(() => 0) : 0;
-      if (left > 0) {
+      // (kept here: a sign-out or a moved team folder meanwhile clears the ref, and the window could not close any more)
+      const kept = leftoverRef.current;
+      let left = kept ? await kept.count().catch(() => 0) : 0;
+      if (kept && left > 0) {
         gt().closeHold?.();
         setClosingNote('Sending changes left on this PC…');
-        await Promise.race([leftoverRef.current!.send(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
-        left = await leftoverRef.current!.count().catch(() => 0);
+        await Promise.race([kept.send(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
+        left = await kept.count().catch(() => 0);
         setClosingNote(null);
       }
       if (pendingTotal() + left > 0) {
@@ -267,7 +269,7 @@ function Shell(props: {
     props.leftovers.current = null;
   }, []);
 
-  const signedIn = useCallback(async (account: Account, o?: { root?: string; keepTab?: boolean; /** asked once the folder answered: still to be signed in? */ wanted?: () => boolean }) => {
+  const signedIn = useCallback(async (account: Account, o?: { root?: string; keepTab?: boolean; /** asked once the folder answered: still to be signed in? */ wanted?: () => boolean }): Promise<string | void> => {
     const fs = gt().fs;
     const root = o?.root ?? info.dataRoot!;
     // people and access change seldom: every PC looks every 3 s, not every second (a whole team signed
@@ -278,9 +280,13 @@ function Shell(props: {
     // (switching folders signs the same person in again: not if they are not there, or deactivated there)
     const meNow = getAccount(s.store, account.username);
     if (!meNow || !meNow.active) {
+      const unread = s.getStatus().unread;
       await s.close().catch(() => {});
-      await signOut(meNow ? 'Your account is deactivated in this team folder.' : 'Your account is not in this team folder.');
-      return;
+      // (a file of the accounts that can't be read now may be the one with this account in it)
+      if (unread) throw new Error('some of its files can’t be read right now. Try again in a moment.');
+      const why = meNow ? 'Your account is deactivated in this team folder.' : 'Your account is not in this team folder.';
+      await signOut(why);
+      return why;
     }
     // where backups go, before the first one is written
     setBackupRoots(rootsOf(s.store, root));
@@ -479,7 +485,9 @@ function Shell(props: {
 
   // a report goes to the shared folder the take-offs are kept in (it may name a project)
   const reportDir = auth.isAdmin || auth.account.role !== 'qs' ? auth.roots.qto : auth.roots.team;
-  const userMenu = <UserMenu auth={auth} onSignOut={() => signOut()} onManageUsers={() => { setProject(null); setHomeTab('people'); }} onChangePassword={() => setModal('password')} />;
+  /** a shape half drawn would be lost with its sheet: as when another sheet is picked */
+  const midShape = () => { if (!pointsInProgress()) return false; setFlash('Finish or cancel the shape you are drawing first (Enter / Esc).'); return true; };
+  const userMenu = <UserMenu auth={auth} onSignOut={() => { if (!midShape()) signOut(); }} onManageUsers={() => { if (midShape()) return; setProject(null); setHomeTab('people'); }} onChangePassword={() => setModal('password')} />;
   const totalHead = { name: totalHeadOf(auth.accounts.store), save: auth.isAdmin ? (name: string) => !!auth.accounts.commit(setTotalHeadOps(name), 'Name of the total column') : null };
   return (
     <TotalHead.Provider value={totalHead}>

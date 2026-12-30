@@ -2,6 +2,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { gt } from '../api';
 import { writeExport } from './exported';
+import { excelName, shownWords } from './finexport';
 import type { Op } from '../../engine/types';
 import type { QtoModel } from '../../engine/qto/model';
 import { pageKey, sheetTitle } from '../../engine/qto/model';
@@ -234,14 +235,16 @@ export function RegisterDialog({ model, readOnly, toast, onClose, onOpen, onComm
     setChecking(false);
   };
   const exportXlsx = async () => {
-    const name = (projectName || 'Drawings').replace(/[\\/:*?"<>|]+/g, ' ').trim() + ' - drawing register.xlsx';
+    // (searched in: only the sheets found are in it, and it says so)
+    const words = shownWords('', q);
+    const name = excelName((projectName || 'Drawings') + ' - drawing register', words);
     const p = await gt().saveFile({ title: 'Export the drawing register', name, filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }] });
     if (!p) return;
-    const out: XCell[][] = [[{ v: projectName + ' — drawing register', s: 'b' }], [{ v: 'Exported ' + new Date().toLocaleString('en-GB'), s: 'i' }], [],
+    const out: XCell[][] = [[{ v: projectName + ' — drawing register', s: 'b' }], ...(words ? [[{ v: words, s: 'b' as const }]] : []), [{ v: 'Exported ' + new Date().toLocaleString('en-GB'), s: 'i' }], [],
       ['Sheet', 'Title', 'Discipline', 'Folder', 'Revision', 'Issue', 'Revisions', 'Shapes', 'To check', 'Scale set', 'File'].map((v) => ({ v, s: 'h' as const }))];
     for (const r of rows) out.push([r.d.sheet, r.d.title, r.d.disc, r.d.grp, r.d.rev, r.d.issue, r.revs, r.shapes, r.check || null, r.scale ? 'yes' : 'no', r.d.path]);
     for (const r of rows) for (const v of model.revisions.get(r.d.id) ?? []) out.push([r.d.sheet, r.d.title, r.d.disc, r.d.grp, v.rev || '(earlier)', v.issue, null, null, null, null, v.path]);
-    if (await writeExport(toast, p, () => writeXlsx([{ name: 'Register', rows: out, header: 4, widths: [14, 40, 16, 30, 10, 20, 10, 8, 9, 9, 80] }]), { text: 'Exported the drawing register.' })) gt().openPath(p);
+    if (await writeExport(toast, p, () => writeXlsx([{ name: 'Register', rows: out, header: words ? 5 : 4, widths: [14, 40, 16, 30, 10, 20, 10, 8, 9, 9, 80] }]), { text: 'Exported the drawing register.' })) gt().openPath(p);
   };
   const save = () => {
     if (!edit) return;

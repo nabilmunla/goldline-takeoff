@@ -29,6 +29,8 @@ export function normName(name: string): string {
  * part holding digits ("P101-ABC-DWG-AR-10140 - GA L04" -> "P101-ABC-DWG-AR-10140").
  */
 const DATE_RUN = /^(\d{4}[-_.]\d{1,2}[-_.]\d{1,2}|\d{1,2}[-_.]\d{1,2}[-_.]\d{2,4})$/;
+/** an issue date in front of the number: "20261001_A-101", "2026-10-01-A-101" */
+export const DATE_FRONT = /^(?:19|20)\d\d([-_.]?)(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])[-_.\s]+(?=.*\d)/;
 export function drawingNo(name: string, asWritten = false): string {
   const raw = stripExt(name), s = raw.toUpperCase();
   let best = '', bestRaw = '';
@@ -37,9 +39,11 @@ export function drawingNo(name: string, asWritten = false): string {
     if (DATE_RUN.test(r)) continue; // an issue date in the name is not the sheet's number
     let parts = r.split(/[-_.]/), skip = 0;
     // (an issue date in front, "20261001_A-101": not part of the number)
-    if (parts.length > 2 && /^(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(parts[0]) && parts.slice(1).some((q) => /\d/.test(q))) { skip = parts[0].length + 1; parts = parts.slice(1); }
+    const date = DATE_FRONT.exec(r);
+    if (date) { skip = date[0].length; parts = r.slice(skip).split(/[-_.]/); }
     let end = -1;
-    for (let i = parts.length - 1; i >= 0; i--) if (/\d/.test(parts[i]) && !/^(REV|R)\d*$/.test(parts[i])) { end = i; break; }
+    // (a revision is not its last part, also written in two: "AR-100_Rev.03")
+    for (let i = parts.length - 1; i >= 0; i--) if (/\d/.test(parts[i]) && !/^(REV|R)\d*$/.test(parts[i]) && !(/^\d{1,3}$/.test(parts[i]) && /^REV(ISION)?$/.test(parts[i - 1] ?? ''))) { end = i; break; }
     if (end < 0) continue;
     const key = parts.slice(0, end + 1).join('-');
     if (key.replace(/-/g, '').length > best.replace(/-/g, '').length) {

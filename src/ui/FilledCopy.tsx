@@ -35,12 +35,14 @@ export function FilledCopyDialog({ targets, from, note, others, nameOf, onClose 
   const make = async (t: FillTarget) => {
     if (busy) return;
     setErr(null);
-    const picked = (await gt().pickFiles({ title: `The consultant's file: ${t.file.name}` }))[0];
-    if (!picked) return;
-    if (/\.xls$/i.test(picked)) { setErr('That is the old .xls format. Open it in Excel, Save As .xlsx, and pick that file.'); return; }
-    if (!/\.(xlsx|xlsm)$/i.test(picked)) { setErr('Pick the consultant\'s Excel file (.xlsx or .xlsm).'); return; }
-    setBusy(t.key);
+    // (busy from the click on: a double-click opened the file picker twice)
+    setBusy('pick');
     try {
+      const picked = (await gt().pickFiles({ title: `The consultant's file: ${t.file.name}` }))[0];
+      if (!picked) return;
+      if (/\.xls$/i.test(picked)) { setErr('That is the old .xls format. Open it in Excel, Save As .xlsx, and pick that file.'); return; }
+      if (!/\.(xlsx|xlsm)$/i.test(picked)) { setErr('Pick the consultant\'s Excel file (.xlsx or .xlsm).'); return; }
+      setBusy(t.key);
       const bytes = await gt().files.readBytes(picked);
       if (!bytes) throw new Error('That file could not be read.');
       const r = fillWorkbook(bytes, t, nameOf, head);

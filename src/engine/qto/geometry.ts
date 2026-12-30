@@ -145,7 +145,7 @@ export const STANDARD_SCALES = [1, 2, 5, 10, 20, 25, 50, 75, 100, 125, 150, 200,
 /** Finds "SCALE 1:100" style marks in text (title blocks, viewport labels). Most frequent first. */
 export function scalesInText(text: string): number[] {
   const counts = new Map<number, number>();
-  const re = /(?:scale|sc\.?)\s*[:=]?\s*1\s*[:/]\s*(\d{1,5})(?![\d.])/gi;
+  const re = /(?:scale|sc\.?)\s*[:=]?\s*1\s*[:/]\s*(\d{1,5})(?!\.?\d)/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     const n = Number(m[1]);

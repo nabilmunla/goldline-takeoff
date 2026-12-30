@@ -175,6 +175,7 @@ func userDataDirs() []string {
 // onNetwork: a folder on a network share - a \\server path, or a drive letter mapped to one (0.23.2,
 // DeepSeek #6: a mapped drive S:\ was taken as "this PC")
 func onNetwork(p string) bool {
+	p = filepath.FromSlash(p) // (//server/share is a network folder too)
 	if strings.HasPrefix(p, `\\`) {
 		return true
 	}

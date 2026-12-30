@@ -14,7 +14,7 @@ import { cutAt, cutFace, cutId, nearestSeg, openingsOf, type QtoModel, type Shap
 import { arcPoints, dist, segDist, signedArea, type Pt } from './geometry';
 import { copyShapesOps, replacePointsOps } from './ops';
 import { attachedShapes, setEdgeOps, setShadowGapOps } from './roomops';
-import { arcAt, arcFrac, cutSideRefusal, edgeFlags, EDGE_GAP, EDGE_OPEN } from './rooms';
+import { arcAt, arcFrac, cutSideRefusal, edgeFlags, edgeRefusal, EDGE_GAP, EDGE_OPEN } from './rooms';
 import { gapAlong } from './elsewhere';
 import type { Hidden } from './listops';
 
@@ -252,8 +252,7 @@ export function roomDoorRefusal(m: QtoModel, shapeId: string, p: Pt): string | n
   const s = m.shapes.find((x) => x.id === shapeId);
   if (!s || !isRoomOutline(m, s)) return null;
   const cut = cutAt(s, p);
-  if (cut) return cutSideRefusal(m, s, cut.cut, p);
-  return edgeFlags(s.sg[nearestSeg(s, p).seg]).open ? 'This edge is open (no wall): doors and openings go on wall edges only.' : null;
+  return cut ? cutSideRefusal(m, s, cut.cut, p) : edgeRefusal(m, s, p);
 }
 
 /** the edge of these shapes nearest p, within tol sheet points */

@@ -49,17 +49,19 @@ export function mergeStrokes(src: Uint8Array, minStrokes = MIN_STROKES): MergeRe
     pendingN = 0;
   };
   const flushPath = () => { for (let k = 0; k < path.length; k += 2) emit(path[k], path[k + 1]); path = []; };
+  /** past the (string) that begins at k, with nesting and escapes */
+  const pastString = (k: number) => {
+    let depth = 1; k++;
+    while (k < n && depth) { const d = src[k]; if (d === 0x5c) k += 2; else { if (d === 0x28) depth++; else if (d === 0x29) depth--; k++; } }
+    return k;
+  };
   let i = 0;
   let segStart = 0; // where the operands of the next operator begin
   while (i < n) {
     const c = src[i];
     if (WS[c]) { i++; continue; }
     if (c === 0x25) { while (i < n && src[i] !== 10 && src[i] !== 13) i++; continue; } // % comment
-    if (c === 0x28) { // (string) with nesting and escapes
-      let depth = 1; i++;
-      while (i < n && depth) { const d = src[i]; if (d === 0x5c) i += 2; else { if (d === 0x28) depth++; else if (d === 0x29) depth--; i++; } }
-      continue;
-    }
+    if (c === 0x28) { i = pastString(i); continue; } // (string)
     if (c === 0x3c) { // <hex> or <<
       if (src[i + 1] === 0x3c) { i += 2; continue; }
       while (i < n && src[i] !== 0x3e) i++;
@@ -83,9 +85,12 @@ export function mergeStrokes(src: Uint8Array, minStrokes = MIN_STROKES): MergeRe
     const isPath = (len === 1 && (ch === 0x6d || ch === 0x6c || ch === 0x63 || ch === 0x76 || ch === 0x79 || ch === 0x68)) || (len === 2 && ch === 0x72 && c1 === 0x65);
     const isS = len === 1 && ch === 0x53;
     if (isBI) {
-      // inline picture: its data runs up to "EI" between white space - copied as it is
+      // inline picture: its data runs from "ID" up to "EI" between white space - copied as it is
+      // (an "EI" in the words of its dictionary is not the end)
       flushPending(); flushPath();
       let j = i;
+      while (j < n && !(WS[src[j - 1]] && src[j] === 0x49 && src[j + 1] === 0x44 && WS[src[j + 2]])) j = src[j] === 0x28 ? pastString(j) : j + 1;
+      if (j >= n) j = i; // (no "ID": malformed)
       while (j < n && !(WS[src[j - 1]] && src[j] === 0x45 && src[j + 1] === 0x49 && (j + 2 >= n || WS[src[j + 2]]))) j++;
       i = Math.min(n, j + 2);
       emit(segStart, i);

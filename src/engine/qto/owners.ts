@@ -102,7 +102,7 @@ const shapeIndex = (m: Pick<QtoModel, 'shapes'>) => {
 const ROOM_FIELDS = new Set<string>([...ROOM_SETTING_FIELDS, ...PIECE_FIELDS, 'x', 'name', 'desc', 'par', 'cnn', 'cnv']);
 /** a sheet's scale (and its viewports'): every shape on it changes (v0.16.3) */
 const PAGE_SCALE = new Set(['sc', 'scy', 'scy0']);
-const PART_FIELDS = new Set<string>([...PIECE_FIELDS, 'h', 'bl', 'rded', 'full', 'fcode', 'rcat', 'rm', 'rk', 'del', 'ak', 'lv', 'fa', 'fac', 'bh', 'bp', 'wa']);
+const PART_FIELDS = new Set<string>([...PIECE_FIELDS, 'h', 'bl', 'rded', 'full', 'fcode', 'rcat', 'rm', 'rk', 'del', 'ak', 'lv', 'fa', 'fac', 'bh', 'bp', 'wa', 'wr', 'mu', 'mq']);
 const LINK_FIELDS = new Set(['rded', 'rh', 'rcat', 'rm', 'rk']);
 
 /**

@@ -256,7 +256,7 @@ function find(hub: Store, admins: PurgeCheck | undefined, { done, at, last, answ
 
   // the same bill from both: by its lines (its name comes from the file, or from the sheet when the file is alone)
   const doubled = new Set<string>(), all = (id: string) => { doubled.add(id); for (const n of model().byId.get(id)!.children) all(n.id); };
-  const says_ = new Map<string, Map<string, number | null>>(), lines = (id: string) => says_.get(id) ?? says_.set(id, saysOf(model(), id)).get(id)!;
+  const says_ = new Map<string, Map<string, (number | null)[]>>(), lines = (id: string) => says_.get(id) ?? says_.set(id, saysOf(model(), id)).get(id)!;
   const twice = (x: string, y: string) => unseen(x, y) && !!at.get(y)!.saw; // (0.23.2 does not say what it knew of: nothing is claimed)
   const since = (id: string) => life(id).since!.c;
   let bills = heads.filter((id) => !extra.has(id) && life(id).since).map((id) => [id, since(id)] as const).filter(([, x], _, l) => l.some(([, y]) => twice(x, y) || twice(y, x))).map(([id]) => id);
@@ -268,11 +268,11 @@ function find(hub: Store, admins: PurgeCheck | undefined, { done, at, last, answ
     if (!twice(x, y)) continue;
     const p = lines(a), q = lines(b), small = p.size < q.size ? p : q, large = small === p ? q : p;
     let eq = 0, figures = false;
-    for (const [l, qty] of small) if (large.has(l)) { eq++; if (qty !== large.get(l)) figures = true; }
+    for (const [l, qty] of small) if (large.has(l)) { eq++; if (qty.join() !== large.get(l)!.join()) figures = true; }
     const { byId } = model(), named = norm(byId.get(a)!.desc) === norm(byId.get(b)!.desc);
     if (named ? eq && eq * 2 >= small.size : eq >= 3 && eq * 5 >= small.size * 4) {
       all(a); all(b);
-      say({ kind: 'twice', by: who(at.get(x)!), over: who(at.get(y)!), rows: [a, b], other: [], bill: byId.get(a)!.desc, figures }, [a, b].sort().join('|'), small.size);
+      say({ kind: 'twice', by: who(at.get(x)!), over: who(at.get(y)!), rows: [a, b], other: [], bill: byId.get(a)!.desc, figures }, [a, b].sort().join('|'), [...small.values()].flat().length);
     }
   }
 
@@ -332,11 +332,12 @@ function alike(hub: Store, l: Map<string, Set<string>>, a: string, b: string): b
   for (const k of p) if (q.has(k) && ++n >= need) return true;
   return false;
 }
-/** the lines of a bill by what they say */
-function saysOf(model: BoqModel, bill: string): Map<string, number | null> {
-  const out = new Map<string, number | null>();
-  const walk = (id: string) => { for (const n of model.byId.get(id)?.children ?? []) if (n.type === 'item') { if (!n.qa) out.set(lineKey(n.ref, n.desc, n.unit), n.qty); } else walk(n.id); };
+/** the lines of a bill by what they say -> the quantities of the lines that say it ("A Ditto" may be there twice) */
+function saysOf(model: BoqModel, bill: string): Map<string, (number | null)[]> {
+  const out = new Map<string, (number | null)[]>();
+  const walk = (id: string) => { for (const n of model.byId.get(id)?.children ?? []) if (n.type === 'item') { if (!n.qa) { const k = lineKey(n.ref, n.desc, n.unit); (out.get(k) ?? out.set(k, []).get(k)!).push(n.qty); } } else walk(n.id); };
   walk(bill);
+  for (const l of out.values()) l.sort((a, b) => (a ?? Infinity) - (b ?? Infinity));
   return out;
 }
 

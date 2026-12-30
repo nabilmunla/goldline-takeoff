@@ -2,7 +2,7 @@
 // saved breakdown it matches), every level open. Sheets: Summary (the tree with subtotals and the BOQ items it is
 // linked to), Detail (every room finish / take-off under it), No code (what the summary leaves out, and why).
 import type { QtoModel } from '../../engine/qto/model';
-import { summarize, summarizeByType, atomLinkText, fileLabel, type FinAtom, type FinFilter, type FinRow, type GroupKey } from '../../engine/qto/finishes';
+import { summarize, summarizeByType, filterOk, atomLinkText, fileLabel, type FinAtom, type FinFilter, type FinRow, type GroupKey } from '../../engine/qto/finishes';
 import { isOn, shownAtoms, type ShowFilter } from '../../engine/qto/showfilter';
 import type { XCell, XSheet } from '../../engine/xlsxwrite';
 import { groupKeyLabel, boqLineText, FILTER_TYPES } from './roomui';
@@ -82,10 +82,13 @@ export function finishesSheets(m: QtoModel, by: GroupKey[], flt: FinFilter, opts
     { name: 'Summary', rows: sum, header: top.length + 1, widths: [14, 7, 40, 14, 14, 14, 7, 60] },
     { name: 'Detail', rows: det, header: top.length + 1, widths: [14, 7, 14, 40, 30, 36, 14, 60] },
   ];
-  if (view.uncoded.length) {
-    const nc: XCell[][] = [[{ v: 'Finishes without a code: not in the summary (give each a code to count it)', s: 'b' }], [], head(['Room / take-off', 'Why', 'Quantity', 'Unit'])];
-    for (const a of view.uncoded) nc.push([a.roomName || a.label, a.reason ?? '', n(a.qty), a.unit]);
-    sheets.push({ name: 'No code', rows: nc, header: 3, widths: [36, 50, 14, 7] });
+  // (searched in, or some finish types only: of these too, and said - it listed every room's)
+  const uncoded = view.uncoded.filter((a) => filterOk(a, flt));
+  if (uncoded.length) {
+    const what = words || flt.types?.length ? [[{ v: words || `Shown: ${types}`, s: 'b' as const }]] : [];
+    const nc: XCell[][] = [[{ v: 'Finishes without a code: not in the summary (give each a code to count it)', s: 'b' }], ...what, [], head(['Room / take-off', 'Why', 'Quantity', 'Unit'])];
+    for (const a of uncoded) nc.push([a.roomName || a.label, a.reason ?? '', n(a.qty), a.unit]);
+    sheets.push({ name: 'No code', rows: nc, header: 3 + what.length, widths: [36, 50, 14, 7] });
   }
   return sheets;
 }

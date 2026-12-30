@@ -195,7 +195,7 @@ export class ProjectSession {
    * landing: tried again a few times, only those bytes); size of a torn tail (a write that never
    * finished: not read again until the file changes)
    */
-  private segs = new Map<string, { consumed: number; bad?: [number, number][]; badTries?: number; tornAt?: number }>();
+  private segs = new Map<string, { consumed: number; bad?: [number, number][]; badTries?: number; tornAt?: number; tornTries?: number; tail?: Uint8Array }>();
   private lastFullScan = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private hbTimer: ReturnType<typeof setTimeout> | null = null;
@@ -341,7 +341,8 @@ export class ProjectSession {
     const files: string[] = [];
     // the outbox of versions before 0.10 (one file per project id)
     const legacy = this.local.join(this.opts.localDir, 'outbox', this.meta.id + '.log');
-    if (await this.local.exists(legacy)) files.push(legacy);
+    // (an id with a path in it would name a file outside the outbox: no version made one)
+    if (!/[\\/]/.test(this.meta.id) && (await this.local.exists(legacy))) files.push(legacy);
     // every queue in this project's outbox folder (this PC's own data since 0.12: a PC renamed since
     // still sends what it left). Also one of a session still closing: what it can't send stays
     // queued here, sent twice at worst (the same stamp counts once)
@@ -609,13 +610,32 @@ export class ProjectSession {
     for (const h of this.store.hist.get(id) ?? []) if (h.s > made && h.w !== this.writer && (!fields || fields.includes(h.f))) who.add(h.u);
     return who;
   }
-  /** who has used these things in something of theirs since: a field of theirs that names it */
-  private usedSince(made: string, ids: ReadonlySet<string>): Map<string, Set<string>> {
-    const out = new Map<string, Set<string>>();
+  /** who has used these things in something of theirs since: a field of theirs that names it (an opening taken off: in the list
+   *  'ded', and in a field of its own, 'dd:<id>'). `mine`: made by the step to undo - then something of mine that names it counts
+   *  too when somebody else has worked on that since (its own step was refused: it stays, and what it stands on with it). Not the
+   *  fields the step itself puts back (`back`) */
+  private usedSince(made: string, ids: ReadonlySet<string>, mine: ReadonlySet<string>, back: readonly Change[], seen = new Set<string>()): Map<string, Set<string>> {
+    const out = new Map<string, Set<string>>(), kept = new Map<string, Set<string>>(), off = new Set<string>();
+    const add = (id: string, who: Iterable<string>) => { const s = out.get(id) ?? out.set(id, new Set()).get(id)!; for (const w of who) s.add(w); };
     if (ids.size) for (const [e, ent] of this.store.ents) {
       if (ent.get('del')?.v === true) continue;
-      for (const c of ent.values()) if (typeof c.v === 'string' && c.w !== this.writer && c.s > made && e !== c.v && ids.has(c.v)) (out.get(c.v) ?? out.set(c.v, new Set()).get(c.v)!).add(c.u);
+      for (const [f, c] of ent) {
+        const names = f.startsWith('dd:') ? (c.v === true ? [f.slice(3)] : []) : typeof c.v !== 'string' ? [] : f !== 'ded' ? [c.v]
+          : [...ids].filter((id) => (c.v as string).includes(JSON.stringify(id)) && ent.get('dd:' + id)?.v !== false);
+        for (const id of names) {
+          if (e === id || !ids.has(id)) continue;
+          if (c.w !== this.writer) { if (c.s > made) { add(id, [c.u]); if (f === 'ded' || f.startsWith('dd:')) off.add(id); } }
+          else if (mine.has(id) && !back.some((x) => x.id === e && x.f === f && x.did === c.v)) (kept.get(e) ?? kept.set(e, new Set()).get(e)!).add(id);
+        }
+      }
     }
+    // (the openings the same step drew stay with their item: without them nothing is taken off where he put it)
+    if (off.size) for (const id of mine) { const ti = this.store.get(id, 'ti'); if (typeof ti === 'string' && off.has(ti)) add(id, out.get(ti)!); }
+    if (!kept.size) return out;
+    for (const id of ids) seen.add(id);
+    const next = new Set([...kept.keys()].filter((e) => !seen.has(e)));
+    const used = this.usedSince(made, next, next, back, seen);
+    for (const [e, on] of kept) { const who = this.othersSince(made, e, null, used); if (who.size) for (const id of on) add(id, who); }
     return out;
   }
 
@@ -641,7 +661,8 @@ export class ProjectSession {
     const p: StepPlan = { ops: [], done: { changes: [], created: [] }, skipped: 0, scales: 0, who: new Set(), refused: false, replaced: false };
     const from = (c: Change) => (undo ? c.did : c.was), to = (c: Change) => (undo ? c.was : c.did);
     const goes = (c: Change) => c.f === 'del' && to(c) === true;
-    const used = this.usedSince(e.made, new Set([...(undo ? e.created : []), ...e.changes.filter(goes).map((c) => c.id)]));
+    const mine = new Set(undo ? e.created : []);
+    const used = this.usedSince(e.made, new Set([...mine, ...e.changes.filter(goes).map((c) => c.id)]), mine, e.changes);
     let half = false; // a part of what makes up a split or a join can't be done
     const skip = (who: Iterable<string>) => { p.skipped++; for (const w of who) p.who.add(w); };
     for (const id of e.created) {
@@ -837,19 +858,28 @@ export class ProjectSession {
       this.segs.set(name, st);
     }
     const path = this.fs.join(this.journalsDir, name);
-    // a torn tail seen before: only its size is checked until the file changes
+    // a torn tail seen before: while the file keeps its size it is read again 20 times, then every 12th time (a share can
+    // say the new size before the bytes are there, and the writer may add nothing after); a very long one only when it changes
     if (st.tornAt !== undefined) {
       const probe = await this.fs.readFrom(path, st.consumed, 1);
-      if (!probe || probe.size === st.tornAt) return;
+      if (!probe) return;
+      if (probe.size !== st.tornAt) st.tornTries = 0;
+      else {
+        st.tornTries = (st.tornTries ?? 0) + 1;
+        if (st.tornAt - st.consumed > MAX_READ || (st.tornTries > 20 && st.tornTries % 12 !== 0)) return;
+      }
       st.tornAt = undefined;
     }
     let max = MAX_READ;
     for (;;) {
       const r = await this.fs.readFrom(path, st.consumed, max);
-      // the file is shorter than what was read of it: it was replaced (an older copy put back, emptied
-      // and written again). Read again from the start - a line read twice counts once (same stamp)
-      if (r && r.size < st.consumed) {
+      // the file is shorter than what was read of it, or has grown but no longer holds what was read last: it was
+      // replaced (an older copy put back, emptied and written again). Read again from the start - a line read twice
+      // counts once (same stamp)
+      const was = r?.data.length && st.tail ? await this.fs.readFrom(path, st.consumed - st.tail.length, st.tail.length) : null;
+      if (r && (r.size < st.consumed || (was && (was.data.length !== st.tail!.length || was.data.some((x, i) => x !== st.tail![i]))))) {
         st.consumed = 0;
+        st.tail = undefined;
         st.bad = undefined;
         st.badTries = 0;
         st.tornAt = undefined;
@@ -867,6 +897,7 @@ export class ProjectSession {
       }
       for (const b of batches) this.applyRead(b, changed, overwrites);
       st.consumed += consumed;
+      if (consumed) st.tail = r.data.slice(Math.max(0, consumed - 256), consumed);
       // what is left after the last full line: a write still landing, or one that never will
       if (r.data.length < max && consumed < r.data.length) st.tornAt = r.size;
       // a "line" bigger than the largest window (damaged, or not ours): left alone until the file changes,

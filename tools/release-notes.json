@@ -1,4 +1,15 @@
 {
+  "0.29.1": [
+    "Fixes only, after a full bug hunt. Nothing new to learn, no button moved.",
+    "Structure: a slab with its own steel ratio no longer counts steel in its listed openings. Openings listed for a raft or slab on grade also come off its waterproofing, blinding and polythene.",
+    "Split, joined and moved: a beam or wall that is split or joined keeps its own sizes and steel, and “Move to a new take-off” keeps the settings of the take-off or room it came from. What was split or moved before stays as it is.",
+    "Rooms and doors: a door with no height no longer cancels a window it overlaps; a door with only a width comes off a length with no height that deducts doors; a sill taken off in the wall goes in the room too; a picked shadow gap stops at a column on that edge; no door where a cut-out stands against the room's edge.",
+    "A few figures in existing projects can change for these reasons, only where the old one was wrong.",
+    "Schedules and drawings: a door row with a missing cell is named instead of read wrongly, sizes in cm are read as cm, and “A-100_Rev.03” is the next revision of A-100, not a new sheet.",
+    "Backspace right after a door takes that door back, never the room or a corner of the wall. Esc stops placing doors wherever the pointer is. A half-drawn shape is no longer dropped by Take-off, People or Sign out.",
+    "Working together: Undo no longer removes what a colleague has used since, a restored private take-off stays private, and a project that could be read only in part no longer replaces the day's backup.",
+    "Updates: a download still running is no longer cleared away."
+  ],
   "0.29.0": [
     "One Door tool: press D from any tool, or Door on the tool bar, and click where the door is. On or near a measured wall it jumps onto the wall, is counted and comes off it. Anywhere else it is just counted.",
     "The bar says before the click what the door will do, and how far the nearest wall is when you are just beside it. The first time it asks which door; after that each click places the door named on the bar, and D again picks another.",

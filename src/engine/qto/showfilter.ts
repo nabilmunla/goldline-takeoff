@@ -12,7 +12,7 @@
 import { doorQty, measureOf, type Measure, type QtoModel, type Shape, type TItem } from './model';
 import type { FinAtom } from './finishes';
 import type { RoomFinish } from './rooms';
-import { shownFor } from './owners';
+import { ownerOf, shownFor } from './owners';
 import { lineTotals } from './additional';
 import { splitAtom, splitFinish, splitItem, splitTargets, type Split } from './peoplesplit';
 
@@ -156,11 +156,21 @@ export function linePasses(m: QtoModel, roomId: string, fin: Pick<RoomFinish, 'k
     && lineOnly(roomId, fin, f.only) && underHeads(m, m.fin.roomById.get(roomId)?.par ?? '', f.heads));
 }
 
+/** a door mark's doors on the door counters picked with "Show only this" (its row not picked itself) */
+function onCounters(m: QtoModel, door: string, f: ShowFilter): number {
+  let n = 0;
+  for (const id of f.only ?? []) {
+    const it = m.itemById.get(id);
+    if (it?.dc && !it.priv) for (const s of m.shapesByItem.get(id) ?? []) if (s.k === 'pt' && s.door === door && (!f.people || f.people.has(ownerOf(m, s)))) n += s.m;
+  }
+  return n;
+}
+
 /** a take-off, or a door schedule row (a door, under no heading), under what, only and heads. A room: one of its lines is. */
 export function itemPasses(m: QtoModel, id: string, f: ShowFilter): boolean {
   if (!f.what && !f.only && !f.heads.length) return true;
   return kept(passOf(m, f).items, id, () => {
-    if (id.startsWith('ds:')) return (!f.what || f.what.has('door')) && (!f.only || f.only.has(id)) && underHeads(m, '', f.heads);
+    if (id.startsWith('ds:')) return (!f.what || f.what.has('door')) && (!f.only || f.only.has(id) || onCounters(m, id, f) > 0) && underHeads(m, '', f.heads);
     const it = m.itemById.get(id);
     if (!it) return false;
     if (it.kind === 'room') {
@@ -205,6 +215,9 @@ export function shapeShown(m: QtoModel, s: Shape, f: ShowFilter): boolean {
 export function shownQty(m: QtoModel, itemId: string, measure: Measure, f: ShowFilter): Shown {
   const q = itemId.startsWith('ds:') ? doorQty(m, itemId) : m.qty.get(itemId);
   const all = q ? measureOf(q, measure) : 0;
+  // (a door counter picked: the doors on it, not those of the same mark on walls)
+  const doors = m.doorCount.get(itemId);
+  if (doors && f.only && !f.only.has(itemId)) return { shown: itemPasses(m, itemId, f) ? (all / doors) * onCounters(m, itemId, f) : 0, all };
   return itemPasses(m, itemId, f) ? shareShown(all, () => splitItem(m, itemId, measure), f.people) : { shown: 0, all };
 }
 

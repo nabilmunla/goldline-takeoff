@@ -190,7 +190,7 @@ export function trustedValues(store: Store): Map<string, Trusted> {
   return map;
 }
 /** the guarded changes that counted: "stamp \0 entity \0 field" */
-function trustedHistory(store: Store): Set<string> {
+export function trustedHistory(store: Store): Set<string> {
   trustedValues(store);
   return trustCache.get(store)!.accepted;
 }
@@ -382,11 +382,12 @@ export async function checkLogin(store: Store, username: string, password: strin
 }
 
 /** First run on a shared folder: create the accounts folder and the first administrator. */
-export async function initAccounts(fs: FsApi, dataRoot: string, host: string, admin: { username: string; name: string; password: string }): Promise<Account> {
+export async function initAccounts(fs: FsApi & { rmdir?(path: string): Promise<void> }, dataRoot: string, host: string, admin: { username: string; name: string; password: string }): Promise<Account> {
   const dir = accountsDir(fs, dataRoot);
   const username = normUsername(admin.username);
   // someone else set the folder up meanwhile (two first starts at once): don't make a second administrator
-  if ((await loadAccountStore(fs, dataRoot)).exists) throw new Error('Accounts were set up on this folder meanwhile. Sign in instead.');
+  const free = async () => { if ((await loadAccountStore(fs, dataRoot)).exists) throw new Error('Accounts were set up on this folder meanwhile. Sign in instead.'); };
+  await free();
   await fs.mkdirp(fs.join(dir, 'journals'));
   await fs.mkdirp(fs.join(dir, 'presence'));
   const ops: Op[] = [
@@ -398,9 +399,21 @@ export async function initAccounts(fs: FsApi, dataRoot: string, host: string, ad
     [userId(username), 'created', Date.now()],
     [userId(username), 'createdBy', username],
   ];
-  await appendOneOff(fs, dir, admin.name.trim(), username, host, ops, 'Accounts set up');
-  const meta: ProjectMeta = { format: FORMAT.accounts, formatVersion: 1, id: 'accounts-' + randomId(8), name: 'Accounts', created: Date.now(), createdBy: username };
-  if (!(await fs.exists(fs.join(dir, 'project.json')))) await fs.writeAtomic(fs.join(dir, 'project.json'), JSON.stringify(meta, null, 2));
+  // two PCs past that look at the same moment: the one that makes this folder writes, the other waits for it, then looks
+  // again (one left behind by a PC that stopped half way holds nobody up for longer than this)
+  const claim = fs.join(dir, 'claims', 'setup');
+  if (fs.mkdirExcl) {
+    await fs.mkdirp(fs.join(dir, 'claims'));
+    for (let i = 0; i < 20 && !(await fs.mkdirExcl(claim)); i++) await new Promise((r) => setTimeout(r, 250));
+  }
+  try {
+    await free();
+    await appendOneOff(fs, dir, admin.name.trim(), username, host, ops, 'Accounts set up');
+    const meta: ProjectMeta = { format: FORMAT.accounts, formatVersion: 1, id: 'accounts-' + randomId(8), name: 'Accounts', created: Date.now(), createdBy: username };
+    if (!(await fs.exists(fs.join(dir, 'project.json')))) await fs.writeAtomic(fs.join(dir, 'project.json'), JSON.stringify(meta, null, 2));
+  } finally {
+    await fs.rmdir?.(claim).catch(() => {});
+  }
   const { store } = await loadAccountStore(fs, dataRoot);
   return getAccount(store, username)!;
 }

@@ -10,7 +10,7 @@ import { pieceSetOps } from './pieces';
 import type { Pt } from './geometry';
 import { addHoleOps, copyShapesOps, newItemOps, geomTagsOps, tagsOf, nextColor, openingOps, shapeOps } from './ops';
 import { outlinesOfRoom, repeatsWithRoom } from './elsewhere';
-import { ROOM_SETTING_FIELDS, CODE_FIELDS, LEN_FIELDS, FIN_CATS, EDGE_OPEN, EDGE_GAP, edgeFlags, withEdgeFlag, cutSideRefusal, type FinCat, type RoomPart, type Room, type RoomSettings } from './rooms';
+import { ROOM_SETTING_FIELDS, CODE_FIELDS, LEN_FIELDS, FIN_CATS, EDGE_OPEN, EDGE_GAP, withEdgeFlag, cutSideRefusal, edgeRefusal, type FinCat, type RoomPart, type Room, type RoomSettings } from './rooms';
 
 const lenVal = (v: unknown): number | null => {
   if (v === null || v === undefined || v === '') return null;
@@ -82,9 +82,9 @@ export function canonCode(m: QtoModel, typed: string): string {
 
 /**
  * A new room at the end of heading `par`: kind 'room', with the settings of the last room of the same
- * name (unless given). Its outline is drawn into it as areas (shapeOps with ti = its id).
+ * name (unless given; none of that name: of `like`, the room a part of whose outlines becomes this one). Its outline is drawn into it as areas (shapeOps with ti = its id).
  */
-export function newRoomOps(m: QtoModel, owner: string, o: { name: string; desc?: string; par?: string; times?: number; settings?: Partial<RoomSettings> }): { id: string; ops: Op[]; defaults: Partial<RoomSettings> } {
+export function newRoomOps(m: QtoModel, owner: string, o: { name: string; desc?: string; par?: string; times?: number; settings?: Partial<RoomSettings>; like?: Room }): { id: string; ops: Op[]; defaults: Partial<RoomSettings> } {
   const r = newItemOps(m, owner, 'room', undefined, o.par ?? '');
   const id = r.id;
   const name = o.name.trim() || 'Room ' + (m.fin.rooms.length + 1);
@@ -93,9 +93,16 @@ export function newRoomOps(m: QtoModel, owner: string, o: { name: string; desc?:
   if (o.times && o.times > 0 && o.times !== 1) ops.push([id, 'x', o.times]);
   // v0.18.1 (Nabil, 11 Nov) soffit first: a new room's ceiling is the soffit; false ceilings go under it
   const ord = (r.ops.find((x) => x[1] === 'ord')?.[2] as string | null) ?? '';
-  const tpl = o.name.trim() ? fromTemplate(m, owner, { id, par: o.par ?? '', ord }, name) : { settings: {}, ops: [] as Op[] };
+  const tpl = o.name.trim() ? fromTemplate(m, owner, { id, par: o.par ?? '', ord }, (!templateRoom(m, name) && o.like) || name) : { settings: {}, ops: [] as Op[] };
   const defaults = withRoomDefaults(m, o.par ?? '', tpl.settings);
   ops.push(...settingOps(m, id, { ...defaults, cs: true, ...(o.settings ?? {}) }).filter((x) => x[2] !== null), ...tpl.ops);
+  if (o.like) {
+    const it = o.like.it;
+    ops.push(...pieceSetOps(id, it.tl));
+    if (it.priv) ops.push([id, 'priv', true]);
+    if (it.fill) ops.push([id, 'fill', it.fill]);
+    if (it.lab) ops.push([id, 'lab', it.lab]);
+  }
   return { id, ops, defaults };
 }
 
@@ -192,9 +199,8 @@ export function setEdgeOps(s: Shape, segs: number[], flag: 'open' | 'gap', on: b
 export function roomOpeningOps(m: QtoModel, shapeId: string, o: { k: 'door' | 'open'; x: number; y: number; door?: string | null; tag?: string; w?: number | null; h?: number | null; sill?: number | null; wo?: string }): { id: string; ops: Op[] } | { error: string } {
   const s = m.shapes.find((x) => x.id === shapeId);
   if (!s || m.itemById.get(s.ti)?.kind !== 'room' || s.k !== 'poly') return { error: 'Place it on a room’s outline.' };
-  const cut = cutAt(s, [o.x, o.y])?.cut, why = cut ? cutSideRefusal(m, s, cut, [o.x, o.y]) : null;
+  const cut = cutAt(s, [o.x, o.y])?.cut, why = cut ? cutSideRefusal(m, s, cut, [o.x, o.y]) : edgeRefusal(m, s, [o.x, o.y]);
   if (why) return { error: why };
-  if (!cut && edgeFlags(s.sg[nearestSeg(s, [o.x, o.y]).seg]).open) return { error: 'This edge is open (no wall): doors and openings go on wall edges only.' };
   const r = openingOps({ sh: shapeId, x: o.x, y: o.y, k: o.k, door: o.door ?? null, tag: o.tag ?? '', w: o.w ?? null, h: o.h ?? null, lint: true, sill: o.k === 'open' ? lenVal(o.sill) : null, cut });
   return o.wo ? { ...r, ops: [...r.ops, [r.id, 'wo', o.wo]] } : r;
 }

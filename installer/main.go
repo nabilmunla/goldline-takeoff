@@ -819,6 +819,13 @@ func checkDir(scope, dir string) string {
 		return "Choose a folder, not a whole drive."
 	}
 	ours := looksInstalled(d) || olderCopy(d) != ""
+	// (removing or updating the app replaces its whole folder: the person's settings and unsent changes
+	// would go with it)
+	for _, u := range userDataDirs() {
+		if !ours && (insideFolder(d, u) || strings.EqualFold(filepath.Clean(d), filepath.Clean(u))) {
+			return "Goldline Takeoff keeps your settings and work in that folder. Choose another one."
+		}
+	}
 	// the app's own files go up to ~90 characters deeper (resources\app\versions\<v>\dist\assets\...),
 	// its self-updates ~16 more; past Windows' 260-character limit programs (the app included) can
 	// fail to open them. An install already there stays updatable where it is.

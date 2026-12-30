@@ -86,7 +86,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
       off ? off + ' shape(s) on pages the new revision no longer has' : null,
       it.kind === 'wall' ? r3(q.doors) : null, it.kind === 'wall' ? r3(q.opens) : null,
       it.kind === 'wall' ? r3(q.lcnt) : null, it.kind === 'wall' ? { v: r3(q.llen), s: nL } : null, it.kind === 'wall' ? { v: r3(q.lvol), s: nV } : null,
-      it.kind === 'beam' || it.sk ? { v: r3(q.form), s: nA } : null, it.kind === 'beam' || it.sk ? { v: r3(q.kg), s: 'n2' } : null, (it.kind === 'beam' || it.sk === 'shear' || it.sk === 'rw') && q.untyped ? { v: r3(q.untyped), s: nL } : it.sk === 'col' && q.untyped ? q.untyped + ' column(s) without a type' : null,
+      it.kind === 'beam' || it.sk ? { v: r3(q.form), s: nA } : null, it.kind === 'beam' || it.sk ? { v: r3(q.kg), s: 'n2' } : null, (it.kind === 'beam' || it.sk === 'shear' || it.sk === 'rw') && q.untyped ? { v: r3(q.untyped), s: nL } : it.sk && q.untyped ? q.untyped + (it.sk === 'stair' ? ' waiting for the stair’s sizes' : ` ${it.sk === 'ftg' ? 'footing' : it.sk === 'sw' ? 'wall' : 'column'}(s) without a type`) : null,
       ...wallCols(it, q), ...(tiles.size ? [pc(it.kind === 'room' ? undefined : tiles.get(it.id)?.waste)] : []),
     ]);
   }

@@ -380,10 +380,12 @@ export async function checkNewTeamFolder(fs: FsApi, from: string, to: string, ro
   }
   const mine = await accountsId(fs, from);
   let meta: AccountsMeta | null = null;
-  try { meta = await accountsMeta(fs, to); } catch { return 'The accounts in that folder can’t be read.'; }
+  let orphans = false;
+  // (journals without their project.json are accounts too: moved in with them, those people would be part of this team)
+  try { meta = await accountsMeta(fs, to); orphans = !meta && !(await cleared(fs, to, null)); } catch { return 'The accounts in that folder can’t be read.'; }
   const theirs = typeof meta?.id === 'string' ? meta.id : null;
   if (meta && !meta.moved && !theirs) return 'The accounts in that folder can’t be read. Choose an empty folder.';
-  if (theirs && theirs !== mine) return 'That folder has accounts of its own already (another team folder). Choose an empty folder.';
+  if (orphans || (theirs && theirs !== mine)) return 'That folder has accounts of its own already (another team folder). Choose an empty folder.';
   return null;
 }
 

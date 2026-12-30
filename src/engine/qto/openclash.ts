@@ -2,7 +2,7 @@
 // openspots.ts); one wider than its wall takes off more than there is. This finds the places, so that a second one on the
 // same spot is refused and the rest is said (OpeningNote.tsx). And the rooms beside a wall, for "Also in" when a door goes on it.
 import { arcCircle, type Pt } from './geometry';
-import { cutAt, cutFace, isConcWall, nearestSeg, openingSize, pageKey, scaleAt, segLensAt, wallTypeOf, type Opening, type QtoModel, type Shape, type TItem } from './model';
+import { cutAt, cutFace, isConcWall, nearestSeg, openingSize, pageKey, scaleAt, segLensAt, tagOwn, wallTypeOf, type Opening, type QtoModel, type Shape, type TItem } from './model';
 import type { Op } from '../types';
 import { roomOpeningOps } from './roomops';
 import { roomDoorRefusal } from './roomdraw';
@@ -98,7 +98,7 @@ export function alsoInOps(m: QtoModel, rooms: Beside[], o: { k: 'door' | 'open';
 }
 
 /** how thick a wall is, m (0.2 where nothing says) */
-export const wallThick = (m: Pick<QtoModel, 'wallTypeById' | 'rwTypeById'>, it: TItem, s: Shape, seg: number): number => (isConcWall(it.sk) ? wallTypeOf(m, it, s.sg[seg])?.w : null) ?? it.d ?? it.lw ?? 0.2;
+export const wallThick = (m: Pick<QtoModel, 'wallTypeById' | 'rwTypeById'>, it: TItem, s: Shape, seg: number): number => (isConcWall(it.sk) ? tagOwn(s.sg[seg]).w ?? s.xw ?? wallTypeOf(m, it, s.sg[seg])?.w : null) ?? it.d ?? it.lw ?? 0.2;
 
 type Edge = Beside & { d: number; way: Pt; open: boolean; priv: boolean };
 type Rooms = M & Pick<QtoModel, 'shapes' | 'shapesByPage' | 'fin'>;
@@ -130,7 +130,7 @@ function roomEdges(m: Rooms, dwg: string, pg: number, p: Pt, max: number, way: P
         if (no && !open) continue;
         const e = onEdge(f, i, p, h.sc!, h.scy ?? h.sc!);
         if (!e || e.d > max || (best && best.d <= e.d) || (way && Math.abs(e.way[0] * way[0] + e.way[1] * way[1]) < 0.99)) continue;
-        if (cut && roomDoorRefusal(m as QtoModel, x.id, e.q)) continue;
+        if ((cut || (!no && x.holes.length)) && roomDoorRefusal(m as QtoModel, x.id, e.q)) continue;
         best = { shape: x.id, seg: i, name: room.name, p: e.q, d: e.d, way: e.way, open: no, priv: room.priv, ...(cut ? { cut } : {}) };
       }
     };

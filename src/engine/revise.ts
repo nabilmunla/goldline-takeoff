@@ -49,7 +49,7 @@ export interface IssueUpdate {
   added: IssueLine[];
   /** in the project (from the consultant's BOQ), not found in the new issue */
   missing: BoqNode[];
-  /** new-issue sheets and the project bill they were paired with */
+  /** new-issue sheets and the project bill they were paired with (a replace: also one deleted before, which comes back) */
   pairs: { file: string; sheet: string; bill: BoqNode | null; lines: number; fi: number; si: number }[];
 }
 

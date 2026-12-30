@@ -169,7 +169,7 @@ export function planReplace(hub: Store, takeoffs: ReplaceTakeoff[], files: FileP
     const u = matchIssue(buildModel(copy, admins), copy, used, { replace: true, only: (id) => !model.byId.has(id), rows: (fi, si, r) => rest.has(fi + ':' + si + ':' + r), rank });
     for (const m of u.matches) back.add(m.node.id);
     pairUp(u);
-    update = { matches: [...live.matches, ...u.matches], added: u.added, missing: live.missing, pairs: live.pairs };
+    update = { matches: [...live.matches, ...u.matches], added: u.added, missing: live.missing, pairs: live.pairs.map((p) => (p.bill ? p : u.pairs.find((x) => x.fi === p.fi && x.si === p.si) ?? p)) };
   }
 
   const place = new Map<string, number>();

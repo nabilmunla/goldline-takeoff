@@ -14,8 +14,8 @@
 //   changed since the import never gets numbers in the wrong rows. Lines not measured stay blank, not 0. A few odd
 //   rows are left out and listed; when rows have moved there is no copy at all (0.24.0, movedOn).
 // No DOM, no Node: the zip and the XML are handled here (fflate), so it runs in the app and in tests.
-import { unzipSync, zipSync, strFromU8, strToU8, type Zippable } from 'fflate';
-import { readXlsx, colName, cellRef, decodeXml, shiftFormula, type XWorkbook } from './xlsx';
+import { zipSync, strFromU8, strToU8, type Zippable } from 'fflate';
+import { readXlsx, unzipWorkbook, colName, cellRef, decodeXml, shiftFormula, type XWorkbook } from './xlsx';
 import { analyseSheet, parseNumber, type ColMap, type SheetPlan } from './boqimport';
 import type { BoqModel, BoqNode } from './boq';
 import { round3, type Split } from './qto/peoplesplit';
@@ -64,6 +64,15 @@ function linesHeld<L extends Held>(lines: L[], rows: RowCells, c: Cols, now: Tex
     const other = home.get(now.at.get(row) ?? text(c.desc ? rows.get(row)?.[c.desc]?.v : ''));
     return !!other && [...other].some((r) => !whole(r, now.at.get(row) ?? text(rows.get(row)?.[c.desc!]?.v)));
   };
+  /** (0.30: two "Ditto" lines changed places) another item ref is in its row, and its own ref and description stand in a row no such
+   *  line came from - with its quantity, or its row has another quantity now */
+  const pair = (ref: string, d: string) => ref + '\u0000' + d, from = new Map<string, Set<number>>(), stands = new Map<string, number[]>();
+  for (const l of lines) { const p = pair(norm(l.ref), norm(l.desc)); (from.get(p) ?? from.set(p, new Set()).get(p)!).add(l.row); }
+  if (c.ref) for (const [r, d] of now.at) { const p = pair(text(rows.get(r)?.[c.ref]?.v), d); (stands.get(p) ?? stands.set(p, []).get(p)!).push(r); }
+  const swapped = (l: L, q: boolean) => {
+    const p = pair(norm(l.ref), norm(l.desc));
+    return (stands.get(p) ?? []).some((r) => { if (from.get(p)!.has(r)) return false; const n = qtyOf(rows.get(r)?.[c.qty!]?.v); return !q || (n !== null && l.q0 !== null && same(n, l.q0)); });
+  };
   /** 1: it is this line; -1: it is not; 0: nothing of its own says so */
   const says = lines.map((l) => {
     const cells = rows.get(l.row);
@@ -76,6 +85,7 @@ function linesHeld<L extends Held>(lines: L[], rows: RowCells, c: Cols, now: Tex
     const r = !!l.ref && text(rv) === norm(l.ref), d = all || alike(dv, l.desc);
     const r1 = r && refs.get(norm(l.ref)) === 1, d1 = d && descs.get(norm(l.desc).slice(0, 30)) === 1;
     if (!all && norm(l.desc) && moved(l.row, norm(l.desc))) return { l, k: -1 };
+    if (norm(l.ref) && text(rv) && !r && swapped(l, q)) return { l, k: -1 };
     if (r1 && !all && norm(l.desc)) return { l, k: 0 };
     if ((r && d && (r1 || d1 || q)) || r1 || (d1 && (q || !l.ref || !text(rv)))) return { l, k: 1 };
     if (r || d || (q && !text(rv) && !text(dv))) return { l, k: 0 };
@@ -279,8 +289,8 @@ function sheetParts(files: Record<string, Uint8Array>): { parts: Map<string, str
   const relsXml = strFromU8(files['xl/_rels/workbook.xml.rels'] ?? new Uint8Array());
   const target = new Map<string, string>();
   for (const m of relsXml.matchAll(/<Relationship\b[^>]*>/g)) {
-    const id = /\bId="([^"]*)"/.exec(m[0])?.[1];
-    const t = /\bTarget="([^"]*)"/.exec(m[0])?.[1];
+    const id = /\bId=(["'])(.*?)\1/.exec(m[0])?.[2];
+    const t = /\bTarget=(["'])(.*?)\1/.exec(m[0])?.[2];
     if (id && t) target.set(id, t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, ''));
   }
   const parts = new Map<string, string>();
@@ -404,7 +414,7 @@ function movedOn(sheets: { lines: FillLine[]; held: Set<FillLine> }[]): string |
  * result is a new workbook (the caller writes it to a NEW file). `nameOf`: the name people see for a username.
  */
 export function fillWorkbook(bytes: Uint8Array, t: FillTarget, nameOf?: (username: string) => string, totalHead = QS_HEAD): FillResult {
-  const files = unzipSync(bytes);
+  const files = unzipWorkbook(bytes);
   if (!files['xl/workbook.xml']) throw new Error('This is not an Excel workbook (.xlsx / .xlsm).');
   // v0.16.3 (fresh-eyes review): a workbook written by another program in a form this doesn't patch safely
   // (prefixed tags "<x:row>", single-quoted attributes): refused with the way round - never a copy that is
@@ -653,7 +663,7 @@ const numAs = (ref: string, v: number, old: string | null, keepF: boolean) => {
 
 /** the priced copy of one consultant file (the caller writes it to a NEW file) */
 export function pricedWorkbook(bytes: Uint8Array, t: PriceTarget): PriceResult {
-  const files = unzipSync(bytes);
+  const files = unzipWorkbook(bytes);
   if (!files['xl/workbook.xml']) throw new Error('This is not an Excel workbook (.xlsx / .xlsm).');
   const OTHER = 'This workbook was saved by another program in a form the priced copy does not change safely. Open it in Excel, Save As .xlsx, and pick that copy.';
   const odd = (xml: string) => /<[a-zA-Z]\w*:(workbook|sheets|sheet|worksheet|sheetData|row|c)\b/.test(xml) || /<(sheet|row|c)\b[^>]*\s(r|name|r:id|sheetId)='/.test(xml);

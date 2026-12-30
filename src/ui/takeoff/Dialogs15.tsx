@@ -214,9 +214,9 @@ export function BeamTypesDialog({ model, readOnly, onCommit, onClose, onAutoTag,
                 </td>
               )}
               {SIZE_COLS[cat].map(([k]) => (
-                <td key={k} className="r">{cat === 'col' && k === 'd' && t.round ? <span className="faint">—</span> : <Cell num value={mmOf((t[k] as number | null | undefined) ?? null)} disabled={readOnly} onSave={(v) => { const x = sizeIn(v); if (x === undefined) return false; save(t.id, k, x); }} />}</td>
+                <td key={k} className="r">{cat === 'col' && k === 'd' && t.round ? <span className="faint">—</span> : <Cell num value={mmOf((t[k] as number | null | undefined) ?? null)} disabled={readOnly} onSave={(v) => { const x = sizeIn(v); if (x === undefined) return false; return save(t.id, k, x); }} />}</td>
               ))}
-              <td className="r"><Cell num value={t.r === null ? '' : String(t.r)} placeholder="—" disabled={readOnly} onSave={(v) => { const x = parseNum(v); if (x === undefined || (x !== null && x < 0)) return false; save(t.id, 'r', x); }} /></td>
+              <td className="r"><Cell num value={t.r === null ? '' : String(t.r)} placeholder="—" disabled={readOnly} onSave={(v) => { const x = parseNum(v); if (x === undefined || (x !== null && x < 0)) return false; return save(t.id, 'r', x); }} /></td>
               <td>
                 <ColorButton className="swbtn sm" value={t.color} disabled={readOnly} title="Colour of this type on the drawing" onPick={(c) => save(t.id, 'color', c)} />
               </td>
@@ -459,6 +459,7 @@ export function DoorScheduleDialog({ model, readOnly, noLink, onCommit, onLink, 
     for (const o of model.openings) if (o.k === 'door' && o.door) n.set(o.door, (n.get(o.door) ?? 0) + 1);
     return n;
   }, [model]);
+  const counted = useMemo(() => new Set(model.shapes.filter((s) => s.k === 'pt' && s.door).map((s) => s.door)), [model]);
   const uns = model.openings.filter((o) => o.uns).length;
   const f = q.trim().toLowerCase();
   useQtoFmt();
@@ -473,7 +474,7 @@ export function DoorScheduleDialog({ model, readOnly, noLink, onCommit, onLink, 
     if (fld === 'desc' || fld === 'loc') return onCommit(doorRowsOps(model, [{ tag: d.tag, [fld]: v }]).ops, 'Door schedule');
     const x = sizeIn(v);
     if (x === undefined) { toast('Type a size in mm (900) or m (0.9).'); return false; }
-    onCommit(doorRowsOps(model, [{ tag: d.tag, [fld]: x }]).ops, 'Door schedule');
+    return onCommit(doorRowsOps(model, [{ tag: d.tag, [fld]: x }]).ops, 'Door schedule');
   };
   const rename = (d: DoorRow, v: string): boolean | void => {
     const ops = renameDoorOps(model, d.id, v);
@@ -579,7 +580,7 @@ export function DoorScheduleDialog({ model, readOnly, noLink, onCommit, onLink, 
                   <td>{!hasSubframe(d) && !subLinks ? null : !readOnly ? <button className={'btn sm ghost' + (subLinks ? ' ok' : '')} data-sublink disabled={!!noLink([d.id])} onClick={() => setLinking({ ids: [d.id], ms: 'sfr' })} title={noLink([d.id]) || 'Link the subframe of these doors to a BOQ line'}><TIcon k="link" />{subLinks || ''}</button> : subLinks ? <TIcon k="link" /> : null}</td>
                   <td>
                     {!readOnly && (sure === d.id
-                      ? <button className="btn sm danger" onClick={() => { onCommit(deleteDoorOps(model, d.id), 'Deleted door'); setSure(null); }}>{pl ? `Delete — ${pl} placed keep this size` : 'Delete'}</button>
+                      ? <button className="btn sm danger" onClick={() => { onCommit(deleteDoorOps(model, d.id), 'Deleted door'); setSure(null); }}>{'Delete' + (pl ? ` — ${pl} placed keep this size` : '') + (counted.has(d.id) ? ' — those not on walls stop counting' : '')}</button>
                       : <button className="btn icon ghost sm" title="Delete this door" onClick={() => setSure(d.id)}><TIcon k="x" /></button>)}
                   </td>
                 </tr>
@@ -635,7 +636,7 @@ function DoorImport({ model, files, onBack, onCommit }: { model: QtoModel; files
       const only = p.of !== undefined ? new Set(out.get(p.of)?.off) : undefined;
       const none = { rows: [], off: [], two: [], odd: [] };
       let r: Pick<PartRead, 'rows' | 'off' | 'two' | 'odd'> = none;
-      try { r = doorSheet(p.wb, { sheet: p.sheet, header: p.header, cols }, only); } catch { /* a sheet that can't be read */ }
+      try { r = doorSheet(p.wb, { sheet: p.sheet, header: p.header, cols }, only, p.of !== undefined ? out.get(p.of)?.cols : undefined); } catch { /* a sheet that can't be read */ }
       // (a door without its sizes' columns chosen is none yet, one file among several)
       out.set(p.id, { cols, only, ...(parts.length > 1 && doorLacks(p.mode, p.all, cols).why ? none : r) });
     }
@@ -984,11 +985,16 @@ export function AutoCountDialog({ items, active, isDoor, find, onClose, onShow }
   const [perTag, setPerTag] = useState(true);
   const [into, setInto] = useState('');
   const groups = res ? byTag(res.found) : [];
+  /** the search asked for last: the answer to an earlier one (another tag, another way of looking) is not shown */
+  const asked = useRef(0);
+  const again = () => { asked.current++; setRes(null); setBusy(false); };
   const go = async () => {
     if (!q.trim()) return;
+    const n = ++asked.current;
     setBusy(true);
     try {
       const found = await find(q.trim(), mode);
+      if (n !== asked.current) return;
       setRes({ q: q.trim(), found });
       setOff(new Set());
       setInto('');
@@ -996,7 +1002,7 @@ export function AutoCountDialog({ items, active, isDoor, find, onClose, onShow }
       // (a plan's door ids - D-A0101-A, D-A0102-A: 126 take-offs of one each)
       const g = byTag(found);
       setPerTag(g.length > 1 && g.length <= 15 && found.length >= 2 * g.length);
-    } finally { setBusy(false); }
+    } finally { if (n === asked.current) setBusy(false); }
   };
   const kept = res ? res.found.filter((f) => !off.has(tagKey(f.text))) : [];
   const keptGroups = groups.filter((g) => !off.has(g.key));
@@ -1011,10 +1017,10 @@ export function AutoCountDialog({ items, active, isDoor, find, onClose, onShow }
   return (
     <Modal title="Count by tag on this sheet" onClose={onClose} sub="Finds a tag written on the sheet (door marks, fixture codes, room numbers…). Each one found is shown on the drawing: click any to leave it out, then count the rest.">
       <div className="acrow">
-        <input className="input" autoFocus placeholder="Tag, e.g. D01 or SD-1" value={q} onChange={(e) => { setQ(e.target.value); setRes(null); }} onKeyDown={(e) => e.key === 'Enter' && go()} />
+        <input className="input" autoFocus placeholder="Tag, e.g. D01 or SD-1" value={q} onChange={(e) => { setQ(e.target.value); again(); }} onKeyDown={(e) => e.key === 'Enter' && go()} />
         <span className="seg">
           {([['exact', 'Exactly'], ['starts', 'Starting with'], ['contains', 'Containing']] as [TagMode, string][]).map(([k, l]) => (
-            <button key={k} className={mode === k ? 'on' : ''} onClick={() => { setMode(k); setRes(null); }} title={k === 'exact' ? 'The whole tag: D01 finds D01 (and D-01, d 01), not D01A' : k === 'starts' ? 'D finds D01, D02, D12A… (a number after it; not DOOR)' : 'Anywhere in a word'}>{l}</button>
+            <button key={k} className={mode === k ? 'on' : ''} onClick={() => { setMode(k); again(); }} title={k === 'exact' ? 'The whole tag: D01 finds D01 (and D-01, d 01), not D01A' : k === 'starts' ? 'D finds D01, D02, D12A… (a number after it; not DOOR)' : 'Anywhere in a word'}>{l}</button>
           ))}
         </span>
         <button className="btn primary" disabled={!q.trim() || busy} onClick={go}>{busy ? 'Looking…' : 'Find'}</button>

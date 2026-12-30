@@ -261,7 +261,7 @@ function create({ version, readSettings, writeSettings, log, send }) {
     });
     if (!r.done) {
       await fsp.rm(part, { force: true }).catch(() => {});
-      if (cancelled) { cancelled = false; noThanks = v; set({ state: 'available', pct: 0, err: '', show: false }); return snapshot(); }
+      if (cancelled) return stopped(v);
       log('update download failed: ' + (r.err || ''));
       const why = { timeout: 'The download stopped (no answer for a minute).', ENOENT: "The update file isn't in the release (any more).", 'bigger than announced': 'The download is not the file that was published (bigger than announced). Nothing was changed.', ENOSPC: "This PC's disk is full." }[r.err];
       return failed(why || 'Could not download the update (' + (r.err || 'unknown') + '). Nothing was changed.');
@@ -290,6 +290,7 @@ function create({ version, readSettings, writeSettings, log, send }) {
     const u = await runWorker(['install', dst, store, v, runtime, p.sha256], { timeout: INSTALL_TIMEOUT });
     await fsp.rm(dst, { force: true }).catch(() => {});
     if (!u.ok) {
+      if (cancelled) return stopped(v);
       log('update unpack failed: ' + (u.err || ''));
       return failed('Could not unpack the update: ' + (u.err || 'unknown') + '. Nothing was changed.');
     }
@@ -302,11 +303,13 @@ function create({ version, readSettings, writeSettings, log, send }) {
     return snapshot();
   }
 
+  /** Cancel pressed: back to the offer, and not fetched by itself again */
+  const stopped = (v) => { cancelled = false; noThanks = v; set({ state: 'available', pct: 0, err: '', show: false }); return snapshot(); };
   /** what a download says: nothing pops up for one nobody asked for */
   const failed = (err) => { if (quiet) { quietFails++; log('update (by itself): ' + err); set({ state: 'available', pct: 0, err: '', show: false, quiet: false }); } else set({ state: 'error', err, show: true }); return snapshot(); };
 
   function cancel() {
-    if (worker && st.state === 'downloading') cancelled = true;
+    if (worker && ['downloading', 'installing'].includes(st.state)) cancelled = true;
     if (worker) { try { worker.kill(); } catch (_) { /* gone */ } }
     return snapshot();
   }

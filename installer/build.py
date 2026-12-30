@@ -65,7 +65,7 @@ with zipfile.ZipFile(az) as z:
     for mi in z.infolist():
         if mi.is_dir():
             continue
-        assert '..' not in mi.filename.split('/') and not mi.filename.startswith('/'), mi.filename
+        assert '..' not in mi.filename.replace('\\', '/').split('/') and not mi.filename.startswith(('/', '\\')) and ':' not in mi.filename, mi.filename
         dst = os.path.join(stage, 'resources', 'app', mi.filename)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with z.open(mi) as s, open(dst, 'wb') as d:

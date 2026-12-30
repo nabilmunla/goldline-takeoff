@@ -3,7 +3,7 @@
 // click. What is taken over is an opening of the room: it corrects the room's finishes and counts nowhere (model.ts keeps it in
 // `roomOpenings`: no door count, no lintel, no subframe). Pure; every change is the caller's one commit.
 import type { Op } from '../types';
-import { cutFace, doorTagKey, isConcWall, nearestSeg, openingSize, openingsOf, pageKey, scaleAt, wallTypeOf, type Opening, type QtoModel, type Shape, type TItem } from './model';
+import { cutFace, doorTagKey, isConcWall, nearestSeg, openingSize, openingsOf, pageKey, scaleAt, tagOwn, wallTypeOf, type Opening, type QtoModel, type Shape, type TItem } from './model';
 import { dist, segDist, type Pt } from './geometry';
 import { edgeFlags } from './rooms';
 import { roomOpeningOps } from './roomops';
@@ -33,7 +33,7 @@ const r3 = (x: number | null) => (x === null ? '?' : x.toFixed(3));
 export const sizeKey = (x: { w: number | null; h: number | null }) => r3(x.w) + 'x' + r3(x.h);
 
 function widthOf(m: QtoModel, it: TItem, s: Shape, seg: number): number {
-  return (isConcWall(it.sk) ? s.xw ?? wallTypeOf(m, it, s.sg[seg])?.w : null) ?? it.d ?? 0;
+  return (isConcWall(it.sk) ? tagOwn(s.sg[seg]).w ?? s.xw ?? wallTypeOf(m, it, s.sg[seg])?.w : null) ?? it.d ?? 0;
 }
 
 /** where on the room's outline a point of a wall lies: on the nearest wall edge along the wall's own direction, within tol */

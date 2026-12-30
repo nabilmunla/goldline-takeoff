@@ -3,14 +3,16 @@
 import { useMemo } from 'react';
 import { TIcon } from './ticons';
 import { clashText, openingClashes } from '../../engine/qto/openclash';
-import type { QtoModel, TItem } from '../../engine/qto/model';
+import { openingsOf, type QtoModel, type TItem } from '../../engine/qto/model';
 
 export function OpeningNote({ model, it, onShow }: { model: QtoModel; it: TItem; onShow: (shape: string, ids: string[]) => void }) {
   const list = useMemo(() => openingClashes(model, it), [model, it]);
   if (!list.length) return null;
+  // (those on the sides of its cut-outs too)
+  const all = (model.shapesByItem.get(it.id) ?? []).flatMap((s) => openingsOf(model.openingsByShape, s));
   return (
     <div className="warnbox" data-openclash><TIcon k="warn" /><div>
-      {list.slice(0, 5).map((c) => <div key={c.k + c.ids[0]}><button type="button" className="linkbtn" title="Show them on the drawing" onClick={() => onShow(c.shape, c.ids)}>{clashText(model, c, model.openingsByShape.get(c.shape) ?? [])}</button></div>)}
+      {list.slice(0, 5).map((c) => <div key={c.k + c.ids[0]}><button type="button" className="linkbtn" title="Show them on the drawing" onClick={() => onShow(c.shape, c.ids)}>{clashText(model, c, all)}</button></div>)}
       {list.length > 5 && <div>and {list.length - 5} more</div>}
     </div></div>
   );

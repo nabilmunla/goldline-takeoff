@@ -16,7 +16,7 @@ function scrub(text, { user = '', pc = '', words = [] } = {}) {
   // (marked without brackets until the end: a "<name>" inside a file name stopped the file name
   // rules below at its "<" - "...at Falcon Tower.pdf" kept everything before it)
   s = takeOutKnown(s, words, '\u0001F\u0001', '\u0001N\u0001');
-  s = replaceNames(s, { user, pc });
+  s = replaceNames(s, { user, pc }, '\u0001U\u0001', '\u0001P\u0001');
   // 1b. what the app's own log says about a project, a sheet or a file by name, in the shapes it writes
   //     them (a name without ".pdf" - "sheet A-101 ready" - can't be told from the words around it)
   s = scrubLogShapes(s);
@@ -41,7 +41,7 @@ function scrub(text, { user = '', pc = '', words = [] } = {}) {
   s = s.replace(new RegExp(`(["'])[^"'\\r\\n]{1,255}?\\.(?:${FILE_EXT})\\1`, 'gi'), '$1<file>$1');
   s = s.replace(new RegExp(`(\\b(?:opened|opening|open|saved|saving|save|reading|read|writing|wrote|printed|printing|merged|merging|closed|closing|exported|exporting|combined|loaded|loading|file)\\s+)[^:"<>|*?\\r\\n]{1,255}?\\.(?:${FILE_EXT})\\b`, 'gi'), '$1<file>');
   s = s.replace(new RegExp(`(^|[:"<>|*?(\\r\\n]) ?[^:"<>|*?\\r\\n/\\\\]{1,255}?\\.(?:${FILE_EXT})\\b`, 'gim'), '$1 <file>');
-  return s.replace(/\u0001F\u0001/g, '<file>').replace(/\u0001N\u0001/g, '<name>');
+  return s.replace(/\u0001F\u0001/g, '<file>').replace(/\u0001N\u0001/g, '<name>').replace(/\u0001U\u0001/g, '<user>').replace(/\u0001P\u0001/g, '<pc>');
 }
 
 /** the names this PC knows are private, out of a text: whole, longest first (a name has letters and isn't tiny) */
@@ -92,8 +92,8 @@ function anonymize(rep, who = {}) {
   for (const k of Object.keys(out)) if (out[k] === undefined || out[k] === '') delete out[k];
   return out;
 }
-function replaceNames(s, { user = '', pc = '' } = {}) {
-  for (const [name, mark] of [[user, '<user>'], [pc, '<pc>']]) {
+function replaceNames(s, { user = '', pc = '' } = {}, userMark = '<user>', pcMark = '<pc>') {
+  for (const [name, mark] of [[user, userMark], [pc, pcMark]]) {
     const n = String(name || '').trim();
     if (n.length >= 2) s = s.split(n).join(mark);
   }

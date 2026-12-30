@@ -116,15 +116,17 @@ function setupRan(store, installDir, builtinVersion) {
   const seenFile = path.join(store, 'setup-seen.json');
   const seen = readJson(seenFile);
   if (seen && seen.installed === ii.installed) return '';
-  // (a date seen that is unreadable or still to come - the clock was wrong then - says nothing)
-  const last = Date.parse(seen && seen.installed);
+  let names = [], wentBack = false;
+  try { names = fs.readdirSync(store); } catch (_) { /* nothing downloaded */ }
+  names = names.filter((n) => VERSION_NAME.test(n));
+  // (a date seen that is unreadable or still to come - the clock was wrong then - says nothing. No setup seen, the
+  //  file lost: a copy downloaded after this setup ran says it is no new one)
+  const last = seen ? Date.parse(seen.installed) : Math.max(...names.map((n) => Number((readJson(path.join(store, n, 'ready.json')) || {}).at) || 0));
   if (last <= Date.now() && !(Date.parse(ii.installed) > last)) return '';
   const done = [];
   if (pinned(store)) { pin(store, ''); done.push('choice dropped'); }
-  let names = [], wentBack = false;
-  try { names = fs.readdirSync(store); } catch (_) { /* nothing downloaded */ }
   for (const n of names) {
-    if (VERSION_NAME.test(n) && !newer(builtinVersion, n)) {
+    if (!newer(builtinVersion, n)) {
       if (newer(n, builtinVersion)) wentBack = true;
       try { fs.rmSync(path.join(store, n), { recursive: true, force: true }); done.push('removed ' + n); } catch (e) { done.push('could not remove ' + n + ': ' + (e.code || e.message)); }
     }
@@ -254,11 +256,13 @@ function tidy(store, running) {
     if (!VERSION_NAME.test(n) || keep.has(n) || newer(n, running)) continue;
     fs.rmSync(d, { recursive: true, force: true });
   }
-  // downloads: unpacked ones are not needed again
+  // downloads: unpacked ones are not needed again. One being written right now stays (the first check
+  // of a start fetches a new version while this runs)
   const dl = path.join(store, 'downloads');
   try {
     for (const f of fs.readdirSync(dl)) {
       const m = /^app-v(.+)\.zip(\.part)?$/.exec(f);
+      if (m && m[2] && Date.now() - fs.statSync(path.join(dl, f)).mtimeMs < 30 * 60 * 1000) continue;
       if (!m || m[2] || fs.existsSync(path.join(store, m[1], 'ready.json'))) fs.rmSync(path.join(dl, f), { force: true });
     }
   } catch (_) { /* none */ }

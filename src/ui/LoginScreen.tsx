@@ -33,7 +33,8 @@ async function findAccountBackups(fs: ReturnType<typeof gt>['fs'], dirs: (string
 export function LoginScreen({ info, setInfo, onSignedIn, notice, themeButton }: {
   info: AppInfo;
   setInfo: (i: AppInfo) => void;
-  onSignedIn: (a: Account) => Promise<void>;
+  /** answers why not, when the account may not go on there */
+  onSignedIn: (a: Account) => Promise<string | void>;
   notice: string | null;
   themeButton: ReactNode;
 }) {
@@ -105,7 +106,7 @@ export function LoginScreen({ info, setInfo, onSignedIn, notice, themeButton }: 
         setPhase('setup');
       } else setPhase('login');
     } catch {
-      setPhase('unreachable');
+      if (!stale()) setPhase('unreachable');
     }
   }, [info.dataRoot]);
 
@@ -134,7 +135,8 @@ export function LoginScreen({ info, setInfo, onSignedIn, notice, themeButton }: 
 
   const finish = async (a: Account) => {
     try {
-      await onSignedIn(a);
+      const why = await onSignedIn(a);
+      if (why) { setMsg(why); setBusy(false); }
     } catch (e: any) {
       setMsg('Signed in, but the accounts folder could not be opened: ' + String(e?.message ?? e));
       setBusy(false);
@@ -150,7 +152,7 @@ export function LoginScreen({ info, setInfo, onSignedIn, notice, themeButton }: 
     if (password !== password2) return setMsg('The two passwords are different.');
     setBusy(true);
     try {
-      const acc = await initAccounts(fs, info.dataRoot!, info.host, { username: u, name, password });
+      const acc = await initAccounts(backupFs(), info.dataRoot!, info.host, { username: u, name, password });
       await finish(acc);
     } catch (e: any) {
       setMsg('Could not create the account: ' + String(e?.message ?? e));

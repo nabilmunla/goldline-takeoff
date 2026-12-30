@@ -8,10 +8,12 @@ import { needsStructFormat } from './structformat';
 export function needsFormat25(m: Pick<QtoModel, 'openings' | 'roomOpenings' | 'shapes' | 'itemById'>, ops: readonly Op[]): boolean {
   if (ops.some(([e, f, v]) => f === 'cfw' && v === true && e.startsWith('ti:'))) return true;
   const sills = ops.filter(([e, f, v]) => f === 'sill' && e.startsWith('op:') && Number(v) > 0);
+  // (a shape or a take-off made by the same step: read from it)
+  const now = (id: unknown, f: string) => ops.find((o) => o[0] === id && o[1] === f)?.[2];
   return sills.some(([id]) => {
-    const sh = ops.find((o) => o[0] === id && o[1] === 'sh')?.[2] ?? [...m.openings, ...m.roomOpenings].find((o) => o.id === id)?.sh;
-    const ti = m.shapes.find((s) => s.id === sh)?.ti;
-    return !!ti && m.itemById.get(ti)?.kind !== 'room';
+    const sh = now(id, 'sh') ?? [...m.openings, ...m.roomOpenings].find((o) => o.id === id)?.sh;
+    const ti = now(sh, 'ti') ?? m.shapes.find((s) => s.id === sh)?.ti;
+    return !!ti && (now(ti, 'kind') ?? m.itemById.get(String(ti))?.kind) !== 'room';
   });
 }
 
