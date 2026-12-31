@@ -53,7 +53,10 @@ export function ImportDialog({ model, found, issue: issue0, user, unc, onClose, 
   const [q, setQ] = useState('');
   const set = useCallback((i: number, patch: Partial<ImportRow>) => setRows((r) => r.map((x, k) => (k === i ? { ...x, ...patch } : x))), []);
   const startPick = useCallback((i: number) => { setPicking(i); setPickQ(''); }, []);
-  const counts = { new: rows.filter((r) => r.action === 'new').length, rev: rows.filter((r) => r.action === 'rev').length, skip: rows.filter((r) => r.action === 'skip').length };
+  const counts = { new: rows.filter((r) => r.action === 'new').length, rev: rows.filter((r) => r.action === 'rev').length, skip: rows.filter((r) => r.action === 'skip').length, check: rows.filter((r) => r.check).length };
+  // v0.29.3: only the rows whose number another drawing has as well (gone when the last one is decided)
+  const [onlyCheck, setOnlyCheck] = useState(false);
+  const checking = onlyCheck && counts.check > 0;
   const sheets = useMemo(() => [...model.drawings].sort((a, b) => (a.sheet || a.name).localeCompare(b.sheet || b.name, undefined, { numeric: true })), [model]);
   const [picking, setPicking] = useState<number | null>(null);
   const [pickQ, setPickQ] = useState('');
@@ -93,7 +96,7 @@ export function ImportDialog({ model, found, issue: issue0, user, unc, onClose, 
             <h2>Bring in drawings</h2>
             <p className="sub">
               Files are linked where they are, never copied. A file with the same sheet number as a sheet already in the project becomes its <b>new revision</b>:
-              the take-offs stay on the sheet, the shapes measured on the old revision are flagged <b>to check</b>, and you can overlay old and new to see what changed.
+              the take-offs stay on the sheet, the shapes measured on the old revision are flagged <b>to check</b>, and you can overlay old and new to see what changed. If its name says it may be another drawing, it comes in as a new sheet, <b>to check</b>.
             </p>
           </div>
         </div>
@@ -102,20 +105,21 @@ export function ImportDialog({ model, found, issue: issue0, user, unc, onClose, 
           <span className="cnt new">{counts.new} new sheet{counts.new === 1 ? '' : 's'}</span>
           <span className="cnt rev">{counts.rev} new revision{counts.rev === 1 ? '' : 's'}</span>
           <span className="cnt skip">{counts.skip} left out</span>
+          {counts.check > 0 && <button className={'cnt check' + (checking ? ' on' : '')} aria-pressed={checking} title="Their number is also another drawing's. They come in as new sheets unless you make one a new revision. Click to see only these." onClick={() => setOnlyCheck(!checking)}>{counts.check} to check</button>}
           <span className="grow" />
           <input className="input sm" style={{ width: 220 }} placeholder="Filter" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <div className="imptable">
           <div className="ir head"><span>File</span><span>Sheet</span><span>Title</span><span>Revision</span><span>What to do</span></div>
           {rows.map((r, i) =>
-            f && !(r.name.toLowerCase().includes(f) || r.sheet.toLowerCase().includes(f)) ? null : (
-              <ImportRowView key={r.file.path + '|' + (r.fp ?? '') + '|' + i} r={r} i={i} target={r.target ? model.dwgById.get(r.target)?.sheet || sheetTitle(model.dwgById.get(r.target)!) : ''} canPick={sheets.length > 0} set={set} startPick={startPick} locked={!!reading}
+            (checking && !r.check) || (f && !(r.name.toLowerCase().includes(f) || r.sheet.toLowerCase().includes(f))) ? null : (
+              <ImportRowView key={r.file.path + '|' + (r.fp ?? '') + '|' + i} r={r} i={i} target={r.target ? model.dwgById.get(r.target)?.sheet || sheetTitle(model.dwgById.get(r.target)!) : ''} maybe={r.maybe ? sheetTitle(model.dwgById.get(r.maybe)!) : ''} canPick={sheets.length > 0} set={set} startPick={startPick} locked={!!reading}
                 picker={picking === i ? (
                   <span className="imp-pick">
                     <input className="input sm" autoFocus placeholder={'Find the sheet (' + sheets.length + ')'} value={pickQ} onChange={(e) => setPickQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setPicking(null); } }} />
                     <span className="imp-pick-list">
                       {pickList.map((d) => (
-                        <button key={d.id} className="mi" onClick={() => { set(i, { action: 'rev' as ImportAction, target: d.id }); setPicking(null); }}>
+                        <button key={d.id} className="mi" onClick={() => { set(i, { action: 'rev' as ImportAction, target: d.id, check: false }); setPicking(null); }}>
                           {d.sheet ? <b>{d.sheet}</b> : null} {d.title || d.name}
                         </button>
                       ))}
@@ -143,14 +147,14 @@ export function ImportDialog({ model, found, issue: issue0, user, unc, onClose, 
 }
 
 /** one file of the import list (kept apart so typing in one row doesn't redraw hundreds) */
-const ImportRowView = memo(function ImportRowView({ r, i, target, canPick, set, startPick, picker, locked }: {
-  r: ImportRow; i: number; target: string; canPick: boolean;
+const ImportRowView = memo(function ImportRowView({ r, i, target, maybe, canPick, set, startPick, picker, locked }: {
+  r: ImportRow; i: number; target: string; maybe: string; canPick: boolean;
   set: (i: number, patch: Partial<ImportRow>) => void; startPick: (i: number) => void; picker: ReactNode; locked?: boolean;
 }) {
   // (a page of a bound set: its sheet number and title as read from the page - corrected here if need be)
   const page = r.fp !== undefined;
   return (
-    <div className={'ir ' + r.action + (page ? ' page' : '')}>
+    <div className={'ir ' + r.action + (page ? ' page' : '') + (r.check ? ' check' : '')}>
       <span className="fn" title={r.file.path}>{r.name}<small>{page ? `page ${r.fp! + 1} of ${r.fpn}` + (r.grp ? ' · ' + r.grp : '') : r.grp}</small></span>
       <span>{page ? <input className="input sm" value={r.sheet} placeholder="Sheet no." disabled={r.action === 'skip' || locked} onChange={(e) => set(i, { sheet: e.target.value })} /> : r.sheet || <i className="faint">—</i>}</span>
       <span className="tt" title={r.title}>{page ? <input className="input sm" value={r.title} disabled={r.action === 'skip' || locked} onChange={(e) => set(i, { title: e.target.value })} /> : r.title}</span>
@@ -158,15 +162,18 @@ const ImportRowView = memo(function ImportRowView({ r, i, target, canPick, set, 
       <span className="act">
         {/* every sheet of a big project in every row's list would be hundreds of thousands of
             entries: the list of sheets is only built for the row being changed */}
-        <select className="input sm" disabled={locked} value={r.action === 'rev' ? 'rev:' + r.target : r.action} onChange={(e) => {
+        <select className="input sm" disabled={locked} value={r.check ? 'check' : r.action === 'rev' ? 'rev:' + r.target : r.action} onChange={(e) => {
           const v = e.target.value;
           if (v === 'pick') { startPick(i); return; }
-          if (v.startsWith('rev:')) set(i, { action: 'rev' as ImportAction, target: v.slice(4) });
-          else set(i, { action: v as ImportAction, target: null });
+          if (v.startsWith('rev:')) set(i, { action: 'rev' as ImportAction, target: v.slice(4), check: false });
+          else set(i, { action: v as ImportAction, target: null, check: false });
         }}>
+          {/* (an entry of its own: picking "New sheet" decides it) */}
+          {r.check && <option value="check">New sheet, to check</option>}
           <option value="new">New sheet</option>
           <option value="skip">Skip</option>
           {r.target && <option value={'rev:' + r.target}>New revision of {target}</option>}
+          {r.maybe && r.maybe !== r.target && <option value={'rev:' + r.maybe}>New revision of {maybe}</option>}
           {canPick && <option value="pick">New revision of another sheet…</option>}
         </select>
         <small className="why">{r.why}</small>

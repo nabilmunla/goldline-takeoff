@@ -14,7 +14,8 @@ import type { Op } from '../types';
 import type { Store } from '../store';
 import type { Drawing, QtoModel, Revision, Shape } from './model';
 import { overAlignId } from './model';
-import { DATE_FRONT, bareNumber, drawingNo, drawingNoBare, normName, noZeros, numberTail, sizeKey } from './pairkeys';
+import { bareNumber, drawingNo, drawingNoBare, normName, noZeros, numberTail, sizeKey, undated } from './pairkeys';
+import { codeAndNumber, differs, discOfCode, fullNumber, readName, shortOf, type NameRead } from './samedrawing';
 import { tokensOfWords, sheetIndex, type PageToks } from './sheetset';
 
 export interface FoundFile {
@@ -42,8 +43,15 @@ export function sheetFromFile(file: string): { sheet: string; title: string } {
  */
 function sheetParts(file: string): { sheet: string; title: string; pre: string[] } {
   // (an issue date in front is not one of its codes)
-  file = file.replace(DATE_FRONT, '');
+  // (nor "-signed" behind it: "A124 - PLAN - ZONE 01-signed" was sheet "PLAN - ZONE 01", title "signed")
+  file = undated(file);
   const r = sheetByLastCode(file);
+  // (a full number the reading above missed the end of: "F1-ABC-DWG-ELE-01201_Lighting" was sheet F1, as every sheet of the set)
+  const full = fullNumber(file), no = full?.codes[full.codes.length - 1];
+  if (full && no && !sheetKey(r.sheet).includes(no) && r.sheet) {
+    const n = full.codes.length, at = /^(DWG|DRG|DR)$/.test(full.codes[n - 2]) && n > 3 ? n - 3 : n - 2;
+    return { sheet: full.codes.slice(at).join('-'), title: full.rest.replace(/^[\s_\-.]+(?:PDF[-_]P\d\d[\s_-]+)?/i, '').replace(/[_\s]+(rev(ision)?|r)[\s_.-]?([0-9]{1,3}|[a-z])$/i, '').trim(), pre: full.codes.slice(0, at) };
+  }
   // the rule above finds nothing ("A-101_C02", "AR-1001 Ground floor", "100101"), or takes codes for
   // the title ("F111.1-AE7-DWG-AR-GA-L04" read as sheet F111.1-AE7, title DWG-AR-GA-L04 - every GA
   // sheet of the issue the same number, all but one left out of the import): the drawing number as
@@ -92,12 +100,27 @@ function numberCodes(stem: string): string[] {
   return parts.slice(0, n);
 }
 
+/** the discipline's code, at most two short codes (block, level) and a number of three digits or more at the end */
+function numberBehindDiscipline(parts: string[]): { sheet: string; title: string; pre: string[] } | null {
+  const n = parts.length - 1;
+  if (!/^\d{3,}$/.test(parts[n])) return null;
+  for (let i = n - 1; i >= 0 && i >= n - 3; i--) {
+    if (/^[A-Z]{2,4}$/.test(parts[i]) && discOfCode(parts[i])) return { sheet: parts.slice(i).join('-'), title: '', pre: parts.slice(0, i) };
+    if (!/^[A-Z0-9.]{1,4}$/i.test(parts[i])) return null;
+  }
+  return null;
+}
+
 /** "P101-ABC-DWG-AR-11030-GA L01 Tower A": the title starts after the last dash-separated code with a digit */
 function sheetByLastCode(file: string): { sheet: string; title: string; pre: string[] } {
   const stem = file.replace(/\.pdf$/i, '').replace(/[_\s]+(rev(ision)?|r)[\s_.-]?([0-9]{1,3}|[a-z])$/i, '');
   const parts = stem.split('-');
+  // a number at the end behind its discipline ("XX-DWG-AR-R17-00001", "XX-DWG-AR-ZZ-100201") is the drawing's own, never a
+  // title or a document id: every sheet of block R17 was "AR-R17", and Structure's 100201 was Architecture's (v0.29.3)
+  const own = numberBehindDiscipline(parts.map((x) => x.trim()));
   // document-system exports: "...-MAINCENTRAL-UNITMIXL01-17567357" — the trailing number is the document id
   if (parts.length >= 3 && /^\d{6,}$/.test(parts[parts.length - 1].trim())) {
+    if (own) return own;
     return { sheet: parts[parts.length - 1].trim(), title: parts[parts.length - 2].replace(/_/g, ' ').trim(), pre: [] };
   }
   let last = -1;
@@ -105,6 +128,7 @@ function sheetByLastCode(file: string): { sheet: string; title: string; pre: str
   if (last < 0) return { sheet: '', title: stem.trim(), pre: [] };
   const title = parts.slice(last + 1).join('-').trim();
   if (!title) return { sheet: '', title: stem.trim(), pre: [] };
+  if (own && /^\d+$/.test(title)) return own;
   const code = parts.slice(Math.max(0, last - 1), last + 1).join('-');
   return { sheet: code, title, pre: parts.slice(0, Math.max(0, last - 1)).map((x) => x.trim()) };
 }
@@ -146,23 +170,9 @@ export function issueFromPath(path: string): string {
   return '';
 }
 
-const DISC: [RegExp, string][] = [
-  [/^(AR|A|ARC|ARCH)$/, 'Architectural'],
-  [/^(ST|S|SE|STR|STRUC)$/, 'Structural'],
-  [/^(ME|M|MEC|MECH|HVAC|MV)$/, 'Mechanical'],
-  [/^(EL|E|ELE|ELEC)$/, 'Electrical'],
-  [/^(PL|P|PH|PLB|DR)$/, 'Plumbing & drainage'],
-  [/^(FF|FP|FS|FA)$/, 'Fire'],
-  [/^(MEP|MP)$/, 'MEP'],
-  [/^(LA|LS|L|LAND)$/, 'Landscape'],
-  [/^(ID|IN|INT)$/, 'Interiors'],
-  [/^(CV|C|CI|CIV|INF)$/, 'Civil'],
-  [/^(FA[CÇ]|FC|CW)$/, 'Facade'],
-];
-
 /** discipline from the letters in the sheet number ("AR-11030" -> Architectural) */
 export function disciplineOf(sheet: string, file = ''): string {
-  const find = (codes: string[]) => { for (const c of codes) for (const [re, name] of DISC) if (re.test(c)) return name; return ''; };
+  const find = (codes: string[]) => { for (const c of codes) { const d = discOfCode(c); if (d) return d; } return ''; };
   // the sheet number decides ("AR-11030"); the file name only when there is none,
   // and then only its leading codes of two letters or more ("L01" is a level, not Landscape)
   if (sheet) return find(sheet.toUpperCase().split(/[^A-Z]+/).filter(Boolean).reverse());
@@ -197,6 +207,10 @@ export interface ImportRow {
   /** v0.16: one page of a bound set (a multi-page PDF): the page (from 0) and the file's page count */
   fp?: number;
   fpn?: number;
+  /** v0.29.3: a new sheet with the number of another drawing: not taken for its revision, somebody has to look */
+  check?: boolean;
+  /** …the sheet it may be a revision of: offered in the row's list */
+  maybe?: string;
   /** the file is in the project already (or twice in this issue): nothing to read in it */
   known?: boolean;
 }
@@ -238,17 +252,43 @@ export function planImport(found: FoundFile[], m: Pick<QtoModel, 'drawings' | 'r
     const keys = new Set<string>();
     if (d.sheet) keys.add(sheetKey(d.sheet));
     if (d.fp !== undefined) return { d, keys, pre: '' };
-    const fromName = sheetFromFile(d.name).sheet;
-    if (fromName && d.sheet && sheetKey(d.sheet).endsWith(sheetKey(fromName))) keys.add(sheetKey(fromName));
+    const fromName = sheetKey(sheetFromFile(d.name).sheet), stored = sheetKey(d.sheet);
+    // (either is the end of the other: also a number stored without its discipline before 0.29.3, "100201")
+    if (fromName && stored && (stored.endsWith(fromName) || fromName.endsWith(stored))) keys.add(fromName);
     return { d, keys, pre: prefixOf(d.name).key };
   });
+  /** each name read once: compared with every other of its number */
+  const reads = new Map<string, NameRead>();
+  const readOf = (name: string, path: string): NameRead => {
+    const k = path + '|' + name;
+    let v = reads.get(k);
+    if (!v) { const p = sheetParts(name); reads.set(k, v = readName(name, path, [...p.pre, p.sheet], p.title)); }
+    return v;
+  };
   const byName = new Map<string, Drawing>();
   for (const d of m.drawings) if (d.fp === undefined) byName.set(d.name.toLowerCase(), d);
+  /** the one with this very name (without its revision) - of two, the one in the folder of the same name */
+  const named = <T extends { r: NameRead }>(list: T[], me: NameRead): T | undefined => {
+    const same = list.filter((x) => x.r.bare === me.bare);
+    return same.length > 1 ? same.find((x) => x.r.dir === me.dir) ?? same[0] : same[0];
+  };
+  /** a whole number at the start of the name (the sender's full one, or "A 601") -> its sheets */
+  const whole = (r: NameRead) => r.full || r.lead;
+  const byWhole = new Map<string, Drawing[]>(), byShort = new Map<string, Drawing[]>();
+  for (const d of m.drawings) if (d.fp === undefined) { 
+    const r = readOf(d.name, d.path), k = whole(r);
+    if (k) (byWhole.get(k) ?? byWhole.set(k, []).get(k)!).push(d);
+    if (r.short) (byShort.get(r.short) ?? byShort.set(r.short, []).get(r.short)!).push(d);
+  }
   // the codes in front of each sheet number in this issue (filled in below, before any match is made)
   const issuePres = new Map<string, Set<string>>();
-  const findSheet = (k: string, pre: string): Drawing | undefined => {
-    const c = sheets.filter((x) => x.keys.has(k) && (x.pre === pre || !x.pre || !pre));
-    const same = c.find((x) => x.pre === pre);
+  // (a file's own name is given: only sheets it may be - and among several of one number the one of its name, or none)
+  const findSheet = (k: string, pre: string, me?: NameRead): Drawing | undefined => {
+    const c = sheets.filter((x) => x.keys.has(k) && (x.pre === pre || !x.pre || !pre) && (!me || x.d.fp !== undefined || !differs(readOf(x.d.name, x.d.path), me)));
+    const alike = c.filter((x) => x.pre === pre);
+    // (a page of a bound set has only its number: of two sheets with it, which one cannot be told)
+    if (!me && alike.length > 1) return undefined;
+    const same = !me || alike.length < 2 ? alike[0] : named(alike.map((x) => ({ x, r: readOf(x.d.name, x.d.path) })), me)?.x;
     if (same) return same.d;
     // fitting only because one side has no codes in front: when that is one sheet for one file. A plain
     // "GA-L04" against tower A's and tower B's GA-L04 went to whichever came first (a wrong match moves
@@ -256,26 +296,36 @@ export function planImport(found: FoundFile[], m: Pick<QtoModel, 'drawings' | 'r
     if (c.length !== 1 || (issuePres.get(k)?.size ?? 0) > 1) return undefined;
     return c[0].d;
   };
-  // one sheet number twice in this issue (Rev B and Rev C side by side): the latest revision is
-  // the one brought in, the other is left out (it can still be picked by hand). Same number with
-  // other codes in front (building B1 / B2) are two sheets.
+  // one sheet number twice in this issue: the latest revision is the one brought in, the other is left out (it can still
+  // be picked by hand) - only where the names say it is one drawing: the same name, or the same but for its revision.
+  // Same number with other codes in front (building B1 / B2), another part, level or discipline: sheets of their own.
   const idKey = (name: string, sheet: string) => sheetKey(sheet) + '|' + prefixOf(name).key;
-  const best = new Map<string, FoundFile>();
-  const better = (a: FoundFile, b: FoundFile) => {
-    const c = revFromFile(baseName(a.path)).localeCompare(revFromFile(baseName(b.path)), undefined, { numeric: true, sensitivity: 'base' });
-    return c > 0 || (c === 0 && a.mtime > b.mtime);
-  };
+  const twins = new Map<string, { f: FoundFile; r: NameRead }[]>();
   for (const f of found) {
-    const { sheet } = sheetFromFile(baseName(f.path));
+    const name = baseName(f.path), { sheet } = sheetFromFile(name);
     if (!sheet || knownAs(f.path) || binder(f)) continue;
-    const k = idKey(baseName(f.path), sheet), was = best.get(k);
-    if (!was || better(f, was)) best.set(k, f);
+    const me = readOf(name, f.path), k = whole(me) || idKey(name, sheet);
+    (twins.get(k) ?? twins.set(k, []).get(k)!).push({ f, r: me });
+  }
+  /** the file of this issue that this one is an older copy of */
+  const newer = new Map<FoundFile, FoundFile>();
+  /** files of this issue with one number where the names don't say whether they are one drawing: each comes in, to be looked at */
+  const unclear = new Map<FoundFile, FoundFile>();
+  for (const list of twins.values()) {
+    const at = (x: { f: FoundFile; r: NameRead }, y: { f: FoundFile; r: NameRead }) => x.r.mark.localeCompare(y.r.mark, undefined, { numeric: true, sensitivity: 'base' }) || x.f.mtime - y.f.mtime;
+    const kept: typeof list = [];
+    for (const x of [...list].sort((p, q) => at(q, p))) {
+      const top = kept.find((y) => (x.r.mark !== y.r.mark || (x.r.bare === y.r.bare && (!!x.r.full || x.f.size === y.f.size))) && !differs(x.r, y.r));
+      if (top) newer.set(x.f, top.f); else kept.push(x);
+    }
+    for (const x of kept) { const y = kept.find((z) => z !== x && !(differs(x.r, z.r)?.sure)); if (y) unclear.set(x.f, y.f); }
   }
   // sheet numbers that stand for more than one sheet: shown with the code in front ("B1-AR-1001")
   const pres = new Map<string, Map<string, string[]>>();
   const addPre = (k: string, pre: { key: string; parts: string[] }) => { if (!pre.key) return; const s = pres.get(k) ?? new Map<string, string[]>(); s.set(pre.key, pre.parts); pres.set(k, s); };
   for (const x of sheets) if (x.d.fp === undefined) for (const k of x.keys) addPre(k, prefixOf(x.d.name));
-  for (const f of best.values()) {
+  for (const list of twins.values()) for (const { f } of list) {
+    if (newer.has(f)) continue;
     const k = sheetKey(sheetFromFile(baseName(f.path)).sheet), pre = prefixOf(baseName(f.path));
     addPre(k, pre);
     (issuePres.get(k) ?? issuePres.set(k, new Set()).get(k)!).add(pre.key);
@@ -290,14 +340,53 @@ export function planImport(found: FoundFile[], m: Pick<QtoModel, 'drawings' | 'r
     }
     return pf.parts.join('-');
   };
+  /** a file by its name, and by its folder when it is called the same as the row it is said in */
+  const calledIn = (row: string) => (name: string, path: string) => (name.toLowerCase() === row.toLowerCase() ? `the one in “${path.split(/[\\/]/).slice(-2)[0]}”` : `"${name}"`);
+  /** a new sheet whose number another drawing has: said, and to be looked at unless the names tell them apart for sure */
+  const lookAt = (r: ImportRow) => {
+    const me = readOf(r.name, r.file.path), bare = sheetFromFile(r.name).sheet, k = sheetKey(bare), pre = prefixOf(r.name).key, called = calledIn(r.name);
+    if (!bare) return;
+    const near = me.short ? byShort.get(me.short) ?? [] : [];
+    const other = sheets.filter((x) => x.d.fp === undefined && ((x.keys.has(k) && (x.pre === pre || !x.pre || !pre)) || (near.includes(x.d) && !me.full === !!readOf(x.d.name, x.d.path).full))).map((x) => ({ d: x.d, no: differs(readOf(x.d.name, x.d.path), me) }));
+    const doubt = other.find((x) => !x.no?.sure);
+    if (doubt) { r.check = true; r.maybe = doubt.d.id; r.why = `check: same number as ${called(doubt.d.name, doubt.d.path)}${doubt.no ? ', ' + doubt.no.why : ''}`; return; }
+    const twin = unclear.get(r.file);
+    if (twin) { r.check = true; r.why = `check: same number as ${called(baseName(twin.path), twin.path)} in this issue`; return; }
+    if (other.length) r.why = `new sheet: ${other[0].no!.why} than ${called(other[0].d.name, other[0].d.path)}`;
+  };
+  const numberOf = (name: string) => {
+    const bare = sheetFromFile(name).sheet, pf = prefixOf(name);
+    return { bare, sheet: bare && pf.last && (pres.get(sheetKey(bare))?.size ?? 0) > 1 ? telling(sheetKey(bare), pf) + '-' + bare : bare };
+  };
+  /** the sheet of the project that a file's number and name say it is */
+  const matchOf = (f: FoundFile): Drawing | undefined => {
+    const name = baseName(f.path), { bare, sheet } = numberOf(name), pre = prefixOf(name).key, me = readOf(name, f.path);
+    if (whole(me)) {
+      const c = (byWhole.get(whole(me)) ?? []).filter((d) => !differs(readOf(d.name, d.path), me));
+      const one = c.length > 1 ? named(c.map((d) => ({ d, r: readOf(d.name, d.path) })), me)?.d : c[0];
+      if (one) return one;
+    }
+    if (!bare) return byName.get(name.toLowerCase());
+    return findSheet(sheetKey(bare), pre, me) ?? (sheet !== bare ? findSheet(sheetKey(sheet), pre, me) : undefined);
+  };
+  const claims = new Map<string, FoundFile[]>();
+  const once = new Set<string>();
+  for (const f of found) {
+    if (once.has(f.path.toLowerCase()) || knownAs(f.path) || binder(f) || newer.has(f)) continue;
+    once.add(f.path.toLowerCase());
+    const d = matchOf(f);
+    if (d) (claims.get(d.id) ?? claims.set(d.id, []).get(d.id)!).push(f);
+  }
+  const winner = (d: Drawing, list: FoundFile[]) => {
+    return named([...list].sort((p, q) => q.mtime - p.mtime).map((f) => ({ f, r: readOf(baseName(f.path), f.path) })), readOf(d.name, d.path))?.f;
+  };
   const taken = new Set<string>();
   const seenPath = new Set<string>();
   const rows: ImportRow[] = [];
   for (const f of found) {
     const name = baseName(f.path);
-    const { sheet: bare, title } = sheetFromFile(name);
-    const pf = prefixOf(name);
-    const sheet = bare && pf.last && (pres.get(sheetKey(bare))?.size ?? 0) > 1 ? telling(sheetKey(bare), pf) + '-' + bare : bare;
+    const { title } = sheetFromFile(name);
+    const { bare, sheet } = numberOf(name);
     const row: ImportRow = { file: f, name, sheet, title, disc: disciplineOf(bare, name), rev: revFromFile(name), grp: groupFromRel(f.rel), action: 'new', target: null, why: 'new sheet' };
     const k = knownAs(f.path);
     if (k) { row.action = 'skip'; row.why = k; row.known = true; rows.push(row); continue; }
@@ -305,15 +394,17 @@ export function planImport(found: FoundFile[], m: Pick<QtoModel, 'drawings' | 'r
     seenPath.add(f.path.toLowerCase());
     const sc = binder(f);
     if (sc) { rows.push(...binderRows(f, sc, row, sheets, findSheet, taken)); continue; }
-    const top = bare ? best.get(idKey(name, bare)) : undefined;
-    if (top && top !== f) {
+    const top = newer.get(f);
+    if (top) {
       row.action = 'skip';
       row.why = `${baseName(top.path)} is a later revision of the same sheet in this issue`;
       rows.push(row);
       continue;
     }
-    const match = (bare && (findSheet(sheetKey(bare), pf.key) ?? (sheet !== bare ? findSheet(sheetKey(sheet), pf.key) : undefined))) || (!bare ? byName.get(name.toLowerCase()) : undefined);
-    if (match && !taken.has(match.id)) {
+    const match = matchOf(f), rivals = (match && claims.get(match.id)) ?? [];
+    if (match && rivals.length > 1 && winner(match, rivals) !== f) {
+      // (several files of this issue may be that sheet: the one of its name is, or none - never the first that comes)
+    } else if (match && !taken.has(match.id)) {
       row.action = 'rev';
       row.target = match.id;
       row.why = bare ? `same sheet number as ${match.sheet}` : 'same file name';
@@ -325,7 +416,8 @@ export function planImport(found: FoundFile[], m: Pick<QtoModel, 'drawings' | 'r
     }
     rows.push(row);
   }
-  matchLoosely(rows, m.drawings, taken);
+  matchLoosely(rows, m.drawings, taken, (r, d) => !differs(readOf(r.name, r.file.path), readOf(d.name, d.path)));
+  for (const r of rows) if (r.action === 'new' && r.fp === undefined) lookAt(r);
   return rows;
 }
 
@@ -338,7 +430,7 @@ export function planImport(found: FoundFile[], m: Pick<QtoModel, 'drawings' | 'r
  * wrong match would move take-offs onto another drawing, so anything doubtful stays a new sheet
  * (it can still be made a revision by hand).
  */
-function matchLoosely(rows: ImportRow[], drawings0: Drawing[], taken: Set<string>) {
+function matchLoosely(rows: ImportRow[], drawings0: Drawing[], taken: Set<string>, mayBe: (r: ImportRow, d: Drawing) => boolean) {
   // (pages of bound sets: they have their sheet numbers already, and the file's name is the set's - a page
   //  sheet is known here by its sheet number)
   const open = rows.filter((r) => r.action === 'new' && r.fp === undefined);
@@ -353,6 +445,7 @@ function matchLoosely(rows: ImportRow[], drawings0: Drawing[], taken: Set<string
     { how: 'drawing number', key: loose },
     { how: 'sheet number', key: (n) => bareNumber(n) || numberTail(n) },
     { how: 'drawing number with a prefix', key: loose, pair: (a, b) => a !== b && (a.endsWith('-' + b) || b.endsWith('-' + a)) && Math.min(a.split('-').length, b.split('-').length) >= 2 },
+    { how: 'discipline and number', key: codeAndNumber },
   ];
   for (const t0 of tiers) {
     // each name's key worked out once (worked out for every pair it was 9 s for an issue of 574 files
@@ -366,11 +459,14 @@ function matchLoosely(rows: ImportRow[], drawings0: Drawing[], taken: Set<string
       const k = t.key(r.name);
       if (!k || (t.pair && !/\d/.test(k))) continue;
       const hits = free.filter((d) => { const dk = t.key(d.name); return !!dk && same(k, dk); });
-      if (hits.length !== 1) continue;
+      if (hits.length !== 1 || (hits[0].fp === undefined && !mayBe(r, hits[0]))) continue;
       const dk = t.key(hits[0].name);
       // the sheet-number tier: one of the two IS the bare number (two full numbers that merely end
       // alike - PRJ-AR-GA-01001 / PRJ-ST-GA-01001 - are different drawings)
       if (t.how === 'sheet number' && !bareNumber(r.name) && !bareNumber(hits[0].name)) continue;
+      // (…and here one is the team's short name, the other the sender's full one
+      // - and says no building or tower of its own: that may be another one's)
+      if (t.how === 'discipline and number' && !shortOf({ name: r.name, path: r.file.path }, hits[0])) continue;
       // unique both ways: no other sheet in the project and no other file of this issue has it
       if (drawings.filter((d) => { const x = t.key(d.name); return !!x && (same(k, x) || same(dk, x)); }).length !== 1) continue;
       if (issue.filter((x) => { const y = t.key(x.name); return !!y && (same(y, dk) || same(y, k)); }).length !== 1) continue;
@@ -623,7 +719,8 @@ export interface ImportCtx {
  */
 const idOf = (pre: string, key: string) => pre + crc32hex(key) + crc32hex(ID_SALT + key);
 export function sheetIdFor(path: string, unc: string, fp?: number): string { return idOf('dwg:f', fileKey(unc || path) + (fp !== undefined ? '#p' + fp : '')); }
-const revIdFor = (d: Drawing) => idOf('rv:f', d.id + '|' + (d.hash || fileKey(d.unc || d.path) + '|' + d.mtime + '|' + d.size));
+// (and from when it came in: the same file sent again and superseded again is a record of its own - it wrote over the first, 0.29.3)
+const revIdFor = (d: Drawing) => idOf('rv:f', d.id + '|' + (d.hash || fileKey(d.unc || d.path) + '|' + d.mtime + '|' + d.size) + (d.added ? '|' + d.added : ''));
 
 /** Ops for one "new sheet" row. */
 export function newSheetOps(row: ImportRow, ctx: ImportCtx): { id: string; ops: Op[] } {

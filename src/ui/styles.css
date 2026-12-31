@@ -940,6 +940,8 @@ kbd { font-family: var(--font-ui); font-size: 11px; border: 1px solid var(--bord
 .impbar .cnt.new { background: color-mix(in srgb, var(--ok) 14%, var(--paper)); color: var(--ok); }
 .impbar .cnt.rev { background: color-mix(in srgb, #1e6fff 12%, var(--paper)); color: #1e55c8; }
 .impbar .cnt.skip { background: var(--surface-3); color: var(--text-3); }
+.impbar .cnt.check { border: 0; font-family: inherit; cursor: pointer; background: color-mix(in srgb, var(--warn) 16%, var(--paper)); color: var(--warn); }
+.impbar .cnt.check.on { outline: 2px solid var(--warn); }
 .impbar .grow, .imp-foot .grow { flex: 1; }
 .imptable { flex: 1; min-height: 160px; overflow: auto; padding: 0 12px; }
 .imptable .ir { display: grid; grid-template-columns: minmax(220px, 1.5fr) 110px minmax(160px, 1.3fr) 90px minmax(240px, 1.2fr); gap: 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
@@ -960,6 +962,7 @@ kbd { font-family: var(--font-ui); font-size: 11px; border: 1px solid var(--bord
 .imptable .act { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .imptable .act select { width: 100%; }
 .imptable .why { font-size: 11px; color: var(--text-3); }
+.imptable .ir.check .why { color: var(--warn); font-weight: 600; }
 .imptable .input.sm { width: 100%; }
 .imp-foot { display: flex; align-items: center; gap: 8px; padding: 12px 22px; border-top: 1px solid var(--border); flex: none; }
 .imp-sum { font-size: 12px; color: var(--text-2); }

@@ -83,3 +83,30 @@ test('B8-3: the background engine did not start once: preparing goes on when it 
     for (const p of ports) p.close();
   }
 });
+
+test('0.29.3: a sheet that gets a new file in the same sitting is read again (its shapes stayed unflagged until the project was reopened)', { timeout: 30000 }, async () => {
+  const { SheetPrep } = await import('../src/ui/takeoff/prep');
+  const dir = mkdtempSync(join(tmpdir(), 'gt-r0293-prep-'));
+  // (neither file is there: being tried is what counts)
+  const d = { id: 'dwg:1', name: 'A-101.pdf', path: join(dir, 'old', 'A-101.pdf'), unc: '', hash: '', pages: 1, title: '', size: 1, mtime: 1 } as any;
+  const prep = new SheetPrep({ drawings: () => [d], localDir: dir, projectDir: dir, commit: null, busy: () => false, onState: () => {}, onPrepared: () => {} });
+  const was = win.gt.pdf.start, ports: any[] = [];
+  win.gt.pdf.start = async (names: string[], token: string) => {
+    for (const name of names) { const { port1, port2 } = new MessageChannel(); ports.push(port1); win.postMessage({ type: 'gt-pdf-port', name, restarted: false, code: 0, token }, '*', [port2]); }
+    return true;
+  };
+  // (the engine start's own long timer would keep this test alive)
+  const real = globalThis.setTimeout;
+  (globalThis as any).setTimeout = (f: any, ms?: number, ...a: any[]) => { const h: any = real(f, ms, ...a); if ((ms ?? 0) >= 10_000) h.unref?.(); return h; };
+  const run = prep.run();
+  try {
+    for (let i = 0; i < 200 && prep.state.failed < 1; i++) await sleep(50);
+    assert.equal(prep.state.failed, 1);
+    d.path = join(dir, 'new', 'A-101.pdf'); // the new revision: another file, not read yet
+    prep.poke();
+    for (let i = 0; i < 60 && prep.state.failed < 2; i++) await sleep(50);
+    assert.equal(prep.state.failed, 2, 'the new file is tried');
+    prep.poke(); await sleep(300);
+    assert.equal(prep.state.failed, 2, 'and once only');
+  } finally { prep.stop(); await run; globalThis.setTimeout = real; win.gt.pdf.start = was; for (const p of ports) p.close(); }
+});

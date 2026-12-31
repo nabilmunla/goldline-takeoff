@@ -31,6 +31,15 @@ export function normName(name: string): string {
 const DATE_RUN = /^(\d{4}[-_.]\d{1,2}[-_.]\d{1,2}|\d{1,2}[-_.]\d{1,2}[-_.]\d{2,4})$/;
 /** an issue date in front of the number: "20261001_A-101", "2026-10-01-A-101" */
 export const DATE_FRONT = /^(?:19|20)\d\d([-_.]?)(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])[-_.\s]+(?=.*\d)/;
+/** …or behind it, also with a revision after it: "A-101 Plan 2026-01-05", "A-101_260105 Rev B" (six figures only set apart by a space or _) */
+const DATE_BACK = /(?:[\s_-]+\(?(?:(?:19|20)\d\d([-_.]?)(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|[12]\d|3[01])[-_.](?:0[1-9]|1[0-2])[-_.](?:20)?\d\d)|[\s_]+\(?2\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))\)?(?=(?:[\s_-]+(?:rev(?:ision)?[\s_.-]*\w{1,3}|r\d{1,3}))?(?:\.pdf)?$)/i;
+/** a file's name without what says nothing about the drawing: an issue date in front or behind, "-signed" */
+export function undated(file: string): string {
+  const s = file.replace(DATE_FRONT, '').replace(/[\s_-]*(?:signed|stamped)(?=(?:\.pdf)?$)/i, ''), m = DATE_BACK.exec(s), t = s.replace(DATE_BACK, '');
+  // (six figures right behind a short code are the drawing's number: "P101_ST_210301")
+  if (m && /^[\s_]+\(?\d{6}\)?$/.test(m[0]) && /(?:^|[\s_-])(?:[A-Z]{1,3}|ARCH|MECH|ELEC|HVAC|STRUC|LAND|CIVIL)$/i.test(s.slice(0, m.index))) return s;
+  return /\d/.test(t.replace(/\.pdf$/i, '')) ? t : s;
+}
 export function drawingNo(name: string, asWritten = false): string {
   const raw = stripExt(name), s = raw.toUpperCase();
   let best = '', bestRaw = '';

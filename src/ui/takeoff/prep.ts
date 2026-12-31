@@ -72,7 +72,9 @@ export class SheetPrep {
     await this.wait(2500); // let the sheet you opened go first
     // (the engine is a background process of its own: started only once there is a sheet to prepare)
     let engine: Awaited<ReturnType<typeof bgEngine>> | null = null;
+    // sheets tried, each by its file: a new revision has no fingerprint until it is read, as the first file had none
     const tried = new Set<string>();
+    const triedKey = (d: Drawing) => d.id + (d.hash || d.path);
     // fingerprints known to have a shared preview: asked of the server once each, not on every pass
     const prepared = new Set<string>();
     // sheets asked about already (id + fingerprint): one still waiting its turn is not asked again on every
@@ -95,7 +97,7 @@ export class SheetPrep {
       for (const d of all) {
         if (d.hash && prepared.has(prepKey(d.hash, d.fp))) { done++; continue; }
         const k = d.id + d.hash;
-        if (tried.has(k)) continue;
+        if (tried.has(triedKey(d))) continue;
         if (d.hash && !asked.has(k)) {
           asked.add(k);
           if (await hasSharedPreview(this.opts.projectDir, d.hash, d.fp ?? 0)) { prepared.add(prepKey(d.hash, d.fp)); done++; continue; }
@@ -125,7 +127,7 @@ export class SheetPrep {
         }
         misses = 0;
       }
-      tried.add(next.id + next.hash);
+      tried.add(triedKey(next));
       this.set({ running: true, current: next.title || next.name });
       let openKey: string | null = null;
       let dispose: (() => void) | undefined;
