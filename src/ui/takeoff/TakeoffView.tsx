@@ -62,10 +62,11 @@ import { onRevealInBoq } from './boqnav';
 import type { EstEdit } from './BoqTab';
 import { unresolvedCount } from '../../engine/qto/additional';
 import { fitOnScreen } from './ItemTree';
-import { FORMAT_XY_SCALES, FORMAT_WALLS, FORMAT_V16, FORMAT_V164, FORMAT_V165, FORMAT_V17, FORMAT_V18, FORMAT_V181, FORMAT_V24, FORMAT_V25 } from '../../engine/version';
+import { FORMAT_XY_SCALES, FORMAT_WALLS, FORMAT_V16, FORMAT_V164, FORMAT_V165, FORMAT_V17, FORMAT_V18, FORMAT_V181, FORMAT_V24, FORMAT_V25, FORMAT_LINE_FINS } from '../../engine/version';
 import { needsFormat24 } from '../../engine/qto/v24';
 import { needsStructFormat } from '../../engine/qto/structformat';
 import { needsFormat25 } from '../../engine/qto/v25';
+import { needsLineFinFormat } from '../../engine/qto/linefins';
 import { continuedTags, isTypedLine, lineTypesFor } from '../../engine/qto/owntype';
 import { segCountedAt } from '../../engine/qto/beamends';
 import { countRefusal, onCounted } from '../../engine/qto/samespot';
@@ -420,6 +421,7 @@ export function TakeoffView(props: {
     if (needsFormat18(ops as [string, string, unknown][])) session.needFormat(FORMAT_V18);
     if (needsFormat181(ops as [string, string, unknown][])) session.needFormat(FORMAT_V181);
     if (needsFormat24(ops)) session.needFormat(FORMAT_V24);
+    if (needsLineFinFormat(ops)) session.needFormat(FORMAT_LINE_FINS);
     if (needsStructFormat(ops, (id) => modelRef.current.itemById.get(id)?.sk) || needsFormat25(modelRef.current, ops)) {
       // (0.24 and older can only look at the project from then on. v0.29 no question before it: Nabil, 28 Dec 2026)
       session.needFormat(FORMAT_V25);
@@ -1172,7 +1174,9 @@ export function TakeoffView(props: {
     if (tool !== 'select') setTool('select');
   };
 
-  const activate = (id: string | null) => {
+  const activate = (to: string | null) => {
+    // (v0.30 a finish is measured by the lines of its first take-off: that one is measured into)
+    const id = (to && modelRef.current.itemById.get(to)?.lf) || to;
     if (id !== activeId) keepShape();
     // (v0.16 measuring into another take-off ends a room step drawn into this one)
     if (stepRef.current && id !== stepItem(stepRef.current)) endStep();
@@ -1634,8 +1638,10 @@ export function TakeoffView(props: {
     return { m: left ? { ...m, shapesByItem: by } : m, left };
   };
   const duplicate = (ti: string, o: { links: boolean; shapes: boolean }) => {
-    const em = o.shapes ? editableModel() : { m: model, left: 0 };
-    const left = o.shapes ? (model.shapesByItem.get(ti) ?? []).filter((s) => !canEditShape(s)).length : 0;
+    // (v0.30 a finish on the same lines copies no shape)
+    const copied = o.shapes && !model.itemById.get(ti)?.lf;
+    const em = copied ? editableModel() : { m: model, left: 0 };
+    const left = copied ? (model.shapesByItem.get(ti) ?? []).filter((s) => !canEditShape(s)).length : 0;
     // (v0.16 a room: its settings, outline with its edges / doors / openings, and its own finishes)
     const r = model.itemById.get(ti)?.kind === 'room' ? duplicateRoomOps(em.m, ti, me.username, { shapes: o.shapes }) : duplicateItemOps(em.m, ti, me.username, o);
     if (!r || !commit(r.ops, 'Duplicated take-off')) return;
@@ -2222,7 +2228,9 @@ export function TakeoffView(props: {
     if (theirs.length) return toast(<span><b>{theirs[0].name}</b>{theirs.length > 1 ? ` and ${theirs.length - 1} more` : ''} {theirs.length > 1 ? 'are' : 'is'} someone else's: only they or an administrator can delete {theirs.length > 1 ? 'them' : 'it'}. Nothing was deleted.</span>);
     // v0.16 (e): nor with other people's shapes in it that this person may not change (view only)
     // (a room's own ceilings and finishes go with it, wherever they are drawn and whoever drew them)
-    const locked = [...r.items, ...r.parts].flatMap((ti) => model.shapesByItem.get(ti) ?? []).filter((s) => !canEditShape(s));
+    // (v0.30 a finish on the lines of a length: the lines stay when only it goes)
+    const gone = new Set([...r.items, ...r.parts]);
+    const locked = [...gone].flatMap((ti) => (model.shapesByItem.get(ti) ?? []).filter((s) => s.ti === ti && !canEditShape(s)));
     if (locked.length) {
       const who = [...new Set(locked.map((s) => nameOf(ownerOf(model, s))))];
       return toast(<span>Nothing was deleted: it has {locked.length} shape{locked.length === 1 ? '' : 's'} by <b>{who.join(', ')}</b> — view only.{isQs ? '' : <> To delete them too: <b>People ▾ › Edit other people's shapes</b>.</>}</span>);
@@ -2232,9 +2240,9 @@ export function TakeoffView(props: {
   const doDelete = (ids: string[]) => {
     const r = deleteNodesOps(model, ids);
     if (!commit(r.ops, r.items.length + r.headings.length > 1 ? `Deleted ${r.items.length} take-off${r.items.length === 1 ? '' : 's'}` : r.headings.length ? 'Deleted heading and what was in it' : 'Deleted take-off')) return;
-    if (activeId && r.items.includes(activeId)) setActiveId(null);
+    if (activeId && (r.items.includes(activeId) || r.parts.includes(activeId))) setActiveId(null);
     pickRows(new Set());
-    toast(`Deleted ${r.items.length} take-off${r.items.length === 1 ? '' : 's'} with ${r.shapes} shape${r.shapes === 1 ? '' : 's'}${r.headings.length ? ` and ${r.headings.length} heading${r.headings.length === 1 ? '' : 's'}` : ''}. Ctrl+Z brings ${r.items.length + r.headings.length === 1 ? 'it' : 'them'} back.`, { action: undoAction() });
+    toast(`Deleted ${r.items.length} take-off${r.items.length === 1 ? '' : 's'}${r.items.every((x) => model.itemById.get(x)?.lf) && r.items.length ? '' : ` with ${r.shapes} shape${r.shapes === 1 ? '' : 's'}`}${r.headings.length ? ` and ${r.headings.length} heading${r.headings.length === 1 ? '' : 's'}` : ''}. Ctrl+Z brings ${r.items.length + r.headings.length === 1 ? 'it' : 'them'} back.`, { action: undoAction() });
   };
   /** link one take-off (its own dialog) or several in one step */
   const linkRows = (rows: string[]) => {
@@ -3429,7 +3437,8 @@ export function TakeoffView(props: {
       )}
       {goSheet && (
         <GoToSheetMenu model={model} ti={goSheet.ti} x={goSheet.x} y={goSheet.y} onClose={() => setGoSheet(null)}
-          onGo={(dwg, pg, ids) => openSheet(dwg, pg, { zoomToItem: goSheet.ti, select: ids })} />
+          // (v0.30 not selected through a finish: they are the first one's lines, and Delete would take them)
+          onGo={(dwg, pg, ids) => openSheet(dwg, pg, { zoomToItem: goSheet.ti, select: model.itemById.get(goSheet.ti)?.lf ? undefined : ids })} />
       )}
       {clearAsk && cur && clearAsk.pk === pk && (
         <ClearScaleDialog n={clearAsk.n} label={scaleLabel ?? ''} onCancel={() => setClearAsk(null)} onClear={() => { setClearAsk(null); clearScale(); }} />
@@ -3571,8 +3580,9 @@ export function TakeoffView(props: {
       {dialog?.k === 'dup' && model.itemById.get(dialog.ti) && (
         <DuplicateDialog
           item={model.itemById.get(dialog.ti)!}
-          links={model.linksByItem.get(dialog.ti)?.length ?? 0}
+          links={[dialog.ti, ...(model.finsByLine.get(dialog.ti) ?? [])].reduce((n, x) => n + (model.linksByItem.get(x)?.length ?? 0), 0)}
           shapes={model.shapesByItem.get(dialog.ti)?.length ?? 0}
+          lines={model.itemById.get(model.itemById.get(dialog.ti)!.lf ?? '')?.name}
           onClose={() => setDialog(null)}
           onDo={(o) => { duplicate(dialog.ti, o); setDialog(null); }}
         />

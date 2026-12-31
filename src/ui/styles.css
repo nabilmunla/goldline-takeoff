@@ -2856,3 +2856,14 @@ input.tp-dn { height: 28px; }
 .pickhead.place b { color: var(--text); }
 .pick.psp .pd .pn { display: block; font-size: 11.5px; line-height: 1.35; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick.psp .pd .pn b { font-weight: 600; }
+
+/* v0.30 the finishes on the lines of a length, under its Size: rows like a room's .rf-sub */
+.lfins { display: flex; flex-direction: column; gap: 3px; }
+.lfins.has { border-top: 1px solid var(--border); padding-top: 8px; }
+.lfins > .linkbtn, .lfin-back { align-self: flex-start; font-size: 12px; }
+.lfin { font-size: 12px; padding: 4px 6px; border-radius: 6px; background: var(--paper); border: 1px solid var(--border); cursor: pointer; }
+.lfin-top { display: flex; align-items: center; gap: 6px; }
+.lfin-name.input { flex: 1; min-width: 0; height: 26px; padding: 0 6px; font-size: 12px; }
+.lfin-q { font-weight: 600; white-space: nowrap; }
+.lfin-go { color: var(--text-3); font-size: 15px; padding: 0 2px; }
+.lfin-f { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: start; margin-top: 4px; padding-left: 17px; }

@@ -7,7 +7,7 @@ import { floorPieces, type FloorPieces } from './floorpieces';
 import { floorOfAtom, lineWaste } from './boqwaste';
 import { subframeOf, subframeTotal } from './subframe';
 import { summarize, atomLinkText, fileLabel } from './finishes';
-import { itemQty, KIND_LABEL, itemKindLabel, wallTypeOf, tagOwn, tagBase, hasTagOwn, isConcWall, concWallH, MEASURE_LABEL, MEASURE_UNIT, MEASURE_BASE, mirrorPath, type QtoModel, headingPath, flattenMirror, beamTypeOf, openingSize, isLineKind, LINTEL_DEFAULT, sheetTitle, countsAs, type ItemQty, type Measure, type TItem } from './model';
+import { itemQty, KIND_LABEL, itemKindLabel, wallTypeOf, tagOwn, tagBase, hasTagOwn, isConcWall, concWallH, MEASURE_LABEL, MEASURE_UNIT, MEASURE_BASE, mirrorPath, type QtoModel, headingPath, flattenMirror, beamTypeOf, openingSize, isLineKind, LINTEL_DEFAULT, sheetTitle, countsAs, shareLines, type ItemQty, type Measure, type TItem } from './model';
 import { segCountedAt } from './beamends';
 
 // cells get every decimal (the number format only decides what Excel SHOWS), so sums in Excel match the app
@@ -78,9 +78,9 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
   for (const list of m.offPageShapes.values()) for (const s of list) offPage.set(s.ti, (offPage.get(s.ti) ?? 0) + 1);
   for (const it of items) {
     const q = m.qty.get(it.id)!;
-    const off = offPage.get(it.id) ?? 0;
+    const off = offPage.get(it.lf ?? it.id) ?? 0;
     s1.push([
-      headingPath(m, it.par), it.name, itemKindLabel(it), q.shapes, { v: r3(q.cnt), s: nC(q.cnt) }, { v: r3(q.len), s: nL }, { v: r3(q.area), s: nA }, { v: r3(q.vol), s: nV },
+      headingPath(m, it.par), it.name, itemKindLabel(it) + (it.lf ? ` (lines of ${m.itemById.get(it.lf)!.name})` : ''), q.shapes, { v: r3(q.cnt), s: nC(q.cnt) }, { v: r3(q.len), s: nL }, { v: r3(q.area), s: nA }, { v: r3(q.vol), s: nV },
       { v: r3(q.perim), s: nL }, q.dedArea ? { v: r3(q.dedArea), s: nA } : null, it.h, it.d, it.x !== 1 ? it.x : null, it.waste || null,
       linkText(it.id), q.unscaled ? q.unscaled + ' shape(s) on sheets without a scale' : null,
       off ? off + ' shape(s) on pages the new revision no longer has' : null,
@@ -100,6 +100,7 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
     const shapes = m.shapesByPage.get(pk)!;
     const byItem = new Map<string, typeof shapes>();
     for (const s of shapes) (byItem.get(s.ti) ?? byItem.set(s.ti, []).get(s.ti)!).push(s);
+    shareLines(m, byItem);
     const [dwg, pg] = [pk.slice(0, pk.lastIndexOf('.')), Number(pk.slice(pk.lastIndexOf('.') + 1))];
     for (const it of items) {
       const sh = byItem.get(it.id);
@@ -139,7 +140,8 @@ export function exportQto(m: QtoModel, opts: { project: string; by: string; when
       for (const [t, e] of q.byTag) tagRows.push([headingPath(m, it.par), it.name, t ? tagName(t) : '(no type)', r3(e.segs), { v: r3(e.len), s: nL }, { v: r3(e.vol), s: nV }, { v: r3(e.form), s: nA }, { v: r3(e.kg), s: 'n2' }]);
       continue;
     }
-    if (!isLineKind(it.kind)) continue;
+    // (v0.30 a finish on the lines of a length: its segments are there once, under that one)
+    if (!isLineKind(it.kind) || it.lf) continue;
     const shapes = m.shapesByItem.get(it.id) ?? [];
     shapes.forEach((sh, si) => {
       if (sh.k !== 'line') return;

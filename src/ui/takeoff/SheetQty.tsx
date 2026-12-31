@@ -4,7 +4,7 @@
 // header, resized by its corner; where it is and its size are kept on this PC.
 import { activeWin } from '../popout';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KIND_LABEL, itemKindLabel, MEASURE_UNIT, isLineKind, mainMeasure, measureOf, shapeQtyAt, type QtoModel, type Shape } from '../../engine/qto/model';
+import { KIND_LABEL, itemKindLabel, MEASURE_UNIT, isLineKind, mainMeasure, measureOf, shapeQtyAt, shareLines, type QtoModel, type Shape } from '../../engine/qto/model';
 import { segCountedAt } from '../../engine/qto/beamends';
 import { leavesInOrder } from '../../engine/qto/headings';
 import { sheetQty } from '../../engine/qto/listops';
@@ -107,6 +107,7 @@ export function SheetQtyTable({ model, dwg, pg, flt, hiddenItems, ownerHidden, s
     const qty = sheetQty(model, dwg, pg), seen = ownerHidden?.size ? sheetQty(model, dwg, pg, (s) => !ownerHidden.has(s.id)) : qty;
     const shapesHere = new Map<string, Shape[]>();
     for (const s of model.shapesByPage.get(dwg + '.' + pg) ?? []) (shapesHere.get(s.ti) ?? shapesHere.set(s.ti, []).get(s.ti)!).push(s);
+    shareLines(model, shapesHere);
     // (v0.24 a room's own ceilings and finishes too, after it - on the ceiling plan they are all there is. The room's figure is its floor)
     const order = leavesInOrder(model.itemTree).flatMap((ti) => [ti, ...(model.roomParts.get(ti) ?? [])])
       .filter((ti) => shapesHere.has(ti) && seen.has(ti) && itemPasses(model, ti, flt.f) && !(flt.f.what && !flt.f.what.has('floor') && model.itemById.get(ti)?.kind === 'room'));

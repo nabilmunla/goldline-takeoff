@@ -10,6 +10,7 @@ import { dropOps } from './droptarget';
 import { headFigure, headSums, ofText, rowQty } from './listview';
 import type { FilterCtl } from './FilterBar';
 import { deleteItemOps } from '../../engine/qto/ops';
+import { withLineFinishes } from '../../engine/qto/linefins';
 import { repeatLess } from '../../engine/qto/roomops';
 import { installPointerDrag } from './pdrag';
 
@@ -111,6 +112,8 @@ export interface TreeListProps {
   // ---- v0.16 (g2): take-offs dropped ON a leaf (the middle of a room row: Link to room…)
   leafInto?: (leafId: string, dragIds: string[]) => boolean;
   onLeafInto?: (leafId: string, dragIds: string[]) => void;
+  /** v0.30 what moves with the rows dragged (a length's finishes) - where they are dropped in the list only */
+  leafWith?: (ids: string[]) => string[];
 }
 
 /** A list under headings, everything drag and drop (the take-off list, the drawing list) */
@@ -230,9 +233,12 @@ export function TreeList(p: TreeListProps) {
     if (dragging && p.leafInto?.(r.id, dragging)) return f < 0.25 ? 'before' : f > 0.75 ? 'after' : 'into';
     return f < 0.5 ? 'before' : 'after';
   };
-  const doDrop = (ids: string[], d: Drop) => {
+  const doDrop = (dragged: string[], d: Drop) => {
     const on = rows.find((x) => x.id === d.id);
     if (!on && d.id !== '__end') return;
+    const ids = p.leafWith?.(dragged) ?? dragged;
+    // (dropped beside one of those that come along: it is where it is)
+    if (ids.length > dragged.length && ids.includes(d.id)) return;
     const { to, ops } = dropOps(p.realTv ?? tv, ids, d, on?.par ?? '');
     if (!ops.length) return;
     p.onCommit(ops, ids.length > 1 ? `Moved ${ids.length} rows` : 'Moved in the list');
@@ -543,7 +549,8 @@ export function ItemTree(p: {
       onPick={p.onPick}
       // a click only selects (rule 1): measuring starts with the row's ▶
       onLeafClick={() => undefined}
-      leafClass={(id) => 'irow' + (id === p.activeId ? ' on' : '') + (p.onPage.has(id) ? ' here' : '') + (p.hiddenItems.has(id) ? ' hid' : '') + (model.itemById.get(id)?.kind === 'room' ? ' room' : '')}
+      leafClass={(id) => 'irow' + (id === p.activeId ? ' on' : '') + (p.onPage.has(id) ? ' here' : '') + (p.hiddenItems.has(model.itemById.get(id)?.lf ?? id) ? ' hid' : '') + (model.itemById.get(id)?.kind === 'room' ? ' room' : '')}
+      leafWith={(ids) => withLineFinishes(model, ids)}
       // v0.16 (g2): an open room shows its finishes under its row; areas / lengths dropped on a room's row are linked to it
       afterLeaf={p.rooms ? (id, pad) => (p.rooms!.open.has(id) && model.fin.roomById.has(id) ? p.rooms!.lines(id, pad) : null) : undefined}
       leafInto={p.rooms?.onLinkRoom ? (leaf, drag) => model.fin.roomById.has(leaf) && drag.every((x) => { const t = model.itemById.get(x); return !!t && (t.kind === 'area' || t.kind === 'line' || t.kind === 'wall') && t.rk !== 'add' && t.rk !== 'ceil'; }) : undefined}
@@ -580,7 +587,8 @@ export function ItemTree(p: {
         const toBoq = ids.filter((x) => model.itemById.get(x)?.kind !== 'room' && !model.itemById.get(x)?.dc); // (v0.16.1 a door counter: through the door schedule)
         const toRoom = ids.map((x) => model.itemById.get(x)).filter((x) => x && (x.kind === 'area' || x.kind === 'line' || x.kind === 'wall') && x.rk !== 'add' && x.rk !== 'ceil');
         const entries: MenuEntry[] = [
-          { label: id === p.activeId ? 'Stop measuring' : 'Measure', icon: id === p.activeId ? '■' : '▶', disabled: ro, on: () => p.onActivate(id === p.activeId ? null : id) },
+          // (v0.30 a finish has no lines of its own to measure into)
+          ...(it.lf ? [] : [{ label: id === p.activeId ? 'Stop measuring' : 'Measure', icon: id === p.activeId ? '■' : '▶', disabled: ro, on: () => p.onActivate(id === p.activeId ? null : id) }]),
           { label: 'Rename', kb: 'F2', disabled: ro, on: () => setRename({ id, token: Date.now() }) },
           ...(toBoq.length ? [{ label: 'Link to BOQ item…' + (toBoq.length > 1 ? ` (${toBoq.length})` : ''), icon: <TIcon k="link" size={13} />, disabled: ro || !p.onLink, on: () => p.onLink?.(toBoq) }] : []),
           // (only in a project with rooms: nothing to link to otherwise)
@@ -616,7 +624,9 @@ export function ItemTree(p: {
         const on = id === p.activeId;
         return (
           <>
-            <EyeBtn state={p.hidden.items.has(id) ? 'none' : 'all'} faded={underHidden(tv, id, p.hidden)} onClick={() => p.onEye(id)} onOnly={() => p.flt.only(id)} />
+            {it.lf
+              ? <span className="faint" data-lfmark style={{ width: 22, flex: 'none', textAlign: 'center' }} title={'On the lines of ' + model.itemById.get(it.lf)!.name}>↳</span>
+              : <EyeBtn state={p.hidden.items.has(id) ? 'none' : 'all'} faded={underHidden(tv, id, p.hidden)} onClick={() => p.onEye(id)} onOnly={() => p.flt.only(id)} />}
             <i className="sw" style={{ background: it.color }} />
             {nameEdit ?? <span className="in" title={it.name}>{it.name}</span>}
             {it.priv && <span className="ib" title="Private: only you see it, not counted in the BOQ"><TIcon k="lock" size={12} /></span>}
@@ -624,7 +634,8 @@ export function ItemTree(p: {
             <LinkMark model={model} ti={it.id} />
             {it.owner && it.owner !== p.me && <span className="avatar xs" style={{ background: colorFor(it.owner) }} title={'By ' + it.owner}>{initials(it.owner)}</span>}
             <span className={'iq num' + (txt.includes(' of ') ? ' part24' : '')} title={txt.includes(' of ') ? 'Shown of the whole: ' + p.flt.words : undefined}>{txt} <small>{MEASURE_UNIT[ms]}</small></span>
-            {!ro && <PlayBtn on={on} onClick={() => p.onActivate(on ? null : id)} />}
+            {/* (a finish: the place stays, so the figures stay in one column) */}
+            {!ro && (it.lf ? <span className="playbtn" style={{ visibility: 'hidden' }} /> : <PlayBtn on={on} onClick={() => p.onActivate(on ? null : id)} />)}
           </>
         );
       }}

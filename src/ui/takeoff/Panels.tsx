@@ -4,7 +4,7 @@ import { foundBy } from '../../engine/qto/itemsearch';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Op, PresenceInfo } from '../../engine/types';
 import type { Box } from '../../engine/qto/geometry';
-import { alreadyLinked, KIND_LABEL, itemKindLabel, MEASURE_LABEL, MEASURE_UNIT, mainMeasure, measureOf, pageKey, flattenMirror, mirrorPath, type Kind, type QtoModel, type TItem, type MirrorRow, type Note, type Drawing, type TreeNode, measuresFor, sheetTitle } from '../../engine/qto/model';
+import { alreadyLinked, KIND_LABEL, itemKindLabel, MEASURE_LABEL, MEASURE_UNIT, mainMeasure, measureOf, pageKey, flattenMirror, mirrorPath, type Kind, type QtoModel, type TItem, type MirrorRow, type Note, type Drawing, type TreeNode, measuresFor, sheetTitle, takesFinishes } from '../../engine/qto/model';
 import { BoqPlace } from './BoqLines';
 import { DrawingRowMenu } from './Sheets16';
 import type { Template } from '../../engine/qto/templates';
@@ -44,6 +44,8 @@ import { takesPieces } from '../../engine/qto/floorpieces';
 import { AreaCounts, AreaFields, UseWallArea, lostHeight, measureName } from './AreaHeight';
 import type { Hidden } from '../../engine/qto/listops';
 import { OpeningNote } from './OpeningNote';
+import { LineFinishes } from './LineFinishes';
+import { withLineFinishes } from '../../engine/qto/linefins';
 import { useRoomPanel, useE2EHook, RoomIcon, FinishCodeField } from './RoomPanel';
 
 // measured numbers: decimals as set on this PC (Decimals in the sheet's tool bar)
@@ -499,7 +501,7 @@ export function ItemsPanel(p: {
     window.addEventListener('pointerup', up);
   };
   const pk = p.cur ? pageKey(p.cur.dwg, p.cur.pg) : '';
-  const onPage = useMemo(() => new Set((model.shapesByPage.get(pk) ?? []).map((s) => s.ti)), [model, pk]);
+  const onPage = useMemo(() => new Set((model.shapesByPage.get(pk) ?? []).flatMap((s) => [s.ti, ...(model.finsByLine.get(s.ti) ?? [])])), [model, pk]);
   const f = q.trim().toLowerCase();
   const flt = p.filter, hiding = isOn(flt), activeId = p.activeId;
   const filter = useMemo(() => (id: string) => {
@@ -607,7 +609,10 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
   // v0.16.2 (QA hunt BUG-003): a take-off with other people's measurements in it - its settings (height, waste,
   // Times, code, name…) are part of them: view only, as their shapes are (an estimator: with "Edit other people's
   // shapes" on, and he becomes a joint owner). Its BOQ links: an estimator's to make; a QS only on his own.
-  const theirs = !p.editOthers && model.shapes.some((s) => s.ti === it.id && !isMine(model, s, p.me));
+  const theirs = !p.editOthers && (model.shapesByItem.get(it.id) ?? []).some((s) => !isMine(model, s, p.me));
+  /** v0.30 a finish on the lines of a length: that length's take-off */
+  const first = it.lf ? model.itemById.get(it.lf) : undefined;
+  const nFins = model.finsByLine.get(it.id)?.length ?? 0;
   const ro = p.readOnly || theirs;
   const roFree = p.readOnly;
   const roLink = p.readOnly || (theirs && !!p.isQs);
@@ -656,7 +661,7 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
     if (o.kind === 'area') return wallArea;
     return o.kind === 'line' && lengthOnly;
   };
-  const offered = model.items.filter((o) => o.id !== it.id && privOk(o) && takesOff(o) && !it.ded.includes(o.id));
+  const offered = model.items.filter((o) => o.id !== it.id && !o.lf && privOk(o) && takesOff(o) && !it.ded.includes(o.id));
   /** what comes off it, counted in the project */
   const counted = it.ded.map((id) => model.itemById.get(id)).filter((o): o is TItem => !!o && privOk(o));
   /** (a room's ceiling: with its room, and its number) */
@@ -664,6 +669,8 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
   // (v0.25 a stair has no openings to take off: only what it had before stays, and can be deleted)
   const canDeduct = it.sk === 'stair' ? it.ded.length > 0 || it.dmin !== null : it.kind === 'area' || it.kind === 'line' || it.kind === 'wall';
   const conc = !!it.sk || it.kind === 'beam';
+  // (v0.30 on a finish an unticked rule is its own 0: empty would follow the first one's again)
+  const dminOn = it.dmin !== null && !(first && !it.dmin);
   const notes = model.notes.filter((n) => n.on === it.id);
   const mine = it.owner === p.me || p.isAdmin || !it.owner;
 
@@ -685,6 +692,7 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
         <button className="btn icon ghost sm" title="Close" onClick={() => p.onPick(new Set())}><TIcon k="x" /></button>
       </div>
       <div className="qd-body" key={it.id}>
+        {first && <button type="button" className="linkbtn lfin-back" data-online onClick={() => p.onPick(new Set([first.id]))}>On the lines of {first.name}</button>}
         {/* v0.18.1 (Feedback 3: the settings split into groups - Quantity, Size, Deductions, Where it goes, BOQ link) */}
         <h5 className="qd-gh" data-grp="qty">Quantity</h5>
         <div className="qd-big">
@@ -727,14 +735,15 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
           {/* v0.17 slabs, drop panels, columns, shear walls */}
           {it.sk && <StructFields model={model} it={it} qty={qty} set={set} onCommit={p.onCommit} onTypes={(c) => p.onSchedule?.(c)} ro={ro} />}
           <div className="fields">
-            {it.kind === 'line' && <Num label="Height" suffix="m" value={it.h} placeholder="length only" onSave={(v) => set('h', v, 'Height')} title="Length × height = area (walls, tiling)" />}
+            {it.kind === 'line' && <Num label="Height" suffix="m" value={first ? it.own!.h : it.h} placeholder={first?.h ? first.h.toFixed(2) : 'length only'} onSave={(v) => set('h', v, 'Height')} title={first ? 'Empty = as ' + first.name : 'Length × height = area (walls, tiling)'} />}
             {it.kind === 'area' && !it.sk && <AreaFields model={model} it={it} onCommit={p.onCommit} />}
             {it.kind === 'line' && it.h && <Num label="Thickness" suffix="m" value={it.d} placeholder="—" onSave={(v) => set('d', v, 'Thickness')} title="Area × thickness = volume" />}
             {it.kind === 'count' && !it.dc && !it.sk && <Num label="Opening W" suffix="m" value={it.ow} placeholder="—" onSave={(v) => set('ow', v, 'Opening width')} title="Width of one (doors, windows): lets walls and skirting deduct it" />}
             {it.kind === 'count' && !it.dc && !it.sk && <Num label="Opening H" suffix="m" value={it.oh} placeholder="—" onSave={(v) => set('oh', v, 'Opening height')} />}
-            {!it.dc && <Num label="Times" suffix="×" value={it.x === 1 ? null : it.x} placeholder="1" onSave={(v) => set('x', v === null || v === 1 ? null : v, 'Multiplier')} title="e.g. 2 for both faces of a wall" />}
+            {!it.dc && <Num label="Times" suffix="×" value={first ? it.own!.x : it.x === 1 ? null : it.x} placeholder={String(first?.x ?? 1)} onSave={(v) => set('x', v === 1 && !first ? null : v, 'Multiplier')} title="e.g. 2 for both faces of a wall" />}
             <Num label="Waste" suffix="%" value={it.waste || null} placeholder="0" onSave={(v) => set('waste', v || null, 'Waste')} />
           </div>
+          {takesFinishes(it) && <LineFinishes model={model} it={it} me={p.me} ro={ro} onCommit={p.onCommit} onOpen={(id) => p.onPick(new Set([id]))} />}
           {conc && it.waste > 0 && <p className="hint" data-wastehint>The waste goes on the formwork and the steel too.</p>}
           {it.kind === 'area' && !it.sk && <AreaCounts model={model} it={it} ro={ro} onCommit={p.onCommit} />}
           {it.kind === 'area' && takesPieces(model, it) && <PiecesBlock model={model} it={it} ro={ro} onCommit={p.onCommit} />}
@@ -751,10 +760,11 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
           {canDeduct && (
             <div className="qd-sec">
               <h5>{it.sk && it.kind === 'area' ? `Openings measured elsewhere, taken off this ${it.sk === 'stair' ? 'stair' : it.sk === 'drop' ? 'drop panel' : it.sk === 'raft' ? 'raft' : 'slab'}` : it.kind === 'wall' ? 'Openings measured elsewhere' : 'Openings'}</h5>
+              {first && <p className="hint" data-finhint>Doors and openings on the lines come off up to the height of this finish. The rest is as in {first.name} until you change it here.</p>}
               <label className="check tp">
-                <input type="checkbox" checked={it.dmin !== null} onChange={(e) => set('dmin', e.target.checked ? 1 : null, 'Opening rule')} />
+                <input type="checkbox" checked={dminOn} onChange={(e) => set('dmin', e.target.checked ? 1 : first ? 0 : null, 'Opening rule')} />
                 Leave in openings up to
-                <input className="input xs num" disabled={it.dmin === null || ro} defaultValue={it.dmin ?? 1} key={String(it.dmin)} onBlur={(e) => { const n = parseNum(e.target.value); if (n !== undefined && n !== null && n !== it.dmin) set('dmin', n, 'Opening rule'); }} />
+                <input className="input xs num" disabled={!dminOn || ro} defaultValue={dminOn ? it.dmin! : 1} key={String(it.dmin)} onBlur={(e) => { const n = parseNum(e.target.value); if (n !== undefined && n !== null && n !== it.dmin) set('dmin', n, 'Opening rule'); }} />
                 m² each
               </label>
               <div className="dedlist">
@@ -781,13 +791,13 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
               {counted.map((o) => <p key={o.id} className="hint" data-counted={o.id}><b>{dedName(o)}</b>: {countedWhere(model, o)}.</p>)}
               {counted.length > 0 && <p className="hint">{counted.length === 1 ? 'It comes' : 'They come'} off with all of that. Only some of them are in this one? Count those as a take-off of their own.</p>}
               {it.ded.length === 0 && it.sk && it.kind === 'area' && it.sk !== 'stair' && <p className="hint">Shafts and ducts counted once with their size can be picked here. A cut-out drawn in the {it.sk === 'raft' ? 'raft' : it.sk === 'drop' ? 'drop panel' : 'slab'} comes off by itself.</p>}
-              {it.ded.length === 0 && !(it.sk && it.kind === 'area') && <p className="hint">Measure doors and windows once as counts with their size, then pick them here: they come off every wall, plaster and paint take-off that lists them.</p>}
+              {it.ded.length === 0 && !first && !(it.sk && it.kind === 'area') && <p className="hint">Measure doors and windows once as counts with their size, then pick them here: they come off every wall, plaster and paint take-off that lists them.</p>}
             </div>
           )}
           <h5 className="qd-gh" data-grp="where">Where it goes</h5>
           <div className="field l">
             <label>Under heading</label>
-            <select className="input" value={it.par} onChange={(e) => p.onCommit(moveNodesOps(model.itemTree, [it.id], { par: e.target.value, before: null }), 'Moved to heading')}>
+            <select className="input" value={it.par} onChange={(e) => p.onCommit(moveNodesOps(model.itemTree, withLineFinishes(model, [it.id]), { par: e.target.value, before: null }), 'Moved to heading')}>
               <option value="">— top level —</option>
               {model.headings.map((h) => <option key={h.id} value={h.id}>{'\u2003'.repeat(h.depth) + h.name}</option>)}
             </select>
@@ -826,7 +836,7 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
                 </span>
                 <span className="lq num">
                   {measureName(it, l.q)}{l.f !== 1 ? ' ×' + l.f : ''} = {fq(v, l.q)} {MEASURE_UNIT[l.q]}
-                  {lostHeight(it, l) && <span className="bad" data-lostheight title="It is linked by its wall area (perimeter × height), and its height was taken out: it brings 0 to this line. Give the height again, or unlink it."> ⚠ no height any more</span>}
+                  {lostHeight(it, l) && <span className="bad" data-lostheight title={first ? `It is linked by its ${l.q === 'vol' ? 'volume' : 'area'} (length × height), and there is no height: it brings 0 to this line. Give a height here or on ${first.name}, or unlink it.` : 'It is linked by its wall area (perimeter × height), and its height was taken out: it brings 0 to this line. Give the height again, or unlink it.'}> ⚠ no height any more</span>}
                   {unit && unitMismatch(unit, l.q) && <span className="bad" title={`The BOQ line is in ${unit}`}> ⚠ {unit}</span>}
                   {l.dup && <span className="bad" title="This take-off is already linked to the same BOQ line (directly or through a temporary line matched to it). It is counted once — remove this link."> ⚠ twice, counted once</span>}
                   {real && real.bt !== 'item' && <span className="bad" title="The administrator made this line a heading or a description: it has no quantity, so this measurement goes nowhere. Link it to the line that is priced."> ⚠ now a heading or description — not counted</span>}
@@ -850,8 +860,8 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
           ))}
         </div>
 
-        <SegTable model={model} it={it} ro={ro} onCommit={p.onCommit} onGoTo={p.onGoTo} segHi={p.segHi} onSegHi={p.onSegHi} onEditOpening={p.onEditOpening} labelFor={p.labelFor} shown={p.shapeShown} />
-        {!roFree && <DisplayFields it={it} set={set} />}
+        {!first && <SegTable model={model} it={it} ro={ro} onCommit={p.onCommit} onGoTo={p.onGoTo} segHi={p.segHi} onSegHi={p.onSegHi} onEditOpening={p.onEditOpening} labelFor={p.labelFor} shown={p.shapeShown} />}
+        {!roFree && !first && <DisplayFields it={it} set={set} />}
 
         <div className="qd-sec">
           <h5>Notes {notes.length ? `(${notes.length})` : ''}</h5>
@@ -859,7 +869,7 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
           {!roFree && <button className="btn sm ghost" onClick={() => p.onNote(it.id)}><TIcon k="note" /> Add a note…</button>}
         </div>
 
-        {!ro && mine && (
+        {!ro && mine && !first && (
           <div className="qd-sec">
             <label className="check tp">
               <input type="checkbox" checked={it.priv} onChange={(e) => set('priv', e.target.checked || null, e.target.checked ? 'Made private' : 'Shared')} />
@@ -869,7 +879,7 @@ function ItemDetails(p: Parameters<typeof ItemsPanel>[0] & { item: TItem; onLink
         )}
         {!ro && mine && (
           <div className="qd-sec danger">
-            <button className="btn sm danger" onClick={() => p.onDeleteNodes([it.id])}>Delete this take-off and its {qty.shapes} shape{qty.shapes === 1 ? '' : 's'}…</button>
+            <button className="btn sm danger" onClick={() => p.onDeleteNodes([it.id])}>{first ? 'Delete this finish…' : <>Delete this take-off{nFins ? ',' : ' and'} its {qty.shapes} shape{qty.shapes === 1 ? '' : 's'}{nFins > 0 && ` and ${nFins} additional finish${nFins > 1 ? 'es' : ''}`}…</>}</button>
           </div>
         )}
       </div>

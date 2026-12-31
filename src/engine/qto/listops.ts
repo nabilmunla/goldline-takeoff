@@ -6,15 +6,16 @@ import type { Op, Value } from '../types';
 import { randomId } from '../ids';
 import { DEF_FIELDS } from './defaults';
 import { descendants, newHeadingOps, removeHeadingOps } from './headings';
-import { copyShapesOps, deleteItemOps } from './ops';
-import { itemQty, pageKey, sheetTitle, type ItemQty, type QtoModel, type Shape, type TItem, type TreeView } from './model';
+import { copyShapesOps, deleteItemOps, withoutLineValues } from './ops';
+import { ownLineOps } from './linefins';
+import { itemQty, pageKey, shareLines, sheetTitle, type ItemQty, type QtoModel, type Shape, type TItem, type TreeView } from './model';
 
 // ---------------------------------------------------------------- duplicate a heading
 /** settings of a take-off a copy keeps (numbers: written when set) */
 const NUM_FIELDS = ['h', 'd', 'waste', 'dmin', 'ow', 'oh', 'lb', 'ld', 'lw', 'st', 'sw'] as const;
 const TEXT_FIELDS = ['bt', 'fill', 'lab', 'note'] as const;
 /** fields of a take-off that are its place, its identity or rebuilt for the copy: never copied raw */
-const OWN_FIELDS = new Set(['kind', 'name', 'color', 'owner', 'ord', 'par', 'grp', 'del', 'priv', 'x', 'ded', ...NUM_FIELDS, ...TEXT_FIELDS]);
+const OWN_FIELDS = new Set(['kind', 'name', 'color', 'owner', 'ord', 'par', 'grp', 'del', 'priv', 'x', 'ded', 'lf', ...NUM_FIELDS, ...TEXT_FIELDS]);
 /** v0.16 a take-off's link to a room (or to one of its finishes) */
 const ROOM_LINK_FIELDS = new Set(['rm', 'rk', 'rcat', 'rded', 'rh']);
 
@@ -22,7 +23,8 @@ const ROOM_LINK_FIELDS = new Set(['rm', 'rk', 'rcat', 'rded', 'rh']);
  * Copy a heading with its sub-headings and take-offs, right after the original, named "<name> (copy)".
  * withValues: the take-offs' shapes too (same sheets, same places, doors and openings on walls).
  * BOQ links are never copied (the copies would count twice). Openings a take-off deducts that are
- * copied with it are deducted from the copy as their copies. `extra`: other fields of a take-off as
+ * copied with it are deducted from the copy as their copies. v0.30: a finish on the lines of a length copied with
+ * it is on the copy's lines; of one elsewhere, on the same lines - without values a plain length. `extra`: other fields of a take-off as
  * stored (fields added by later versions), copied as they are.
  */
 export function duplicateHeadingOps(
@@ -50,7 +52,8 @@ export function duplicateHeadingOps(
   let items = 0, shapes = 0, links = 0;
   // (v0.24 a ceiling on the ceiling plan is for an outline: the copy's for the copy of that outline)
   const made = new Map<string, string>();
-  const copyItem = (it: TItem, nid: string, par: string, ord: string, part = false) => {
+  const copyItem = (src: TItem, nid: string, par: string, ord: string, part = false) => {
+    const lf = src.lf && (map.get(src.lf) ?? (withValues ? src.lf : '')), it = lf ? withoutLineValues(src) : src;
     ops.push([nid, 'kind', it.kind], [nid, 'name', it.name], [nid, 'color', it.color], [nid, 'owner', owner], [nid, 'ord', ord], [nid, 'par', par]);
     for (const f of NUM_FIELDS) {
       const v = it[f];
@@ -60,6 +63,7 @@ export function duplicateHeadingOps(
     if (it.x !== 1) ops.push([nid, 'x', it.x]);
     if (it.priv && !part) ops.push([nid, 'priv', true]);
     if (it.ded.length) ops.push([nid, 'ded', JSON.stringify(it.ded.map((x) => map.get(x) ?? x))]);
+    if (lf) ops.push(...ownLineOps(nid, it, lf, map));
     // linked to a room (v0.16): to the room's copy when it is copied too, else the copy is not linked (as BOQ
     // links: it would count in that room twice)
     const roomToo = !!it.rm && map.has(it.rm);
@@ -70,7 +74,7 @@ export function duplicateHeadingOps(
       ops.push([nid, f, (f === 'rm' || f === 'rcat' || f === 'bp') && typeof v === 'string' ? map.get(v) ?? v : v]);
     }
     if (!part) { items++; links += m.linksByItem.get(it.id)?.length ?? 0; }
-    if (withValues) {
+    if (withValues && !lf) {
       for (const s of m.shapesByItem.get(it.id) ?? []) {
         ops.push(...copyShapesOps([s], { dwg: s.dwg, pg: s.pg, rv: s.rv }, s.by, 0, 0, nid, m.openingsByShape, made).ops);
         shapes++;
@@ -101,7 +105,8 @@ export function duplicateHeadingOps(
  * Delete take-offs and headings (with everything under them) in one change: the take-offs, their shapes
  * on every sheet and their BOQ links. Undoing that one change brings it all back as it was (place in the
  * list, settings, links). Also says how much goes, for the question asked first: `shapes` and `links` with those of
- * `parts`, the rooms' own finishes (ceilings, bulkheads...) that go with their rooms and are no take-offs of the list.
+ * `parts`, what goes with another one of these and is not asked about by itself: the rooms' own finishes (ceilings,
+ * bulkheads...), and (v0.30) the finishes on the lines of a length, whose shapes are that one's.
  */
 export function deleteNodesOps(m: QtoModel, ids: Iterable<string>): { ops: Op[]; items: string[]; parts: string[]; headings: string[]; shapes: number; links: number } {
   const tv = m.itemTree;
@@ -130,7 +135,8 @@ export function deleteNodesOps(m: QtoModel, ids: Iterable<string>): { ops: Op[];
   }
   let shapes = 0, links = 0;
   const parts = new Set([...items].flatMap((ti) => m.roomParts.get(ti) ?? []).filter((p) => !items.has(p)));
-  for (const ti of [...items, ...parts]) { shapes += m.shapesByItem.get(ti)?.length ?? 0; links += m.linksByItem.get(ti)?.length ?? 0; }
+  for (const f of [...items].flatMap((ti) => m.finsByLine.get(ti) ?? [])) { items.delete(f); parts.add(f); }
+  for (const ti of [...items, ...parts]) { if (!m.itemById.get(ti)?.lf) shapes += m.shapesByItem.get(ti)?.length ?? 0; links += m.linksByItem.get(ti)?.length ?? 0; }
   return { ops: [...all.values()], items: [...items], parts: [...parts], headings: [...headings], shapes, links };
 }
 
@@ -173,18 +179,24 @@ export function deleteQuestion(m: QtoModel, ids: string[]): { title: string; det
   const far = elsewhere(m, [...r.items, ...r.parts].flatMap((ti) => m.shapesByItem.get(ti) ?? []), ids.length === 1 && m.itemById.get(ids[0])?.kind === 'room');
   const too = far ? `, ${far.what} on ${far.on} too` : '';
   const heads = ids.filter((id) => m.itemTree.headingById.has(id));
-  if (ids.length === 1 && !heads.length) {
-    const it = m.itemById.get(ids[0]);
-    return { title: `Delete ${it?.name ?? 'this take-off'} and all its measurements?`, detail: `${sh} on every sheet${too}${r.links ? ` and ${r.links} BOQ link${r.links === 1 ? '' : 's'}` : ''}. Ctrl+Z brings it back.` };
+  const one = r.items.length === 1, n = `${r.items.length} take-off${one ? '' : 's'}`, links = r.links ? `${r.links} BOQ link${r.links === 1 ? '' : 's'}` : '';
+  // (v0.30 finishes on the lines of a length: the lines are not theirs - and what goes with a length)
+  if (!heads.length && r.items.length && r.items.every((ti) => m.itemById.get(ti)!.lf)) {
+    return { title: `Delete ${one ? m.itemById.get(r.items[0])!.name : n}?`, detail: `The lines and the other finishes on them stay.${links ? ` ${links} go${r.links === 1 ? 'es' : ''} with ${one ? 'it' : 'them'}.` : ''} Ctrl+Z brings it ${one ? '' : 'all '}back.` };
   }
-  const n = `${r.items.length} take-off${r.items.length === 1 ? '' : 's'}`;
+  const nf = r.parts.filter((p) => m.itemById.get(p)?.lf).length, fins = nf ? `the ${nf === 1 ? 'finish' : nf + ' finishes'} on ${one ? 'its' : 'their'} lines` : '';
+  if (!heads.length && (ids.length === 1 || one)) {
+    const it = m.itemById.get(r.items[0]);
+    return { title: `Delete ${it?.name ?? 'this take-off'} and all its measurements?`, detail: `${listed([`${sh} on every sheet${too}`, fins, links].filter(Boolean))}. Ctrl+Z brings it back.` };
+  }
+  const finsToo = fins && `, ${fins} too`;
   if (heads.length === 1 && ids.length === 1) {
     const h = m.itemTree.headingById.get(heads[0])!;
-    return { title: `Delete the heading ${h.name} and everything under it?`, detail: `Everything under it goes: ${n} with ${sh}${too}${r.headings.length > 1 ? `, ${r.headings.length - 1} sub-heading${r.headings.length > 2 ? 's' : ''}` : ''}. Ctrl+Z brings it all back.` };
+    return { title: `Delete the heading ${h.name} and everything under it?`, detail: `Everything under it goes: ${n} with ${sh}${too}${finsToo}${r.headings.length > 1 ? `, ${r.headings.length - 1} sub-heading${r.headings.length > 2 ? 's' : ''}` : ''}. Ctrl+Z brings it all back.` };
   }
   return {
     title: `Delete ${n} and all their measurements?`,
-    detail: `${sh} on every sheet${too}${heads.length ? `; everything under the ${heads.length === 1 ? 'heading' : heads.length + ' headings'} picked goes too` : ''}. Ctrl+Z brings it all back.`,
+    detail: `${sh} on every sheet${too}${finsToo}${heads.length ? `; everything under the ${heads.length === 1 ? 'heading' : heads.length + ' headings'} picked goes too` : ''}. Ctrl+Z brings it all back.`,
   };
 }
 
@@ -278,6 +290,7 @@ export function sheetQty(m: QtoModel, dwg: string, pg: number, keep?: (s: Shape)
   const on = m.shapesByPage.get(pageKey(dwg, pg)) ?? [], shapes = keep ? on.filter(keep) : on;
   const byItem = new Map<string, Shape[]>();
   for (const s of shapes) (byItem.get(s.ti) ?? byItem.set(s.ti, []).get(s.ti)!).push(s);
+  shareLines(m, byItem);
   const qm = { shapesByItem: byItem, itemById: m.itemById, pages: m.pages, regions: m.regions, openingsByShape: m.openingsByShape, doorById: m.doorById, beamTypeById: m.beamTypeById, colTypeById: m.colTypeById, wallTypeById: m.wallTypeById, swTypeById: m.swTypeById, ftgTypeById: m.ftgTypeById, rwTypeById: m.rwTypeById, stairTypeById: m.stairTypeById, shapesByPage: m.shapesByPage };
   const out = new Map<string, ItemQty>();
   for (const ti of byItem.keys()) {

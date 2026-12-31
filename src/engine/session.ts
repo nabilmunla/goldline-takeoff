@@ -15,7 +15,8 @@ import { randomId, safeName, colorFor } from './ids';
 import { Store, type Overwrite } from './store';
 import { holdsFormat24 } from './qto/v24';
 import { holdsFormat25 } from './qto/v25';
-import { FORMAT_V24, FORMAT_V25 } from './version';
+import { holdsLineFinFormat } from './qto/linefins';
+import { FORMAT_LINE_FINS, FORMAT_V24, FORMAT_V25 } from './version';
 import type { Batch, FsApi, Op, PresenceInfo, ProjectMeta, SyncStatus, Value } from './types';
 
 export interface SessionOptions {
@@ -321,6 +322,7 @@ export class ProjectSession {
     // (what is in it counts too: a copy made on 0.23.2 from its own backup can have lost the mark)
     if (own && seen < FORMAT_V24 && (this.opts.dataFormat ?? 0) >= FORMAT_V24 && holdsFormat24(this.store)) own = Math.max(own, FORMAT_V24);
     if (own && seen < FORMAT_V25 && (this.opts.dataFormat ?? 0) >= FORMAT_V25 && holdsFormat25(this.store)) own = Math.max(own, FORMAT_V25);
+    if (own && seen < FORMAT_LINE_FINS && (this.opts.dataFormat ?? 0) >= FORMAT_LINE_FINS && holdsLineFinFormat(this.store)) own = Math.max(own, FORMAT_LINE_FINS);
     if (own && !this.opts.readOnly && seen < own) {
       this.commit([['project', 'fmt', own], ['project', 'fmtBy', this.opts.appVersion ?? null]], undefined, { recordUndo: false });
     }

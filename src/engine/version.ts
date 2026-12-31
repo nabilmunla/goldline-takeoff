@@ -60,7 +60,9 @@
 //  16  Takeoff 0.25.0: beams that stop at the column faces (`bcf`), the formwork around a core wall's openings (`dfw`), the
 //      slab off a core wall's height (`cst` on it). 0.24 would count those beams as drawn and leave the other two out.
 //      Marked when used (qto/v25.ts): every new beam take-off has the first.
-export const DATA_FORMAT = 16;
+//  17  Takeoff 0.30.0: a finish on the lines of another length (`lf`). 0.29 would show it as an empty length and count 0 for it.
+//      Marked by the first one in a project (qto/linefins.ts).
+export const DATA_FORMAT = 17;
 /** what opening a project marks it with (the formats above it are marked by what needs them) */
 export const BASE_FORMAT = 1;
 /** a take-off with a separate up-down scale */
@@ -94,6 +96,8 @@ export const FORMAT_HUB = 14;
 export const FORMAT_V24 = 15;
 /** beams to the column faces, formwork around a core wall's openings, the slab off a core wall (0.25.0, qto/v25.ts) */
 export const FORMAT_V25 = 16;
+/** a finish on the lines of another length (0.30.0, qto/linefins.ts) */
+export const FORMAT_LINE_FINS = 17;
 
 export function cmpVersion(a: string, b: string): number {
   const split = (v: string) => {

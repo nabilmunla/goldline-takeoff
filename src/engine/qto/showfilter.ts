@@ -201,12 +201,13 @@ function shareShown(all: number, split: () => Split, people: ReadonlySet<string>
  * People: as owners.ts shownFor - one person drew it or changed it since, or nobody is known to own it. Mind the
  * difference: the FIGURE of a shape counts for who drew it only (peoplesplit.ts).
  * What: one of whatsOf its take-off. With What on a room's outline is not shown: its floor, walls... are painted, and the
- * room is picked, through coverage.ts. Only, heads: as for its take-off (a room's outline: with any line of the room).
+ * room is picked, through coverage.ts. Only, heads: as for its take-off (a room's outline: with any line of the room;
+ * v0.30 the lines of a length: with any finish on them).
  */
 export function shapeShown(m: QtoModel, s: Shape, f: ShowFilter): boolean {
   if (!shownFor(m, s, f.people)) return false;
   if (f.what && m.itemById.get(s.ti)?.kind === 'room') return false;
-  return itemPasses(m, s.ti, f);
+  return itemPasses(m, s.ti, f) || !!m.finsByLine.get(s.ti)?.some((x) => itemPasses(m, x, f));
 }
 
 /** a take-off's quantity in one measure, as the list shows it: the shares (splitItem) of the people picked and of nobody

@@ -31,7 +31,8 @@ import { entsToOps } from './codec';
 import { FORMAT, normFormat, formatFor } from './legacy';
 import { needsFormat24 } from './qto/v24';
 import { holdsFormat25 } from './qto/v25';
-import { FORMAT_V24, FORMAT_V25 } from './version';
+import { holdsLineFinFormat } from './qto/linefins';
+import { FORMAT_LINE_FINS, FORMAT_V24, FORMAT_V25 } from './version';
 
 export type BackupKind = 'qto' | 'accounts';
 
@@ -494,7 +495,7 @@ export function restoreOps(b: BackupFile): Op[] {
   const store = storeFromBackup(b);
   let ops = copyOps(store);
   // (a backup 0.23.2 made can have a lower mark than what is in it needs: 0.23.2 would open the copy and count it wrong)
-  const holds: [number, string] | null = holdsFormat25(store) ? [FORMAT_V25, '0.25.0'] : needsFormat24(ops) ? [FORMAT_V24, '0.24.0'] : null;
+  const holds: [number, string] | null = holdsLineFinFormat(store) ? [FORMAT_LINE_FINS, '0.30.0'] : holdsFormat25(store) ? [FORMAT_V25, '0.25.0'] : needsFormat24(ops) ? [FORMAT_V24, '0.24.0'] : null;
   if (holds && highestMark(store).fmt < holds[0]) ops = [...ops.filter(([e, f]) => !(e === 'project' && (f === 'fmt' || f === 'fmtBy'))), ['project', 'fmt', holds[0]], ['project', 'fmtBy', holds[1]]];
   ops.push(['project', 'restoredFrom', `${b.projectName} · backup of ${b.day}`]);
   return ops;

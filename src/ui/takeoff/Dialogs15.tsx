@@ -41,9 +41,10 @@ const sizeIn = (s: string): number | null | undefined => {
 };
 
 // ---------------------------------------------------------------------
-export function DuplicateDialog({ item, links, shapes, onClose, onDo }: { item: TItem; links: number; shapes: number; onClose: () => void; onDo: (o: { links: boolean; shapes: boolean }) => void }) {
+export function DuplicateDialog({ item, links, shapes, lines, onClose, onDo }: { item: TItem; links: number; shapes: number; /** v0.30 a finish: the take-off whose lines it is on */ lines?: string; onClose: () => void; onDo: (o: { links: boolean; shapes: boolean }) => void }) {
   const [withLinks, setWithLinks] = useState(links > 0);
-  const [withShapes, setWithShapes] = useState(false);
+  // (a finish stays on its lines unless unticked)
+  const [withShapes, setWithShapes] = useState(!!lines);
   return (
     <Modal title={`Duplicate “${item.name}”`} onClose={onClose} sub={<>The copy goes right below it as <b>{item.name} (copy)</b>, with the same settings (height, thickness, openings, lintels, display).</>}>
       <label className="check tp" style={{ marginBottom: 8 }}>
@@ -51,8 +52,8 @@ export function DuplicateDialog({ item, links, shapes, onClose, onDo }: { item: 
         With its linked BOQ item{links === 1 ? '' : 's'} {links ? <span className="faint">({links} line{links > 1 ? 's' : ''}; the copy's quantity adds to the same line{links > 1 ? 's' : ''})</span> : <span className="faint">(not linked)</span>}
       </label>
       <label className="check tp">
-        <input type="checkbox" checked={withShapes} disabled={!shapes} onChange={(e) => setWithShapes(e.target.checked)} />
-        With its shapes {shapes ? <span className="faint">({shapes}, on the same sheets in the same places — usually you measure the copy afresh)</span> : <span className="faint">(none yet)</span>}
+        <input type="checkbox" checked={withShapes} disabled={!lines && !shapes} onChange={(e) => setWithShapes(e.target.checked)} />
+        {lines ? `On the same lines (${lines})` : <>With its shapes {shapes ? <span className="faint">({shapes}, on the same sheets in the same places — usually you measure the copy afresh)</span> : <span className="faint">(none yet)</span>}</>}
       </label>
       {withLinks && withShapes && <div className="warnbox" style={{ marginTop: 10 }}><TIcon k="warn" /><div>Both ticked: the same shapes count <b>twice</b> on the same BOQ line{links > 1 ? 's' : ''} until you move or change them.</div></div>}
       <div className="actions">

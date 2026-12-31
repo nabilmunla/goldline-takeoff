@@ -57,8 +57,9 @@ export function AreaCounts({ model, it, ro, onCommit }: { model: QtoModel; it: T
   );
 }
 
-/** a wall-area link of a take-off whose height was taken out since: it brings 0 */
-export const lostHeight = (it: Pick<TItem, 'ah'>, l: Pick<Link, 'q'>): boolean => l.q === 'warea' && !it.ah;
+/** a wall-area link of a take-off whose height was taken out since, or an area / volume link of a finish on lines left without a
+ *  height: it brings 0 */
+export const lostHeight = (it: Pick<TItem, 'ah' | 'h' | 'lf'>, l: Pick<Link, 'q'>): boolean => (l.q === 'warea' && !it.ah) || (!!it.lf && !it.h && (l.q === 'area' || l.q === 'vol'));
 
 /** what a choice would do to the figures in use: "2.1 Plaster to walls: 5.00 → 29.00 m2" */
 function Moves({ list }: { list: Move[] }) {

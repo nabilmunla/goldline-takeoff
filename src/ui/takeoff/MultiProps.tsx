@@ -10,6 +10,7 @@ import { areaHeightOps, canHaveHeight } from '../../engine/qto/areaheight';
 import { UseWallArea, pickCountsAs } from './AreaHeight';
 import { LinkDialog } from './Dialogs';
 import { moveNodesOps } from '../../engine/qto/headings';
+import { withLineFinishes } from '../../engine/qto/linefins';
 import { sharedValue } from '../../engine/qto/listops';
 import { LINE_WIDTHS } from './numfmt';
 import { DefaultType } from './StructLines';
@@ -52,7 +53,7 @@ const FIELDS: Field[] = [
   { t: 'num', f: 'd', label: 'Width', suffix: 'm', when: kinds('wall'), title: "The wall's thickness: area × width = volume; also the lintels' breadth" },
   { t: 'num', f: 'ow', label: 'Opening W', suffix: 'm', when: kinds('count') },
   { t: 'num', f: 'oh', label: 'Opening H', suffix: 'm', when: kinds('count') },
-  { t: 'num', f: 'x', label: 'Times', suffix: '×', when: (it) => !it.dc, placeholder: '1', read: (it) => (it.x === 1 ? null : it.x), write: (v) => (v === null || v === 1 ? null : v), title: 'e.g. 2 for both faces of a wall' },
+  { t: 'num', f: 'x', label: 'Times', suffix: '×', when: (it) => !it.dc, placeholder: '1', read: (it) => (it.x === 1 ? null : it.x), ops: (m, id, v) => [[id, 'x', v === 1 && !m.itemById.get(id)!.lf ? null : v]], title: 'e.g. 2 for both faces of a wall' },
   { t: 'num', f: 'waste', label: 'Waste', suffix: '%', when: (it) => it.kind !== 'room', placeholder: '0', read: (it) => it.waste || null, write: (v) => v || null },
   { t: 'num', f: 'dmin', label: 'Leave in openings up to', suffix: 'm²', when: kinds('area', 'line', 'wall'), placeholder: 'deduct all', title: 'Openings up to this size each are not deducted (empty = every opening is deducted)' },
   { t: 'num', f: 'lb', label: 'Lintel bearing', suffix: 'm', when: kinds('wall'), placeholder: '0.20', allowZero: true },
@@ -85,7 +86,7 @@ export function MultiProps({ model, items, readOnly: ro, onCommit, onLink, onDel
   for (const it of items) byKind.set(it.kind, (byKind.get(it.kind) ?? 0) + 1);
   const color = sharedValue(items, (it) => it.color);
   const par = sharedValue(items, (it) => it.par);
-  const shapes = items.reduce((a, it) => a + (model.qty.get(it.id)?.shapes ?? 0), 0);
+  const shapes = items.reduce((a, it) => a + (it.lf ? 0 : model.qty.get(it.id)?.shapes ?? 0), 0);
   const heads = [...picked].filter((id) => model.headingById.has(id)).map((id) => model.headingById.get(id)!.name);
   const fields = FIELDS.filter((f) => items.every(f.when));
   const nums = fields.filter((f) => f.t === 'num');
@@ -105,7 +106,7 @@ export function MultiProps({ model, items, readOnly: ro, onCommit, onLink, onDel
         <fieldset className="qd-fields" disabled={ro}>
           <div className="field l">
             <label>Under heading</label>
-            <select className={'input' + (par.mixed ? ' mixed' : '')} value={par.mixed ? '__mixed' : String(par.v ?? '')} onChange={(e) => e.target.value !== '__mixed' && onCommit(moveNodesOps(model.itemTree, items.map((it) => it.id), { par: e.target.value, before: null }), label('Moved to heading'))}>
+            <select className={'input' + (par.mixed ? ' mixed' : '')} value={par.mixed ? '__mixed' : String(par.v ?? '')} onChange={(e) => e.target.value !== '__mixed' && onCommit(moveNodesOps(model.itemTree, withLineFinishes(model, items.map((it) => it.id)), { par: e.target.value, before: null }), label('Moved to heading'))}>
               {par.mixed && <option value="__mixed" disabled>{MIXED}</option>}
               <option value="">— top level —</option>
               {model.headings.map((h) => <option key={h.id} value={h.id}>{' '.repeat(h.depth) + h.name}</option>)}

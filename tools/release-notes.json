@@ -1,4 +1,11 @@
 {
+  "0.30.0": [
+    "Several wall finishes on one drawn line: give a length its height, then press “+ Additional wall finish” under it. Each finish has its own name, code, BOQ link and waste.",
+    "A finish with no height of its own follows the first one, also when you change it later. Type a height and it keeps it.",
+    "Doors and openings on the line come off each finish, only up to its own height. The door is still counted once.",
+    "Deleting a finish leaves the line and the other finishes. Deleting the first take-off deletes its finishes too, and it says so before.",
+    "No quantity changes in existing projects. The first extra finish used in a project makes that project view only on PCs that are not updated yet."
+  ],
   "0.29.3": [
     "Fixes only, for bringing in drawings and their revisions. No button moved, and nothing changes in the drawings a project already has.",
     "Different drawings are no longer taken for revisions of each other because their numbers look alike: the same number in Architecture and Structure, Part A and Part B, two towers, or numbers like AR-B2-00001 and AR-B2-00002.",

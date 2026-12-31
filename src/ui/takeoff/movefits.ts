@@ -10,6 +10,8 @@ const shapeOf = (it: TItem): Shape['k'] => (it.kind === 'area' || it.kind === 'r
 export function moveRefusal(m: QtoModel, shapes: readonly Shape[], to: TItem | undefined): string | null {
   if (to?.kind === 'room' && shapes.some((s) => s.k !== 'poly')) return 'A room’s outline is an area: only areas can go into a room.';
   if (to?.kind !== 'room' && shapes.some((s) => isRoomOutline(m, s))) return 'A room’s outline can only go into another room (its doors and edges go with it).';
+  // (v0.30 a finish on the lines of a length has none of its own)
+  if (to?.lf) return `It measures the lines of ${m.itemById.get(to.lf)!.name}: move them there.`;
   return null;
 }
 

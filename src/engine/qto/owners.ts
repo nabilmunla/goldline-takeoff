@@ -35,11 +35,12 @@ export function isMine(m: ItemsOnly, s: Pick<Shape, 'by' | 'ti' | 'co'>, me: str
   return !o || o === me || !!s.co?.includes(me);
 }
 
-/** The take-offs and door schedule rows with somebody else's shapes in them, each with one such shape: a QS may not link these to the
+/** The take-offs and door schedule rows with somebody else's shapes in them, each with one such shape (v0.30: a finish on
+ * the lines of a length, with that one's): a QS may not link these to the
  * BOQ (ownership below refuses it), and the link buttons say so (v0.24) */
-export function notMineIn(m: Pick<QtoModel, 'itemById' | 'shapes' | 'openings' | 'roomOpenings'>, me: string): Map<string, Shape> {
+export function notMineIn(m: Pick<QtoModel, 'itemById' | 'shapes' | 'openings' | 'roomOpenings' | 'finsByLine'>, me: string): Map<string, Shape> {
   const out = new Map<string, Shape>(), other = new Map<string, Shape>();
-  for (const s of m.shapes) if (!isMine(m, s, me)) { other.set(s.id, s); out.set(s.ti, s); if (s.door) out.set(s.door, s); }
+  for (const s of m.shapes) if (!isMine(m, s, me)) { other.set(s.id, s); out.set(s.ti, s); for (const f of m.finsByLine.get(s.ti) ?? []) out.set(f, s); if (s.door) out.set(s.door, s); }
   for (const o of [...m.openings, ...m.roomOpenings]) { const s = other.get(o.sh); if (s && o.door) out.set(o.door, s); }
   return out;
 }
@@ -142,6 +143,7 @@ export function shapesChanged(m: Pick<QtoModel, 'shapes' | 'openings'> & Partial
       if (f === 'cfw' && !m.shapes.some((s) => s.ti === e && s.holes.length > 0) && ops.some(([e2, f2, v2]) => (f2 === 'holes' && m.shapes.some((s) => s.id === e2 && s.ti === e)) || (f2 === 'ti' && v2 === e))) continue;
       if (it?.kind === 'room') { if (ROOM_FIELDS.has(f)) rooms.add(e); continue; }
       if (f === 'rm' && typeof v === 'string') rooms.add(v); // a new finish of a room, a take-off linked to one
+      if (f === 'lf' && typeof v === 'string') whole.add(v); // (v0.30) a new finish on the lines of a length
       if (it?.rm && (it.rk === 'link' ? LINK_FIELDS : PART_FIELDS).has(f)) rooms.add(it.rm);
     }
   }
@@ -197,6 +199,8 @@ export function shapesChanged(m: Pick<QtoModel, 'shapes' | 'openings'> & Partial
   if (!rooms.size && !whole.size && !pages.size && !dwgs.size && !doors.size && !ops.some((o) => o[0].startsWith('sh:') || o[0].startsWith('op:'))) return [];
   const idx = shapeIndex(m);
   const goneItems = new Set(ops.filter((o) => o[0].startsWith('ti:') && o[1] === 'del' && o[2] === true).map((o) => o[0]));
+  // (v0.30 a finish on the lines of a length changed, linked: that one's shapes - deleted, as any take-off: not counted)
+  for (const id of whole) { const lf = m.itemById?.get(id)?.lf; if (lf && !goneItems.has(id)) whole.add(lf); }
   const out = new Map<string, Shape>();
   const add = (s: Shape | undefined, f: string) => { if (s && !(f === 'del' && goneItems.has(s.ti)) && !goneItems.has(s.ti)) out.set(s.id, s); };
   // (v0.24, A2-1: those in rooms and on plain lengths as well as on walls)

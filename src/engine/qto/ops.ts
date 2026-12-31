@@ -1,5 +1,5 @@
 // Changes to a take-off project, as journal ops.
-import { generateKeyBetween } from 'fractional-indexing';
+import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 import { randomId } from '../ids';
 import { crc32hex } from '../crc32';
 import { ID_SALT } from '../legacy';
@@ -10,6 +10,7 @@ import type { Template } from './templates';
 import { layText, pieceSetOps } from './pieces';
 import { endOf, headingForGroup } from './headings';
 import { deleteRoomOps, duplicateRoomOps } from './roomops';
+import { ownLineOps } from './linefins';
 import { commonest, mergeMarks, type MarkReader, type MarkSizes, type SizeIn } from './schedmarks';
 
 const J = (v: unknown) => JSON.stringify(v);
@@ -398,13 +399,15 @@ export function noteOps(n: { on: string; text: string; to: 'est' | 'me'; by: str
   };
 }
 
-/** Delete a take-off item: its shapes and links go with it (all restorable from history). */
+/** Delete a take-off item: its shapes and links go with it (all restorable from history). v0.30: a length takes the finishes on its
+ *  lines with it; one of those goes alone, the lines are not its own */
 export function deleteItemOps(m: QtoModel, ti: string): Op[] {
   // v0.16: a room takes its outline's doors / openings and its own finishes with it
   if (m.itemById.get(ti)?.kind === 'room') return deleteRoomOps(m, ti);
   const ops: Op[] = [[ti, 'del', true]];
-  for (const s of m.shapesByItem.get(ti) ?? []) ops.push([s.id, 'del', true]);
+  if (!m.itemById.get(ti)?.lf) for (const s of m.shapesByItem.get(ti) ?? []) ops.push([s.id, 'del', true]);
   for (const l of m.linksByItem.get(ti) ?? []) ops.push([l.id, 'del', true]);
+  for (const f of m.finsByLine.get(ti) ?? []) ops.push(...deleteItemOps(m, f));
   return ops;
 }
 
@@ -684,22 +687,38 @@ export function deleteDoorOps(m: Pick<QtoModel, 'doorById' | 'openings'>, id: st
 
 /** a new take-off made out of another one: its beams stop at the column faces only if that one's do */
 export const likeItsSource = (ops: Op[], from: Pick<TItem, 'bcf'>): Op[] => (from.bcf ? [...ops, [ops[0][0], 'bcf', true]] : ops);
+/** v0.30 a finish on the lines of a length without what it can follow that one in: for a copy that ownLineOps makes one too */
+export const withoutLineValues = (it: TItem): TItem => ({ ...it, h: null, x: 1, dmin: null, ded: [], priv: false });
+
+/** v0.30 the finishes on the lines of `it` copied onto those of `to`, a copy of it: under their names, those in its heading right
+ *  after it (`before`: the order key of what comes next) */
+function copyLineFinishesOps(m: QtoModel, it: TItem, owner: string, to: { id: string; ops: Op[] }, links: boolean, before: string | null): Op[] {
+  const fins = (m.finsByLine.get(it.id) ?? []).map((f) => m.itemById.get(f)!), here = fins.filter((f) => f.par === it.par);
+  const keys = generateNKeysBetween(to.ops.find((o) => o[0] === to.id && o[1] === 'ord')![2] as string, before, here.length);
+  return fins.flatMap((f) => duplicateItemOps(m, f.id, owner, { links, shapes: true })!.ops.map(([e, k, v]): Op =>
+    [e, k, k === 'name' ? f.name : k === 'lf' ? to.id : k === 'ord' && f.par === it.par ? keys[here.indexOf(f)] : v]));
+}
+
 /**
  * A copy of a take-off: its settings, optionally its links to the BOQ (same lines, measures,
- * factors) and its shapes (with their tags; walls with their doors and openings).
+ * factors) and its shapes (with their tags; walls with their doors and openings). v0.30: the finishes on
+ * its lines go with it; one of those with its shapes is one more on the same lines, without a plain length.
  */
 export function duplicateItemOps(m: QtoModel, ti: string, owner: string, opts: { links: boolean; shapes: boolean }): { id: string; ops: Op[] } | null {
-  const it = m.itemById.get(ti);
-  if (!it) return null;
+  const src = m.itemById.get(ti);
+  if (!src) return null;
+  const lf = opts.shapes ? src.lf : undefined, it = lf ? withoutLineValues(src) : src;
   // v0.16: a room with its settings, outline (edges, doors, openings) and its own finishes
   if (it.kind === 'room') return duplicateRoomOps(m, ti, owner, opts);
   const r = newItemOps(m, owner, it.kind, undefined, it.par);
   r.ops = likeItsSource(r.ops, it);
-  // right after the original in its heading
-  const sib = (m.tree.get(it.par) ?? []);
-  const i = sib.findIndex((n) => n.id === it.id);
+  // right after the original in its heading (and the finishes on its lines that follow it)
+  const sib = (m.tree.get(it.par) ?? []), fins = m.finsByLine.get(it.id) ?? [];
+  let i = sib.findIndex((n) => n.id === it.id);
+  while (fins.includes(sib[i + 1]?.id)) i++;
+  const next = sib[i + 1]?.ord || null;
   let ord: string | null = null;
-  try { ord = generateKeyBetween(it.ord || null, sib[i + 1]?.ord || null); } catch { ord = null; }
+  try { ord = generateKeyBetween((sib[i]?.ord ?? it.ord) || null, next); } catch { ord = null; }
   const ops: Op[] = r.ops.map((o) => (o[1] === 'name' ? [o[0], 'name', it.name + ' (copy)'] as Op : o[1] === 'color' ? [o[0], 'color', it.color] as Op : o[1] === 'ord' && ord ? [o[0], 'ord', ord] as Op : o));
   const id = r.id;
   for (const f of ['h', 'ah', 'd', 'waste', 'dmin', 'ow', 'oh', 'lb', 'ld', 'lw', 'st', 'sw'] as const) {
@@ -728,22 +747,26 @@ export function duplicateItemOps(m: QtoModel, ti: string, owner: string, opts: {
   if (it.lab) ops.push([id, 'lab', it.lab]);
   if (it.priv) ops.push([id, 'priv', true]);
   if (it.ded.length) ops.push([id, 'ded', J(it.ded)]);
+  if (lf) ops.push(...ownLineOps(id, it, lf));
   if (opts.links) for (const l of m.linksByItem.get(it.id) ?? []) ops.push(...linkOps(id, l.to, l.q, l.f).ops);
-  if (opts.shapes) {
+  if (opts.shapes && !lf) {
     for (const s of m.shapesByItem.get(it.id) ?? []) {
       const c = copyShapesOps([s], { dwg: s.dwg, pg: s.pg, rv: s.rv }, s.by, 0, 0, id, m.openingsByShape);
       ops.push(...c.ops);
     }
   }
+  if (fins.length) ops.push(...copyLineFinishesOps(m, it, owner, { id, ops }, opts.links, ord ? next : null));
   return { id, ops };
 }
 
 /** "Move to another take-off": a new one for a part of `from`, measured as it is (all its settings as a copy has them). Not the
- *  take-offs whose openings come off it: they would come off both; nor the code of a room's own finish: it leaves the room */
+ *  take-offs whose openings come off it: they would come off both; nor the code of a room's own finish: it leaves the room. v0.30: the
+ *  finishes on its lines go with the part too, none of their BOQ links */
 export function newFromPartOps(m: QtoModel, from: TItem, owner: string, name: string): { id: string; ops: Op[] } {
   const r = newItemOps(m, owner, from.kind, undefined, from.par), like = duplicateItemOps(m, from.id, owner, { links: false, shapes: false });
-  const not = new Set(['name', 'color', 'ord', 'ded', ...(from.rk === 'add' || from.rk === 'ceil' ? ['fcode'] : [])]);
-  return { id: r.id, ops: [...r.ops.map((o): Op => (o[1] === 'name' ? [o[0], 'name', name] : o)), ...(like?.ops ?? []).filter((o) => o[0] === like!.id && !not.has(o[1])).map((o): Op => [r.id, o[1], o[2]])] };
+  const not = new Set(['kind', 'name', 'color', 'owner', 'ord', 'par', 'ded', ...(from.rk === 'add' || from.rk === 'ceil' ? ['fcode'] : [])]);
+  return { id: r.id, ops: [...r.ops.map((o): Op => (o[1] === 'name' ? [o[0], 'name', name] : o)), ...(like?.ops ?? []).filter((o) => o[0] === like!.id && !not.has(o[1])).map((o): Op => [r.id, o[1], o[2]]),
+    ...copyLineFinishesOps(m, from, owner, r, false, null).filter((o) => o[1] !== 'ded')] };
 }
 
 /** v0.18 (Feedback 3, 7) figures of their own on the elements picked - or back to their type's / take-off's (null).

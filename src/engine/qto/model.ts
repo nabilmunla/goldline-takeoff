@@ -44,6 +44,8 @@
 //   ti: kind area      ah (v0.24): height, m - perimeter × height = its wall area; aq: 'area' = it counts as its plan area
 //                      all the same (null = as its wall area): its main figure, what a new link to m² takes, and what
 //                      its openings come off (countsAs)
+//   ti: kind line      lf (v0.30): a finish on the lines of another length, the id of that one. No shapes of its own; h, x,
+//                      dmin, ded: that one's until written here (linefins.ts)
 //   lk:<id>            link take-off -> BOQ line: ti, to ('b:<boq id>' or 'dm:<id>'), q (measure), f (factor), del
 //   dm:<id>            dummy BOQ line made by the QS before the real BOQ exists: ref, desc, unit, grp, map, ord, del
 //   b:<boq id>         price-free copy of the estimator's BOQ line: bt, par, ord, ref, desc, unit, qty, page, del
@@ -256,6 +258,10 @@ export interface TItem {
   ah?: number;
   /** v0.24 with `ah`: 'area' = it counts as its plan area all the same; not there = as its wall area. Ask countsAs() */
   aq?: 'area';
+  /** v0.30 a finish on the lines of another length: that take-off. Its `h`, `x`, `dmin` and `ded` here are what it counts with;
+   *  `own` = those typed on itself, null where it follows the first one. `priv` is always the first one's */
+  lf?: string;
+  own?: { h: number | null; x: number | null; dmin: number | null; ded: string[] | null };
 }
 
 /** v0.17 structural elements measured with a base kind */
@@ -637,6 +643,8 @@ export interface QtoModel {
   images: SheetImage[];
   /** v0.18.1 another sheet put in place over a sheet ("this|over" page keys): shared by the team */
   overAligns: Map<string, OverAlign>;
+  /** a finish on the lines of a length (`lf`) has that take-off's shapes here: not its own (`shape.ti` says whose), never to be
+   *  changed, copied or deleted through it */
   shapesByItem: Map<string, Shape[]>;
   links: Link[];
   linksByItem: Map<string, Link[]>;
@@ -681,6 +689,8 @@ export interface QtoModel {
   tileAt: Map<string, string>;
   /** v0.16: the additional finishes / manual ceiling areas of each room (ti ids, in id order) */
   roomParts: Map<string, string[]>;
+  /** v0.30: the finishes on the lines of each length (ti ids, in list order) */
+  finsByLine: Map<string, string[]>;
   /** v0.16: rooms, finishes, codes, Finishes Summary atoms, portion links, breakdowns (finishes.ts) */
   fin: FinModel;
   /** doors counted per door schedule row: on walls and in the door counter (private take-offs left out) */
@@ -962,7 +972,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     shapes: [], shapesByPage: new Map(), shapesByItem: new Map(), links: [], linksByItem: new Map(),
     dummies: [], dummyById: new Map(), boqRoots: [], boqById: new Map(), boqImports: new Map(), notes: [], qty: new Map(), targets: new Map(), boqQty: new Map(), boqGone: new Set(),
     beamTypes: [], beamTypeById: new Map(), images: [], overAligns: new Map(), colTypes: [], colTypeById: new Map(), wallTypes: [], wallTypeById: new Map(), swTypes: [], swTypeById: new Map(), rwTypes: [], rwTypeById: new Map(), stairTypes: [], stairTypeById: new Map(), ftgTypes: [], ftgTypeById: new Map(), doors: [], doorById: new Map(), doorsGone: new Map(), openings: [], openingsByShape: new Map(), doorCount: new Map(),
-    defs: new Map(), tileAt: new Map(), roomOpenings: [], roomParts: new Map(), fin: null as unknown as FinModel,
+    defs: new Map(), tileAt: new Map(), roomOpenings: [], roomParts: new Map(), finsByLine: new Map(), fin: null as unknown as FinModel,
   };
   const finRaw: [string, Map<string, Cell>][] = [];
   const hiddenItems = new Set<string>();
@@ -1079,9 +1089,11 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
         if (!it.rm) it.rk = '';
         // (v0.24 a height: plain areas only)
         if (it.kind !== 'area' || it.sk || it.rk === 'add' || it.rk === 'ceil') it.ah = it.aq = undefined;
+        // (v0.30 what it follows the first one in is put in below, once every take-off is read)
+        if (it.kind === 'line' && g('lf')) { it.lf = str(g('lf')); it.own = { h: it.h, x: pos(g('x')), dmin: it.dmin, ded: typeof g('ded') === 'string' ? it.ded : null }; }
         itemPar.set(id, str(g('par')));
-        // (a room's own finishes are as private as their room - below - never on their own)
-        if (it.priv && viewer && !viewer.seeAll && it.owner !== viewer.username && it.rk !== 'add' && it.rk !== 'ceil') { hiddenItems.add(id); break; }
+        // (a room's own finishes are as private as their room, those on a length as that length - below - never on their own)
+        if (it.priv && viewer && !viewer.seeAll && it.owner !== viewer.username && it.rk !== 'add' && it.rk !== 'ceil' && !it.lf) { hiddenItems.add(id); break; }
         m.items.push(it);
         if (it.tl?.size) m.tileAt.set(id, ['tls', 'tlj', 'tlg'].reduce((a, f) => { const s = ent.get(f)?.s ?? ''; return s > a ? s : a; }, ''));
         m.itemById.set(id, it);
@@ -1183,7 +1195,17 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     m.itemById.delete(it.id);
     hiddenItems.add(it.id);
   }
-  if (anyPart) m.items = m.items.filter((it) => m.itemById.has(it.id));
+  // v0.30: the finishes on the lines of a length, the same: only with it - and like it in what they have none of their own
+  let anyFin = false;
+  for (const it of m.items) {
+    if (!it.lf) continue;
+    anyFin = true;
+    const a = m.itemById.get(it.lf), own = it.own!;
+    if (a && takesFinishes(a)) { it.priv = a.priv; it.h = own.h ?? a.h; it.x = own.x ?? a.x; it.dmin = own.dmin ?? a.dmin; it.ded = own.ded ?? a.ded; continue; }
+    m.itemById.delete(it.id);
+    hiddenItems.add(it.id);
+  }
+  if (anyPart || anyFin) m.items = m.items.filter((it) => m.itemById.has(it.id));
   for (const l of m.roomParts.values()) l.sort();
   // v0.16: a drawing split into separate sheets (revisions.ts splitBinderOps) while someone - on a PC that had
   // not seen the split yet - measured, put a viewport or a note on one of its pages: that goes onto the page's
@@ -1245,6 +1267,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
     walk('');
     m.items = order;
   }
+  for (const it of m.items) if (it.lf) (m.finsByLine.get(it.lf) ?? m.finsByLine.set(it.lf, []).get(it.lf)!).push(it.id);
   // ---- the drawing list: by default under headings made from the folders the sheets came from
   m.dwgTree = buildTree('drawings', dheadRaw, m.drawings.map((d) => {
     const pl = dwgPlace.get(d.id)!;
@@ -1322,6 +1345,7 @@ export function buildQtoModel(store: Store, viewer: Viewer | null): QtoModel {
   const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   m.shapes.sort(byId);
   for (const l of m.shapesByItem.values()) l.sort(byId);
+  shareLines(m, m.shapesByItem);
   for (const l of m.shapesByPage.values()) l.sort(byId);
   for (const list of m.revisions.values()) list.sort((a, b) => b.superseded - a.superseded || b.added - a.added);
   // viewports that overlap: the smaller (a detail inside a plan) wins, then by id - the same on
@@ -2184,6 +2208,17 @@ export function nearestSeg(s: Pick<Shape, 'k' | 'pts'> & { b?: number[] }, p: Pt
 
 /** what the doors of a schedule row give: their number and (v0.24) their subframe - all a link from it can take */
 export const doorQty = (m: Pick<QtoModel, 'doorById' | 'doorCount'>, id: string): ItemQty => ({ ...emptyQty(), cnt: m.doorCount.get(id) ?? 0, sfr: subframeTotal(m, id) });
+
+/** v0.30 can this take-off have finishes on its lines? A plain length: not such a finish itself, nor a room's own part */
+export const takesFinishes = (it: TItem): boolean => it.kind === 'line' && !it.lf && it.rk !== 'add' && it.rk !== 'ceil';
+
+/** v0.30 shapes put together by take-off: the finishes on the lines of a length get that length's (the same array) */
+export function shareLines(m: Pick<QtoModel, 'finsByLine'>, byItem: Map<string, Shape[]>): void {
+  for (const [ti, fins] of m.finsByLine) {
+    const lines = byItem.get(ti);
+    if (lines) for (const f of fins) byItem.set(f, lines);
+  }
+}
 
 /** a door of the schedule as a take-off (a count) - what a link from it shows */
 export function doorItem(m: Pick<QtoModel, 'doorById'>, id: string): TItem | null {
